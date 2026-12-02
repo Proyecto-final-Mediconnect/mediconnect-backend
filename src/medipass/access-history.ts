@@ -1,11 +1,12 @@
 /**
  * Cómo se le cuenta al paciente qué miró un consultante (ENG-76).
  *
- * `medipass_access_logs.resource_accessed` es texto libre. Hoy lo escriben dos
- * lados: `MediPassService.openSession` (`medipass.vital`, al abrir el acceso) y
- * el seed de demo, con los bloques que va a tener el alcance de ENG-149
- * (`alergias`, `medicacion_activa`, `diagnosticos`). Cuando se agreguen bloques
- * nuevos, se suman acá con el mismo nombre que use quien escribe la bitácora.
+ * `medipass_access_logs.resource_accessed` es texto libre. La app escribe un
+ * solo valor, `medipass.vital`, en `MediPassService.openSession`: el acceso de
+ * emergencia muestra el bloque vital completo. Los nombres por bloque
+ * (`alergias`, `medicacion_activa`, `diagnosticos`, …) solo los escribe el seed
+ * de demo, y se mantienen para que esas filas se sigan leyendo bien. Si algún
+ * día el acceso pasa a ser por bloque, los nombres nuevos se suman acá.
  */
 const RESOURCE_LABELS: Record<string, string> = {
   'medipass.vital':
