@@ -125,7 +125,12 @@ describe('GET /professionals/:id — perfil público (e2e)', () => {
   });
 
   it('no expone campos sensibles ni internos', async () => {
-    findFirst.mockResolvedValue(validatedRow);
+    // Aunque la fila trajera el DNI (ENG-243), la respuesta no lo devuelve.
+    findFirst.mockResolvedValue({
+      ...validatedRow,
+      dni: '30123456',
+      license_jurisdiction: 'CORDOBA',
+    });
 
     await request(app.getHttpServer())
       .get(`/professionals/${ID}`)
@@ -135,6 +140,8 @@ describe('GET /professionals/:id — perfil público (e2e)', () => {
         expect(res.body.license_number).toBeUndefined();
         expect(res.body.status).toBeUndefined();
         expect(res.body.mercadopago_account_id).toBeUndefined();
+        expect(JSON.stringify(res.body)).not.toContain('30123456');
+        expect(res.body.licenseJurisdiction).toBeUndefined();
       });
   });
 

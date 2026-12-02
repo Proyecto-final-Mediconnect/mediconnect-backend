@@ -33,6 +33,10 @@ export interface LicenseQueueItem {
   lastName: string;
   email: string;
   licenseNumber: string;
+  /** ENG-243. `null` en los que se registraron antes de pedirlo. */
+  dni: string | null;
+  /** Código de `LICENSE_JURISDICTIONS`, o `null` si no lo cargó. */
+  licenseJurisdiction: string | null;
   specialties: string[];
   /** ISO-8601: cuándo se registró. */
   registeredAt: string;
@@ -51,6 +55,10 @@ export interface AdminProfessionalRow {
   firstName: string;
   lastName: string;
   licenseNumber: string;
+  /** ENG-243. `null` en los que se registraron antes de pedirlo. */
+  dni: string | null;
+  /** Código de `LICENSE_JURISDICTIONS`, o `null` si no lo cargó. */
+  licenseJurisdiction: string | null;
   specialties: string[];
   status: ProfessionalStatus;
   /** ISO-8601: cuándo se registró. */
@@ -82,6 +90,10 @@ export interface AdminProfessionalDetail {
   lastName: string;
   email: string;
   licenseNumber: string;
+  /** ENG-243. `null` en los que se registraron antes de pedirlo. */
+  dni: string | null;
+  /** Código de `LICENSE_JURISDICTIONS`, o `null` si no lo cargó. */
+  licenseJurisdiction: string | null;
   specialties: string[];
   status: ProfessionalStatus;
   registeredAt: string;
@@ -155,6 +167,8 @@ export class AdminService {
         first_name: true,
         last_name: true,
         license_number: true,
+        dni: true,
+        license_jurisdiction: true,
         created_at: true,
         status: true,
         profile: { select: { email: true } },
@@ -180,6 +194,8 @@ export class AdminService {
       lastName: row.last_name,
       email: row.profile.email,
       licenseNumber: row.license_number,
+      dni: row.dni,
+      licenseJurisdiction: row.license_jurisdiction,
       specialties: row.specialties.map((s) => s.specialty.name).sort(),
       registeredAt: row.created_at.toISOString(),
       status: row.status as LicenseQueueStatus,
@@ -293,6 +309,8 @@ export class AdminService {
           first_name: true,
           last_name: true,
           license_number: true,
+          dni: true,
+          license_jurisdiction: true,
           status: true,
           created_at: true,
           specialties: { select: { specialty: { select: { name: true } } } },
@@ -317,6 +335,8 @@ export class AdminService {
         firstName: row.first_name,
         lastName: row.last_name,
         licenseNumber: row.license_number,
+        dni: row.dni,
+        licenseJurisdiction: row.license_jurisdiction,
         specialties: row.specialties.map((sp) => sp.specialty.name).sort(),
         status: row.status,
         registeredAt: row.created_at.toISOString(),
@@ -345,6 +365,8 @@ export class AdminService {
         first_name: true,
         last_name: true,
         license_number: true,
+        dni: true,
+        license_jurisdiction: true,
         status: true,
         created_at: true,
         consultation_price: true,
@@ -362,6 +384,8 @@ export class AdminService {
       lastName: row.last_name,
       email: row.profile.email,
       licenseNumber: row.license_number,
+      dni: row.dni,
+      licenseJurisdiction: row.license_jurisdiction,
       specialties: row.specialties.map((sp) => sp.specialty.name).sort(),
       status: row.status,
       registeredAt: row.created_at.toISOString(),
