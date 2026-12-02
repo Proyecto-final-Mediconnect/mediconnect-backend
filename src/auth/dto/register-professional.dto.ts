@@ -1,6 +1,8 @@
+import { Transform } from 'class-transformer';
 import {
   Equals,
   IsEmail,
+  IsIn,
   IsOptional,
   IsString,
   Length,
@@ -8,7 +10,16 @@ import {
   MinLength,
 } from 'class-validator';
 import { LEGAL_NOT_ACCEPTED_MESSAGE, LEGAL_VERSION } from '../../legal/legal';
+import {
+  LICENSE_JURISDICTION_CODES,
+  type LicenseJurisdiction,
+} from '../../professionals/license-jurisdiction';
 import { Match } from '../decorators/match.decorator';
+
+/** Deja solo dígitos: acepta "12.345.678" y lo guarda "12345678", como el DNI
+ *  del paciente. */
+const digitsOnly = ({ value }: { value: unknown }): unknown =>
+  typeof value === 'string' ? value.replace(/\D/g, '') : value;
 
 export class RegisterProfessionalDto {
   @IsEmail({}, { message: 'El email no tiene un formato válido' })
@@ -47,6 +58,25 @@ export class RegisterProfessionalDto {
     message: 'El número de matrícula no tiene un formato válido',
   })
   licenseNumber!: string;
+
+  /**
+   * DNI y jurisdicción de la matrícula (ENG-243, ADR-021). Sin los dos no se
+   * puede verificar la matrícula en el REFEPS: el mismo número existe en varias
+   * provincias. Se piden con las mismas reglas que el DNI del paciente.
+   */
+  @Transform(digitsOnly)
+  @IsString({
+    message: 'El DNI debe tener 7 u 8 dígitos (sin puntos ni letras)',
+  })
+  @Matches(/^\d{7,8}$/, {
+    message: 'El DNI debe tener 7 u 8 dígitos (sin puntos ni letras)',
+  })
+  dni!: string;
+
+  @IsIn(LICENSE_JURISDICTION_CODES, {
+    message: 'Elegí la jurisdicción que otorgó tu matrícula',
+  })
+  licenseJurisdiction!: LicenseJurisdiction;
 
   /**
    * Versión de los textos legales que aceptó al registrarse (ENG-140). Tiene que

@@ -19,11 +19,60 @@ describe('RegisterProfessionalDto', () => {
     lastName: 'García',
     specialty: 'Cardiología',
     licenseNumber: 'MP-12345',
+    dni: '30123456',
+    licenseJurisdiction: 'CORDOBA',
     acceptedLegalVersion: LEGAL_VERSION,
   };
 
   it('acepta datos válidos', async () => {
     expect(await invalidProps(valid)).toHaveLength(0);
+  });
+
+  describe('DNI y jurisdicción de la matrícula (ENG-243)', () => {
+    it('test_should_reject_professional_registration_given_missing_dni', async () => {
+      const { dni, ...sinDni } = valid;
+      void dni;
+      expect(await invalidProps(sinDni)).toContain('dni');
+    });
+
+    it('acepta el DNI con puntos y lo guarda solo con dígitos', async () => {
+      const dto = plainToInstance(RegisterProfessionalDto, {
+        ...valid,
+        dni: '30.123.456',
+      });
+      expect(await validate(dto)).toHaveLength(0);
+      expect(dto.dni).toBe('30123456');
+    });
+
+    it.each(['123456', '123456789', 'AB123456'])(
+      'rechaza el DNI %p',
+      async (dni) => {
+        expect(await invalidProps({ ...valid, dni })).toContain('dni');
+      },
+    );
+
+    it('rechaza que falte la jurisdicción', async () => {
+      const { licenseJurisdiction, ...sinJurisdiccion } = valid;
+      void licenseJurisdiction;
+      expect(await invalidProps(sinJurisdiccion)).toContain(
+        'licenseJurisdiction',
+      );
+    });
+
+    it('rechaza una jurisdicción que no está en el catálogo', async () => {
+      expect(
+        await invalidProps({ ...valid, licenseJurisdiction: 'MONTEVIDEO' }),
+      ).toContain('licenseJurisdiction');
+    });
+
+    it.each(['NACION', 'CABA', 'TIERRA_DEL_FUEGO'])(
+      'acepta la jurisdicción %p',
+      async (licenseJurisdiction) => {
+        expect(
+          await invalidProps({ ...valid, licenseJurisdiction }),
+        ).toHaveLength(0);
+      },
+    );
   });
 
   it('rechaza email con formato inválido', async () => {

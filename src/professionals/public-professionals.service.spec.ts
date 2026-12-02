@@ -86,6 +86,18 @@ describe('PublicProfessionalsService', () => {
     });
   });
 
+  it('el perfil público no pide el DNI ni la jurisdicción (ENG-243)', async () => {
+    findFirst.mockResolvedValue(validatedRow);
+
+    await service.getPublicProfile(ID);
+
+    const { select } = findFirst.mock.calls[0][0] as {
+      select: Record<string, unknown>;
+    };
+    expect(select).not.toHaveProperty('dni');
+    expect(select).not.toHaveProperty('license_jurisdiction');
+  });
+
   it('solo pide profesionales con status VALIDADO', async () => {
     findFirst.mockResolvedValue(validatedRow);
 

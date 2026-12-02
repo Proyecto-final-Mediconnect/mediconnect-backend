@@ -206,6 +206,8 @@ export class AuthService {
           last_name: dto.lastName,
           specialty: dto.specialty,
           license_number: dto.licenseNumber,
+          dni: dto.dni,
+          license_jurisdiction: dto.licenseJurisdiction,
         },
       },
     });

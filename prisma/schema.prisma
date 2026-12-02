@@ -243,6 +243,10 @@ model Professional {
   first_name             String
   last_name              String
   license_number         String              @db.VarChar(30)
+  /// ENG-243: DNI (7 u 8 dígitos) y jurisdicción de la matrícula. Nullable para
+  /// los que ya existían. Nunca salen en el catálogo ni en el perfil público.
+  dni                    String?             @db.VarChar(8)
+  license_jurisdiction   String?             @db.VarChar(24)
   bio                    String?             @db.VarChar(500)
   photo_url              String?
   consultation_price     Decimal?            @db.Decimal(10, 2)
