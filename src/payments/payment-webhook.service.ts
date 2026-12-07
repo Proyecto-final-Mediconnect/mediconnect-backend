@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as Sentry from '@sentry/nestjs';
 import { Prisma, type Payment } from '../../generated/prisma/client';
+import { paymentBreakdown } from '../commission/commission';
 import { AppointmentNotificationsService } from '../notifications/appointment-notifications.service';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -301,6 +302,7 @@ export class PaymentWebhookService {
           confirmed_at: mpPayment.approvedAt
             ? new Date(mpPayment.approvedAt)
             : now,
+          ...breakdownOf(payment, mpPayment),
         },
       });
       if (paid.count === 0) {
@@ -437,4 +439,36 @@ export class PaymentWebhookService {
     }
     return outcome;
   }
+}
+
+/**
+ * ENG-210 — Lo que informa MercadoPago al acreditar, para la conciliación
+ * (ADR-019 §7): costo del medio de pago, fecha de liberación, cuenta que cobró
+ * y el neto del profesional. Un pago anterior a la comisión (sin porcentaje) no
+ * tiene neto: queda marcado como tal.
+ */
+export function breakdownOf(
+  payment: Pick<Payment, 'amount' | 'commission_percent'>,
+  mpPayment: Pick<
+    MercadoPagoPayment,
+    'mercadopagoFee' | 'moneyReleaseDate' | 'collectorId'
+  >,
+): Prisma.PaymentUpdateManyMutationInput {
+  const data: Prisma.PaymentUpdateManyMutationInput = {
+    mercadopago_fee: mpPayment.mercadopagoFee,
+    money_release_date: mpPayment.moneyReleaseDate
+      ? new Date(mpPayment.moneyReleaseDate)
+      : null,
+    collector_id: mpPayment.collectorId,
+  };
+  if (payment.commission_percent != null) {
+    const breakdown = paymentBreakdown({
+      gross: payment.amount,
+      commissionPercent: payment.commission_percent,
+      mercadopagoFee: mpPayment.mercadopagoFee,
+    });
+    data.commission_amount = breakdown.commission;
+    data.net_amount = breakdown.net;
+  }
+  return data;
 }

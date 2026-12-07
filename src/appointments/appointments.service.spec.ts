@@ -11,6 +11,8 @@ import { UnpaidReleaseService } from './unpaid-release.service';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
 import { PatientNoticesService } from '../notifications/patient-notices.service';
 import { CancellationPolicyService } from '../professionals/cancellation-policy.service';
+import { Prisma } from '../../generated/prisma/client';
+import { CommissionService } from '../commission/commission.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { toInstant } from '../common/time/argentina-time';
@@ -82,6 +84,7 @@ describe('AppointmentsService', () => {
   let policies: { policyFor: jest.Mock };
   let refunds: { refundCancellation: jest.Mock; quote: jest.Mock };
   let notices: { patientCancelled: jest.Mock };
+  let commission: { freezeForBooking: jest.Mock };
   let prisma: {
     professional: { findFirst: jest.Mock; findMany: jest.Mock };
     patient: { findMany: jest.Mock };
@@ -164,6 +167,12 @@ describe('AppointmentsService', () => {
       }),
     };
     notices = { patientCancelled: jest.fn().mockResolvedValue(undefined) };
+    commission = {
+      freezeForBooking: jest.fn().mockResolvedValue({
+        commission_percent: new Prisma.Decimal(10),
+        is_first_consultation: true,
+      }),
+    };
     refunds = {
       refundCancellation: jest.fn().mockResolvedValue({
         percent: 100,
@@ -183,6 +192,7 @@ describe('AppointmentsService', () => {
       policies as unknown as CancellationPolicyService,
       refunds as unknown as CancellationRefundService,
       notices as unknown as PatientNoticesService,
+      commission as unknown as CommissionService,
     );
   });
 
@@ -378,7 +388,14 @@ describe('AppointmentsService', () => {
         scheduled_at: new Date('2026-08-17T13:00:00.000Z'),
         duration_minutes: 30,
         price: 15000,
+        // ENG-210: la comisión se congela al reservar.
+        commission_percent: new Prisma.Decimal(10),
+        is_first_consultation: true,
       });
+      expect(commission.freezeForBooking).toHaveBeenCalledWith(
+        PATIENT_ID,
+        PRO_ID,
+      );
       // `status` no se manda: lo pone el DEFAULT de la columna. Si apareciera acá,
       // sería el primer paso hacia aceptarlo del cliente.
       expect(data).not.toHaveProperty('status');

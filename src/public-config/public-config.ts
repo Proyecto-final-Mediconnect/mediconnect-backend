@@ -54,6 +54,15 @@ export interface PublicConfig {
     /** Cuántos minutos dura un acceso de emergencia. */
     sessionMinutes: number;
   };
+  /**
+   * ENG-210 / ENG-212 — Comisión de la plataforma (ADR-019 §2), en %. La paga
+   * el profesional: el paciente paga el precio publicado. Sale de
+   * `platform_settings`, no de una constante.
+   */
+  commission: {
+    firstConsultationPercent: number;
+    followUpPercent: number;
+  };
   cancellationPolicy: {
     /** Tope de horas de anticipación configurables. */
     maxHours: number;
@@ -66,25 +75,27 @@ export interface PublicConfig {
 
 const MINUTE_MS = 60_000;
 
-export const PUBLIC_CONFIG: Readonly<PublicConfig> = Object.freeze({
-  currency: PLATFORM_CURRENCY,
-  legalVersion: LEGAL_VERSION,
-  booking: {
-    horizonDays: BOOKING_HORIZON_DAYS,
-    paymentWindowMinutes: UNPAID_HOLD_MS / MINUTE_MS,
-  },
-  videoConsultation: {
-    opensMinutesBefore: JOIN_OPENS_MINUTES_BEFORE,
-    graceMinutesAfter: JOIN_GRACE_MINUTES_AFTER,
-  },
-  appointments: { manualCloseHoursAfter: MANUAL_CLOSE_HOURS_AFTER },
-  medipass: {
-    codeMinutes: CODE_TTL_MS / MINUTE_MS,
-    sessionMinutes: SESSION_TTL_MS / MINUTE_MS,
-  },
-  cancellationPolicy: {
-    maxHours: MAX_POLICY_HOURS,
-    maxFullRefundHours: MAX_FULL_REFUND_HOURS,
-    minPartialRefundPercent: MIN_PARTIAL_REFUND_PERCENT,
-  },
-});
+/** Lo que sale de constantes del código. La comisión se suma al pedirla. */
+export const PUBLIC_CONFIG: Readonly<Omit<PublicConfig, 'commission'>> =
+  Object.freeze({
+    currency: PLATFORM_CURRENCY,
+    legalVersion: LEGAL_VERSION,
+    booking: {
+      horizonDays: BOOKING_HORIZON_DAYS,
+      paymentWindowMinutes: UNPAID_HOLD_MS / MINUTE_MS,
+    },
+    videoConsultation: {
+      opensMinutesBefore: JOIN_OPENS_MINUTES_BEFORE,
+      graceMinutesAfter: JOIN_GRACE_MINUTES_AFTER,
+    },
+    appointments: { manualCloseHoursAfter: MANUAL_CLOSE_HOURS_AFTER },
+    medipass: {
+      codeMinutes: CODE_TTL_MS / MINUTE_MS,
+      sessionMinutes: SESSION_TTL_MS / MINUTE_MS,
+    },
+    cancellationPolicy: {
+      maxHours: MAX_POLICY_HOURS,
+      maxFullRefundHours: MAX_FULL_REFUND_HOURS,
+      minPartialRefundPercent: MIN_PARTIAL_REFUND_PERCENT,
+    },
+  });

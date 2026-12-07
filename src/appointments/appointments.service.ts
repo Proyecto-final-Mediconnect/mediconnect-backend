@@ -14,6 +14,7 @@ import {
   CancellationRefundService,
   RefundOutcome,
 } from '../payments/cancellation-refund.service';
+import { CommissionService } from '../commission/commission.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import {
@@ -292,6 +293,7 @@ export class AppointmentsService {
     private readonly policies: CancellationPolicyService,
     private readonly refunds: CancellationRefundService,
     private readonly notices: PatientNoticesService,
+    private readonly commission: CommissionService,
   ) {}
 
   /**
@@ -382,6 +384,12 @@ export class AppointmentsService {
     // abierto, cualquiera podía reservar por PostgREST un turno CONFIRMADO, a
     // $1 o fuera de la agenda; así, todo lo que se escribe sale de acá. El
     // `patient_id` es el del JWT, nunca uno del body.
+    // ENG-210 (ADR-019 §2): la comisión se congela en el turno, como el precio.
+    const frozenCommission = await this.commission.freezeForBooking(
+      userId,
+      dto.professionalId,
+    );
+
     let created;
     try {
       created = await this.prisma.appointment.create({
@@ -391,6 +399,7 @@ export class AppointmentsService {
           scheduled_at: scheduledAt,
           duration_minutes: slot.durationMinutes,
           price: professional.consultationPrice,
+          ...frozenCommission,
           // `status` no se manda: lo pone el DEFAULT de la columna
           // (RESERVADO_SIN_PAGAR).
         },
