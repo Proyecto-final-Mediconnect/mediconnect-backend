@@ -58,6 +58,7 @@ describe('AccountDeletionService', () => {
       conversation: modelo('updateMany'),
       professional: modelo('updateMany'),
       scheduleRule: modelo('deleteMany'),
+      professionalPaymentAccount: modelo('deleteMany'),
       scheduleBlock: modelo('deleteMany'),
       auditLog: { create: jest.fn().mockResolvedValue({}) },
       $transaction: jest.fn(),

@@ -59,3 +59,21 @@ export const FAILED_STATUSES = [
   'refunded',
   'charged_back',
 ] as const;
+
+/**
+ * ENG-209 — Pantalla de autorización OAuth de MercadoPago (Argentina). Ahí el
+ * profesional entra con su cuenta y autoriza a la plataforma a cobrar en su
+ * nombre (split, ADR-019).
+ */
+export const MERCADOPAGO_AUTH_URL =
+  'https://auth.mercadopago.com.ar/authorization';
+
+/** Cuánto vale el `state` de una vinculación empezada: después, hay que volver a empezar. */
+export const OAUTH_STATE_TTL_MINUTES = 10;
+
+/**
+ * Cuánto antes de vencer se renueva el token del profesional. El access token
+ * dura 180 días; el job corre una vez por día, así que 30 días dan margen de
+ * sobra para reintentar si MercadoPago falla.
+ */
+export const TOKEN_REFRESH_WINDOW_DAYS = 30;

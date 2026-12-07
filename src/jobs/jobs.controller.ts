@@ -19,6 +19,10 @@ import {
 } from '../payments/cancellation-refund.service';
 import { MediPassService } from '../medipass/medipass.service';
 import {
+  MercadoPagoAccountService,
+  type TokenRefreshSummary,
+} from '../payments/mercadopago-account.service';
+import {
   AppointmentNotificationsService,
   type SendSummary,
 } from '../notifications/appointment-notifications.service';
@@ -52,6 +56,7 @@ export class JobsController {
     private readonly runner: JobRunnerService,
     private readonly professionalCancellation: ProfessionalCancellationService,
     private readonly refunds: CancellationRefundService,
+    private readonly paymentAccounts: MercadoPagoAccountService,
   ) {}
 
   /**
@@ -132,6 +137,19 @@ export class JobsController {
   retryPendingRefunds(): Promise<RefundRetrySummary | SkippedRun> {
     return this.runner.run('retry-pending-refunds', () =>
       this.refunds.retryPending(),
+    );
+  }
+
+  /**
+   * ENG-209 (ADR-019, punto 3): renueva los tokens de MercadoPago de los
+   * profesionales que vencen en los próximos 30 días. Los que MercadoPago ya no
+   * acepta pasan a `REVOCADA`.
+   */
+  @Post('refresh-mercadopago-tokens')
+  @HttpCode(HttpStatus.OK)
+  refreshMercadoPagoTokens(): Promise<TokenRefreshSummary | SkippedRun> {
+    return this.runner.run('refresh-mercadopago-tokens', () =>
+      this.paymentAccounts.refreshExpiring(),
     );
   }
 

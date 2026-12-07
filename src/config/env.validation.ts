@@ -193,6 +193,26 @@ class EnvironmentVariables {
   @IsIn(['true', 'false'])
   LEGAL_ENFORCEMENT?: string;
 
+  // ENG-209 (ADR-019): app de la plataforma en MercadoPago, para que cada
+  // profesional vincule su cuenta por OAuth. Opcionales: sin las tres, la
+  // vinculación contesta 503 y el resto anda igual. La Redirect URL tiene que ser
+  // EXACTAMENTE la configurada en la app de MercadoPago y apuntar a
+  // `/payments/mercadopago/oauth/callback` de este backend.
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsString()
+  MERCADOPAGO_CLIENT_ID?: string;
+
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsString()
+  MERCADOPAGO_CLIENT_SECRET?: string;
+
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsUrl({ require_tld: false, require_protocol: true, protocols: ['https'] })
+  MERCADOPAGO_OAUTH_REDIRECT_URI?: string;
+
   // Claves maestras del cifrado del contenido clínico (ENG-216, ADR-020):
   // `k1:<base64 de 32 bytes>`, y para rotar `k1:<...>,k2:<...>` (la última es la
   // activa). Opcional: sin ella lo nuevo se guarda sin cifrar, como antes. El
