@@ -37,6 +37,8 @@ describe('AuthService', () => {
     lastName: 'García',
     specialty: 'Cardiología',
     licenseNumber: 'MP-12345',
+    dni: '30123456',
+    licenseJurisdiction: 'CORDOBA',
     acceptedLegalVersion: LEGAL_VERSION,
   };
   /** Lo que manda una web anterior a ENG-140: sin el campo de la aceptación. */
@@ -315,6 +317,8 @@ describe('AuthService', () => {
           last_name: proDto.lastName,
           specialty: proDto.specialty,
           license_number: proDto.licenseNumber,
+          dni: '30123456',
+          license_jurisdiction: 'CORDOBA',
         },
       },
     });

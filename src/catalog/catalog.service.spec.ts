@@ -97,6 +97,14 @@ describe('CatalogService', () => {
       expect(select).not.toHaveProperty('mercadopago_account_id');
       expect(select).not.toHaveProperty('bio');
     });
+
+    it('test_should_not_expose_professional_dni_given_public_catalog', async () => {
+      await service.listProfessionals(query());
+
+      const select = (findMany.mock.calls[0][0] as FindManyArgs).select ?? {};
+      expect(select).not.toHaveProperty('dni');
+      expect(select).not.toHaveProperty('license_jurisdiction');
+    });
   });
 
   describe('listProfessionals — paginación', () => {
