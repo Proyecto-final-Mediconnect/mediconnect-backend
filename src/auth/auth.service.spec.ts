@@ -57,6 +57,17 @@ describe('AuthService', () => {
   let updateUser: jest.Mock;
   let signOut: jest.Mock;
   let createSessionClient: jest.Mock;
+  let findUniqueSpecialty: jest.Mock;
+  let findManySpecialties: jest.Mock;
+  let linkSpecialty: jest.Mock;
+  const CLINICA = {
+    id: '11111111-1111-4111-8111-111111111111',
+    name: 'Clínica Médica',
+  };
+  const CATALOGO = [
+    { id: '22222222-2222-4222-8222-222222222222', name: 'Cardiología' },
+    CLINICA,
+  ];
 
   beforeEach(() => {
     signUp = jest.fn();
@@ -81,8 +92,16 @@ describe('AuthService', () => {
       }),
       createSessionClient,
     } as unknown as SupabaseService;
+    findUniqueSpecialty = jest.fn().mockResolvedValue(null);
+    findManySpecialties = jest.fn().mockResolvedValue(CATALOGO);
+    linkSpecialty = jest.fn().mockResolvedValue({ count: 1 });
     const prismaMock = {
       legalAcceptance: { createMany },
+      specialty: {
+        findUnique: findUniqueSpecialty,
+        findMany: findManySpecialties,
+      },
+      professionalSpecialty: { createMany: linkSpecialty },
     } as unknown as PrismaService;
     legalEnforcementEnabled = false;
     const enforcementMock = {
@@ -323,6 +342,86 @@ describe('AuthService', () => {
       },
     });
     expect(result.message).toContain('Revisá tu email');
+  });
+
+  describe('especialidad del catálogo (ENG-252)', () => {
+    const conId: RegisterProfessionalDto = {
+      ...proDto,
+      specialty: undefined,
+      specialtyId: CLINICA.id,
+    };
+
+    beforeEach(() => {
+      signUp.mockResolvedValue({
+        data: { user: { id: 'pro-1', identities: [{ id: 'abc' }] } },
+        error: null,
+      });
+    });
+
+    it('test_should_link_catalog_specialty_given_specialty_id_on_register', async () => {
+      findUniqueSpecialty.mockResolvedValue(CLINICA);
+
+      await service.registerProfessional(conId, ctx);
+
+      expect(linkSpecialty).toHaveBeenCalledWith({
+        data: [{ professional_id: 'pro-1', specialty_id: CLINICA.id }],
+        skipDuplicates: true,
+      });
+      expect(signUp.mock.calls[0][0].options.data.specialty).toBe(
+        'Clínica Médica',
+      );
+    });
+
+    it('test_should_reject_register_given_unknown_specialty_id', async () => {
+      await expect(
+        service.registerProfessional(conId, ctx),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(signUp).not.toHaveBeenCalled();
+      expect(linkSpecialty).not.toHaveBeenCalled();
+    });
+
+    it('test_should_link_specialty_given_legacy_text_matching_catalog', async () => {
+      await service.registerProfessional(
+        { ...proDto, specialty: '  clinica MEDICA ' },
+        ctx,
+      );
+
+      expect(linkSpecialty).toHaveBeenCalledWith({
+        data: [{ professional_id: 'pro-1', specialty_id: CLINICA.id }],
+        skipDuplicates: true,
+      });
+    });
+
+    it('con un texto que no está en el catálogo registra igual, sin vincular', async () => {
+      const result = await service.registerProfessional(
+        { ...proDto, specialty: 'Medicina del sueño' },
+        ctx,
+      );
+
+      expect(result.message).toContain('Revisá tu email');
+      expect(linkSpecialty).not.toHaveBeenCalled();
+    });
+
+    it('con el email ya registrado no vincula nada', async () => {
+      findUniqueSpecialty.mockResolvedValue(CLINICA);
+      signUp.mockResolvedValue({
+        data: { user: { id: 'ofuscado', identities: [] } },
+        error: null,
+      });
+
+      await service.registerProfessional(conId, ctx);
+
+      expect(linkSpecialty).not.toHaveBeenCalled();
+    });
+
+    it('si falla el vínculo, el registro no falla', async () => {
+      findUniqueSpecialty.mockResolvedValue(CLINICA);
+      linkSpecialty.mockRejectedValue(new Error('db caída'));
+
+      const result = await service.registerProfessional(conId, ctx);
+
+      expect(result.message).toContain('Revisá tu email');
+    });
   });
 
   it('registro profesional con email ya existente devuelve el MISMO mensaje', async () => {
