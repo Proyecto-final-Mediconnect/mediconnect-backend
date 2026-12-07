@@ -10,7 +10,10 @@ import {
   ProfessionalCancellationService,
   type ProfessionalCancellationResult,
 } from '../appointments/professional-cancellation.service';
-import { toLocalDateTime } from '../common/time/argentina-time';
+import {
+  todayInArgentina,
+  toLocalDateTime,
+} from '../common/time/argentina-time';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import {
@@ -532,7 +535,9 @@ export class SchedulesService {
         .eq('professional_id', userId)
         // Los bloqueos pasados no se muestran: no afectan ninguna reserva futura
         // y ensuciarían la lista para siempre. Quedan en la base como registro.
-        .gte('block_date', today())
+        // Hoy en Argentina, no en UTC: Render corre en UTC y entre las 21:00 y
+        // la medianoche los bloqueos del día desaparecerían antes de tiempo.
+        .gte('block_date', todayInArgentina())
         .order('block_date')
         .order('start_time', { nullsFirst: true }),
     ]);
@@ -591,42 +596,6 @@ export class SchedulesService {
       reason: row.reason,
     };
   }
-}
-
-/**
- * Fecha de hoy en `YYYY-MM-DD`, para filtrar bloqueos vencidos.
- *
- * En hora de Argentina, NO en UTC: `toISOString()` daría la fecha UTC y el
- * backend corre en Render (UTC). Entre las 21:00 y la medianoche de acá, la
- * fecha UTC ya es la de mañana, así que los bloqueos del día en curso
- * desaparecerían de la lista tres horas antes de que el día termine.
- *
- * `en-CA` se usa porque formatea como `YYYY-MM-DD`, que es justo lo que espera
- * la columna `date`. La zona está fija porque el MVP es solo Argentina (misma
- * premisa que `currency = 'ARS'`); cuando haya profesionales en otra zona, esto
- * pasa a salir del perfil.
- */
-const AR_TIMEZONE = 'America/Argentina/Buenos_Aires';
-
-/**
- * Se arma con `formatToParts` en vez de confiar en que un locale imprima
- * `YYYY-MM-DD`: si Node se compila sin ICU completo, `en-CA` cae a `en-US` y
- * pasa a devolver `MM/DD/YYYY`. El filtro de bloqueos seguiría corriendo, pero
- * comparando basura contra una columna `date` — el tipo de falla que no se ve
- * hasta que alguien nota que los bloqueos no aparecen.
- */
-const AR_DATE_PARTS = new Intl.DateTimeFormat('en-US', {
-  timeZone: AR_TIMEZONE,
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-});
-
-function today(): string {
-  const parts = Object.fromEntries(
-    AR_DATE_PARTS.formatToParts(new Date()).map((p) => [p.type, p.value]),
-  );
-  return `${parts.year}-${parts.month}-${parts.day}`;
 }
 
 function capitalize(word: string): string {
