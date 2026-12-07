@@ -67,6 +67,17 @@ enum payment_model {
   SPLIT
 }
 
+/// ADR-019 §5: deuda del profesional por un reembolso que no pudo cubrir.
+enum professional_debt_status {
+  ABIERTA
+  SALDADA
+}
+
+enum debt_recovery_source {
+  COBRO
+  PAGO_MANUAL
+}
+
 enum payment_status {
   PENDIENTE
   APROBADO
@@ -274,6 +285,7 @@ model Professional {
   clinical_record_entries ClinicalRecordEntry[]
   conversations           Conversation[]
   validated_summaries     ConsultationSummary[]
+  debts                   ProfessionalDebt[]
 
   @@index([status])
   // Catálogo público (ENG-49): el listado siempre filtra por status = VALIDADO
@@ -559,6 +571,7 @@ model Payment {
   appointment    Appointment           @relation(fields: [appointment_id], references: [id])
   webhook_events PaymentWebhookEvent[]
   refunds        Refund[]
+  debt_recoveries ProfessionalDebtRecovery[]
 
   @@map("payments")
 }
@@ -597,6 +610,7 @@ model Refund {
   last_error            String?
 
   payment Payment @relation(fields: [payment_id], references: [id])
+  debt    ProfessionalDebt?
 
   @@index([payment_id])
   @@map("refunds")
@@ -1044,4 +1058,43 @@ model PlatformSettings {
   updated_at                  DateTime @default(now()) @db.Timestamptz(6)
 
   @@map("platform_settings")
+}
+
+/// ADR-019 §5: lo que el profesional le debe a la plataforma por un reembolso
+/// que la plataforma cubrió. Una por reembolso.
+model ProfessionalDebt {
+  id              String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  professional_id String                   @db.Uuid
+  refund_id       String                   @unique @db.Uuid
+  amount          Decimal                  @db.Decimal(10, 2)
+  balance         Decimal                  @db.Decimal(10, 2)
+  status          professional_debt_status @default(ABIERTA)
+  /// Desde cuándo, si sigue abierta, el profesional sale del catálogo.
+  delist_at       DateTime                 @db.Timestamptz(6)
+  settled_at      DateTime?                @db.Timestamptz(6)
+  created_at      DateTime                 @default(now()) @db.Timestamptz(6)
+
+  professional Professional               @relation(fields: [professional_id], references: [profile_id])
+  refund       Refund                     @relation(fields: [refund_id], references: [id])
+  recoveries   ProfessionalDebtRecovery[]
+
+  @@map("professional_debts")
+}
+
+/// Cada parte de una deuda que se recuperó: de un cobro o de un pago manual.
+model ProfessionalDebtRecovery {
+  id          String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  debt_id     String               @db.Uuid
+  payment_id  String?              @db.Uuid
+  source      debt_recovery_source
+  amount      Decimal              @db.Decimal(10, 2)
+  recorded_by String?              @db.Uuid
+  note        String?
+  created_at  DateTime             @default(now()) @db.Timestamptz(6)
+
+  debt    ProfessionalDebt @relation(fields: [debt_id], references: [id])
+  payment Payment?         @relation(fields: [payment_id], references: [id])
+
+  @@index([debt_id])
+  @@map("professional_debt_recoveries")
 }

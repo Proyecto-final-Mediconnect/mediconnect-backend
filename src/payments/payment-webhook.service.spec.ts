@@ -120,9 +120,13 @@ describe('breakdownOf (ENG-210)', () => {
 
 describe('PaymentWebhookService', () => {
   let prisma: {
-    payment: { findUnique: jest.Mock; updateMany: jest.Mock };
+    payment: {
+      findUnique: jest.Mock;
+      updateMany: jest.Mock;
+      update: jest.Mock;
+    };
     refund: { create: jest.Mock; findFirst: jest.Mock };
-    appointment: { updateMany: jest.Mock };
+    appointment: { updateMany: jest.Mock; findUniqueOrThrow: jest.Mock };
     paymentWebhookEvent: { create: jest.Mock; update: jest.Mock };
     $transaction: jest.Mock;
   };
@@ -133,6 +137,7 @@ describe('PaymentWebhookService', () => {
     notifyPatientPaymentApproved: jest.Mock;
   };
   let refunds: { refundUnappliedPayment: jest.Mock };
+  let debts: { applyRecovery: jest.Mock };
   let service: PaymentWebhookService;
 
   beforeEach(() => {
@@ -140,12 +145,18 @@ describe('PaymentWebhookService', () => {
       payment: {
         findUnique: jest.fn().mockResolvedValue(PAYMENT_ROW),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        update: jest.fn().mockResolvedValue({}),
       },
       refund: {
         create: jest.fn().mockResolvedValue({ id: 'ref-1' }),
         findFirst: jest.fn().mockResolvedValue(null),
       },
-      appointment: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      appointment: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: jest
+          .fn()
+          .mockResolvedValue({ professional_id: 'pro-1' }),
+      },
       paymentWebhookEvent: {
         create: jest.fn().mockResolvedValue({ id: 'evt-1' }),
         update: jest.fn().mockResolvedValue({}),
@@ -166,12 +177,16 @@ describe('PaymentWebhookService', () => {
     refunds = {
       refundUnappliedPayment: jest.fn().mockResolvedValue('PROCESADO'),
     };
+    debts = {
+      applyRecovery: jest.fn().mockResolvedValue(new Prisma.Decimal(0)),
+    };
     service = new PaymentWebhookService(
       prisma as never,
       mercadopago as never,
       notifications as never,
       inApp as never,
       refunds as never,
+      debts as never,
     );
   });
 
@@ -242,6 +257,66 @@ describe('PaymentWebhookService', () => {
       'ya-procesado',
     );
     expect(prisma.appointment.updateMany).not.toHaveBeenCalled();
+  });
+
+  describe('recupero de deuda del profesional (ENG-210, ADR-019 §5)', () => {
+    const withRecovery = {
+      ...PAYMENT_ROW,
+      commission_percent: new Prisma.Decimal(10),
+      debt_recovered_amount: new Prisma.Decimal(7500),
+    };
+
+    it('test_should_apply_planned_recovery_and_reduce_net_given_confirmed_payment', async () => {
+      prisma.payment.findUnique.mockResolvedValue(withRecovery);
+      mercadopago.getPayment.mockResolvedValue(
+        mpPayment({ mercadopagoFee: 900 }),
+      );
+      debts.applyRecovery.mockResolvedValue(new Prisma.Decimal(5000));
+
+      await expect(service.handle(signed(), SECRET, NOW)).resolves.toBe(
+        'turno-confirmado',
+      );
+
+      expect(debts.applyRecovery).toHaveBeenCalledWith(prisma, {
+        professionalId: 'pro-1',
+        paymentId: 'pay-1',
+        max: new Prisma.Decimal(7500),
+        now: NOW,
+      });
+      // Lo aplicado reemplaza a lo planificado, y el neto lo descuenta:
+      // 15000 − 1500 − 900 − 5000.
+      expect(prisma.payment.update).toHaveBeenCalledWith({
+        where: { id: 'pay-1' },
+        data: {
+          debt_recovered_amount: new Prisma.Decimal(5000),
+          net_amount: new Prisma.Decimal(7600),
+        },
+      });
+    });
+
+    it('test_should_not_recover_given_payment_on_inactive_appointment', async () => {
+      prisma.payment.findUnique.mockResolvedValue(withRecovery);
+      prisma.appointment.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(service.handle(signed(), SECRET, NOW)).resolves.toBe(
+        'turno-no-confirmable',
+      );
+
+      // Se devuelve entero: no salda nada, y lo planificado queda en 0.
+      expect(debts.applyRecovery).not.toHaveBeenCalled();
+      expect(prisma.payment.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ debt_recovered_amount: 0 }),
+        }),
+      );
+    });
+
+    it('test_should_not_touch_debts_given_no_planned_recovery', async () => {
+      await service.handle(signed(), SECRET, NOW);
+
+      expect(debts.applyRecovery).not.toHaveBeenCalled();
+      expect(prisma.payment.update).not.toHaveBeenCalled();
+    });
   });
 
   it('pago aprobado de un turno ya cancelado: no lo revive', async () => {

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { CommissionModule } from '../commission/commission.module';
+import { ProfessionalDebtsModule } from '../professional-debts/professional-debts.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { AppointmentPaymentController } from './appointment-payment.controller';
 import { AppointmentPaymentService } from './appointment-payment.service';
@@ -22,7 +23,7 @@ import { PaymentsWebhookController } from './payments-webhook.controller';
  */
 @Module({
   // El webhook manda el email de confirmación al confirmar el turno (ENG-68).
-  imports: [CommissionModule, NotificationsModule],
+  imports: [CommissionModule, NotificationsModule, ProfessionalDebtsModule],
   controllers: [PaymentsWebhookController, AppointmentPaymentController],
   providers: [
     MercadoPagoService,

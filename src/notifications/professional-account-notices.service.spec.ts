@@ -89,6 +89,26 @@ describe('ProfessionalAccountNoticesService · licenseDecided', () => {
     expect(mensaje.text).toContain('https://web.test/profesional/agenda');
   });
 
+  it('test_should_tell_amount_cap_and_delist_date_given_debt_registered', async () => {
+    // ENG-210 (ADR-019 §5).
+    await service.debtRegistered(PRO, {
+      id: 'debt-1',
+      amount: 16200,
+      delistAt: new Date('2027-01-06T12:00:00.000Z'),
+      recoveryCapPercent: 50,
+    });
+
+    const [mensaje] = email.send.mock.calls[0] as [
+      { subject: string; text: string; idempotencyKey: string },
+    ];
+    expect(mensaje.subject).toBe('Tenés un saldo pendiente con MediConnect');
+    expect(mensaje.text).toContain('$ 16.200');
+    expect(mensaje.text).toContain('hasta el 50 % de cada uno');
+    expect(mensaje.text).toContain('6 de enero de 2027');
+    expect(mensaje.text).toContain('https://web.test/profesional/cobros');
+    expect(mensaje.idempotencyKey).toBe('debt:debt-1');
+  });
+
   it('sin mail configurado no hace nada', async () => {
     email.isConfigured.mockReturnValue(false);
 

@@ -1,8 +1,17 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { formatAmount } from './patient-notices';
 import { PrismaService } from '../prisma/prisma.service';
 import { renderNoticeEmail } from './appointment-emails';
 import { EmailService } from './email.service';
+
+/** `7 de enero de 2027`, en hora de Argentina. */
+const LONG_DATE = new Intl.DateTimeFormat('es-AR', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: 'America/Argentina/Buenos_Aires',
+});
 
 /** Lo que el administrador decidió sobre la matrícula (ENG-192). */
 export type LicenseDecisionNotice = 'VALIDADO' | 'RECHAZADO';
@@ -118,6 +127,33 @@ export class ProfessionalAccountNoticesService {
           url: this.webUrl('/profesional/agenda'),
           label: 'Ir a mi agenda',
         }),
+    );
+  }
+
+  /**
+   * ENG-210 (ADR-019 §5): le avisa que quedó una deuda a su cargo porque la
+   * plataforma cubrió un reembolso que su cuenta no pudo devolver.
+   */
+  async debtRegistered(
+    professionalId: string,
+    debt: {
+      id: string;
+      amount: number;
+      delistAt: Date;
+      recoveryCapPercent: number;
+    },
+  ): Promise<void> {
+    const amount = formatAmount(debt.amount) ?? 'un monto';
+    const delistDate = LONG_DATE.format(debt.delistAt);
+    // Una por deuda: si el job la registra dos veces, el mail llega una.
+    await this.sendTo(professionalId, `debt:${debt.id}`, (greeting) =>
+      renderNoticeEmail({
+        greeting,
+        title: 'Tenés un saldo pendiente con MediConnect',
+        body: `No pudimos hacer el reembolso de un turno porque tu cuenta de MercadoPago no tenía saldo, así que se lo pagamos nosotros al paciente. Quedó un saldo a tu cargo de ${amount}. Lo vamos a descontar de tus próximos cobros, hasta el ${debt.recoveryCapPercent} % de cada uno, o lo podés saldar antes comunicándote con el equipo de MediConnect. Si el ${delistDate} sigue pendiente, tu perfil deja de aparecer en el catálogo hasta que lo saldes.`,
+        url: this.webUrl('/profesional/cobros'),
+        label: 'Ver mis cobros',
+      }),
     );
   }
 

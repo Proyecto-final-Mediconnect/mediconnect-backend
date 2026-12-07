@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Post,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -34,6 +35,8 @@ import {
   ProfessionalSuspensionService,
   type SuspensionImpact,
 } from './professional-suspension.service';
+import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
+import { SettleDebtDto } from './dto/settle-debt.dto';
 
 /**
  * Administración de la plataforma (ENG-220): todo lo de `/admin` es solo para
@@ -48,6 +51,7 @@ export class AdminController {
     private readonly admin: AdminService,
     private readonly suspension: ProfessionalSuspensionService,
     private readonly platform: PlatformStatsService,
+    private readonly debts: ProfessionalDebtsService,
   ) {}
 
   /**
@@ -145,5 +149,27 @@ export class AdminController {
     @Body() dto: DecideLicenseDto,
   ) {
     return this.admin.decideLicense(requireAuth(req).userId, id, dto);
+  }
+
+  /**
+   * `GET /admin/debts` (ENG-210, ADR-019 §5): deudas abiertas de los
+   * profesionales, las que están por vencer primero.
+   */
+  @Get('debts')
+  listDebts() {
+    return this.debts.listOpen();
+  }
+
+  /**
+   * `POST /admin/debts/:id/settlement`: el profesional saldó la deuda por
+   * fuera. Salda el saldo entero y vuelve al catálogo si estaba afuera.
+   */
+  @Post('debts/:id/settlement')
+  settleDebt(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SettleDebtDto,
+  ) {
+    return this.debts.settleManually(requireAuth(req).userId, id, dto.note);
   }
 }

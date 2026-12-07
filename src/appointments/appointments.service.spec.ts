@@ -270,8 +270,13 @@ describe('AppointmentsService', () => {
       // qué profesionales están pendientes de validación probando UUIDs.
       const where = prisma.professional.findFirst.mock.calls[0][0].where as {
         status: string;
+        debts: unknown;
       };
       expect(where.status).toBe('VALIDADO');
+      // ENG-210 (ADR-019 §5): con una deuda vencida tampoco se lo reserva.
+      expect(where.debts).toEqual({
+        none: { status: 'ABIERTA', delist_at: { lte: expect.any(Date) } },
+      });
     });
 
     it('rechaza el rango invertido', async () => {
