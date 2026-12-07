@@ -131,6 +131,7 @@ describe('PaymentWebhookService', () => {
     $transaction: jest.Mock;
   };
   let mercadopago: { getPayment: jest.Mock };
+  let accounts: { getAccessToken: jest.Mock; tokenForPayment: jest.Mock };
   let notifications: { sendConfirmation: jest.Mock };
   let inApp: {
     notifyProfessional: jest.Mock;
@@ -167,6 +168,10 @@ describe('PaymentWebhookService', () => {
       fn(prisma),
     );
     mercadopago = { getPayment: jest.fn().mockResolvedValue(mpPayment()) };
+    accounts = {
+      getAccessToken: jest.fn().mockResolvedValue(undefined),
+      tokenForPayment: jest.fn().mockResolvedValue(undefined),
+    };
     notifications = {
       sendConfirmation: jest.fn().mockResolvedValue(undefined),
     };
@@ -187,6 +192,7 @@ describe('PaymentWebhookService', () => {
       inApp as never,
       refunds as never,
       debts as never,
+      accounts as never,
     );
   });
 
@@ -221,6 +227,33 @@ describe('PaymentWebhookService', () => {
     expect(prisma.paymentWebhookEvent.update).toHaveBeenCalledWith({
       where: { id: 'evt-1' },
       data: { processed: true, processed_at: NOW },
+    });
+  });
+
+  describe('split (ENG-210)', () => {
+    const PRO = '22222222-2222-4222-8222-222222222222';
+
+    it('test_should_fetch_payment_with_professional_token_given_split_webhook', async () => {
+      accounts.getAccessToken.mockResolvedValue('TOKEN-PRO');
+
+      await expect(
+        service.handle(signed({ professionalId: PRO }), SECRET, NOW),
+      ).resolves.toBe('turno-confirmado');
+
+      expect(accounts.getAccessToken).toHaveBeenCalledWith(PRO, NOW);
+      expect(mercadopago.getPayment).toHaveBeenCalledWith(
+        MP_PAYMENT_ID,
+        'TOKEN-PRO',
+      );
+    });
+
+    it('test_should_not_query_mp_given_split_webhook_without_valid_token', async () => {
+      await expect(
+        service.handle(signed({ professionalId: PRO }), SECRET, NOW),
+      ).resolves.toBe('pago-desconocido');
+
+      expect(mercadopago.getPayment).not.toHaveBeenCalled();
+      expect(prisma.payment.updateMany).not.toHaveBeenCalled();
     });
   });
 

@@ -8,7 +8,8 @@ import {
   refundPercentFor,
   resolvePolicy,
 } from '../professionals/cancellation-policy';
-import { MercadoPagoService } from './mercadopago.service';
+import { MercadoPagoAccountService } from './mercadopago-account.service';
+import { MercadoPagoService, tokenArg } from './mercadopago.service';
 
 /** Estado del reembolso de una cancelación, tal como lo ve el paciente. */
 export type RefundOutcome =
@@ -161,6 +162,7 @@ export class CancellationRefundService {
     private readonly mercadoPago: MercadoPagoService,
     private readonly notices: PatientNoticesService,
     private readonly debts: ProfessionalDebtsService,
+    private readonly accounts: MercadoPagoAccountService,
   ) {}
 
   /**
@@ -308,6 +310,7 @@ export class CancellationRefundService {
           mpPaymentId,
           amount.toNumber(),
           `unapplied-${mpPaymentId}`,
+          ...tokenArg(await this.accounts.tokenForPayment(paymentId)),
         );
         status =
           mp.status === 'approved'
@@ -443,6 +446,7 @@ export class CancellationRefundService {
         payment.mercadopago_payment_id,
         amount.toNumber(),
         `refund-${refund.id}`,
+        ...tokenArg(await this.accounts.tokenForPayment(payment.id)),
       );
       status =
         mp.status === 'approved'
@@ -588,19 +592,23 @@ export class CancellationRefundService {
       row.created_at.getTime() + REFUND_RETRY_WINDOW_HOURS * 3_600_000;
 
     try {
+      // ENG-210: un pago con split se reembolsa con el token del profesional.
+      const token = await this.accounts.tokenForPayment(row.payment.id);
       let mp: { id: string; status: string } | null = null;
       if (row.mercadopago_refund_id) {
         mp = await this.mercadoPago.getRefund(
           mpPaymentId,
           row.mercadopago_refund_id,
+          ...tokenArg(token),
         );
       } else {
-        mp = await this.findExistingRefund(mpPaymentId, row);
+        mp = await this.findExistingRefund(mpPaymentId, row, token);
         if (!mp && now.getTime() < windowEnd) {
           mp = await this.mercadoPago.refundPayment(
             mpPaymentId,
             row.amount.toNumber(),
             idempotencyKeyFor(row, mpPaymentId),
+            ...tokenArg(token),
           );
         }
       }
@@ -656,8 +664,12 @@ export class CancellationRefundService {
   private async findExistingRefund(
     mpPaymentId: string,
     row: { id: string; amount: Prisma.Decimal },
+    token: string | undefined,
   ): Promise<{ id: string; status: string } | null> {
-    const remote = await this.mercadoPago.listRefunds(mpPaymentId);
+    const remote = await this.mercadoPago.listRefunds(
+      mpPaymentId,
+      ...tokenArg(token),
+    );
     const candidates = remote.filter((r) =>
       new Prisma.Decimal(r.amount).equals(row.amount),
     );

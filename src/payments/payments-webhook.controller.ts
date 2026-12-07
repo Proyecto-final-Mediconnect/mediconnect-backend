@@ -47,6 +47,8 @@ export class PaymentsWebhookController {
     @Query('type') typeQuery: string | undefined,
     @Query('topic') topicQuery: string | undefined,
     @Body() payload: unknown,
+    // ENG-210: el profesional dueño de un pago con split.
+    @Query('pro') professionalQuery?: string,
   ) {
     const body = (
       typeof payload === 'object' && payload !== null ? payload : {}
@@ -71,6 +73,10 @@ export class PaymentsWebhookController {
           topicQuery ??
           (typeof body.type === 'string' ? body.type : undefined),
         payload,
+        // ENG-210: solo un UUID; cualquier otra cosa se ignora.
+        professionalId: UUID_PATTERN.test(professionalQuery ?? '')
+          ? professionalQuery
+          : undefined,
       },
       this.config.get<string>('MERCADOPAGO_WEBHOOK_SECRET'),
     );
@@ -84,3 +90,6 @@ function header(req: Request, name: string): string | undefined {
   const value = req.headers[name];
   return Array.isArray(value) ? value[0] : value;
 }
+
+const UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

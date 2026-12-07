@@ -213,6 +213,15 @@ class EnvironmentVariables {
   @IsUrl({ require_tld: false, require_protocol: true, protocols: ['https'] })
   MERCADOPAGO_OAUTH_REDIRECT_URI?: string;
 
+  /**
+   * ENG-210: cobrar con split (token del profesional + `marketplace_fee`).
+   * Apagado por default; con `true`, quien no vinculó su cuenta sale del catálogo.
+   */
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  PAYMENTS_SPLIT_ENABLED?: 'true' | 'false';
+
   // Claves maestras del cifrado del contenido clínico (ENG-216, ADR-020):
   // `k1:<base64 de 32 bytes>`, y para rotar `k1:<...>,k2:<...>` (la última es la
   // activa). Opcional: sin ella lo nuevo se guarda sin cifrar, como antes. El

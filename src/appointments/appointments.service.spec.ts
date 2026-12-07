@@ -281,6 +281,25 @@ describe('AppointmentsService', () => {
       });
     });
 
+    it('test_should_not_book_professional_without_payment_account_given_split_enabled', async () => {
+      // ENG-210: con split, sin cuenta de MercadoPago no se lo puede reservar.
+      prisma.professional.findFirst.mockResolvedValue(null);
+      process.env.PAYMENTS_SPLIT_ENABLED = 'true';
+      try {
+        await expect(
+          service.getAvailability(PRO_ID, { from: MONDAY, to: MONDAY }, NOW),
+        ).rejects.toBeInstanceOf(NotFoundException);
+      } finally {
+        delete process.env.PAYMENTS_SPLIT_ENABLED;
+      }
+
+      expect(
+        prisma.professional.findFirst.mock.calls[0][0].where,
+      ).toMatchObject({
+        payment_account: { is: { status: { in: ['VINCULADA', 'ERROR'] } } },
+      });
+    });
+
     it('rechaza el rango invertido', async () => {
       await expect(
         service.getAvailability(

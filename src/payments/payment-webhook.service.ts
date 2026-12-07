@@ -8,10 +8,12 @@ import { ProfessionalDebtsService } from '../professional-debts/professional-deb
 import { PrismaService } from '../prisma/prisma.service';
 import { CancellationRefundService } from './cancellation-refund.service';
 import { verifyWebhookSignature } from './mercadopago-signature';
+import { MercadoPagoAccountService } from './mercadopago-account.service';
 import {
   MercadoPagoApiError,
   MercadoPagoPayment,
   MercadoPagoService,
+  tokenArg,
 } from './mercadopago.service';
 import {
   APPROVED_STATUS,
@@ -26,6 +28,11 @@ export interface IncomingWebhook {
   /** `payment`, `merchant_order`, ... Llega como `type` o, en IPN, `topic`. */
   topic: string | undefined;
   payload: unknown;
+  /**
+   * ENG-210: `?pro=` de la URL de notificación de un pago con split. El pago es
+   * del profesional, así que se le pregunta a MercadoPago con su token.
+   */
+  professionalId?: string;
 }
 
 /**
@@ -87,6 +94,7 @@ export class PaymentWebhookService {
     private readonly inApp: InAppNotificationsService,
     private readonly refunds: CancellationRefundService,
     private readonly debts: ProfessionalDebtsService,
+    private readonly accounts: MercadoPagoAccountService,
   ) {}
 
   async handle(
@@ -141,9 +149,28 @@ export class PaymentWebhookService {
 
     // Si la API de MercadoPago falla, esto tira y el controller contesta 5xx:
     // es el único caso en el que queremos que MercadoPago reintente.
+    // Pago con split: con el token de la plataforma MercadoPago no lo encuentra.
+    // Si el profesional ya no tiene token (desvinculó entre el pago y el aviso),
+    // queda para revisar a mano.
+    let token: string | undefined;
+    if (incoming.professionalId) {
+      token =
+        (await this.accounts.getAccessToken(incoming.professionalId, now)) ??
+        undefined;
+      if (!token) {
+        this.logger.error(
+          `Webhook de un pago con split (payment_id=${mpPaymentId}) de un profesional sin token vigente (${incoming.professionalId}).`,
+        );
+        return 'pago-desconocido';
+      }
+    }
+
     let mpPayment: MercadoPagoPayment;
     try {
-      mpPayment = await this.mercadopago.getPayment(mpPaymentId);
+      mpPayment = await this.mercadopago.getPayment(
+        mpPaymentId,
+        ...tokenArg(token),
+      );
     } catch (error) {
       // 404: el pago no existe para nuestro token (credenciales de prueba
       // contra un pago real, o una notificación de otra cuenta). No es

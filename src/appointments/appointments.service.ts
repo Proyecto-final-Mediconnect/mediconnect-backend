@@ -15,6 +15,7 @@ import {
   RefundOutcome,
 } from '../payments/cancellation-refund.service';
 import { withoutOverdueDebt } from '../professional-debts/debt-rules';
+import { withPaymentAccount } from '../payments/split-rules';
 import { CommissionService } from '../commission/commission.service';
 import { Prisma } from '../../generated/prisma/client';
 import { paymentBreakdown } from '../commission/commission';
@@ -1115,6 +1116,8 @@ export class AppointmentsService {
         status: BOOKABLE_STATUS,
         // ENG-210 (ADR-019 §5): con una deuda vencida no se lo puede reservar.
         ...withoutOverdueDebt(new Date()),
+        // ENG-210: con split, sin cuenta de MercadoPago no puede cobrar.
+        ...withPaymentAccount(),
       },
       select: {
         profile_id: true,
