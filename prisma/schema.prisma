@@ -36,6 +36,18 @@ enum professional_status {
   SUSPENDIDO
 }
 
+/// ENG-209 (ADR-019, punto 3): estado de la cuenta de MercadoPago del profesional.
+/// `PENDIENTE`: empezó la vinculación y todavía no volvió de MercadoPago.
+/// `REVOCADA`: MercadoPago ya no acepta el refresh token (lo revocó el profesional).
+/// `ERROR`: la última renovación falló por otro motivo; se reintenta.
+enum payment_account_status {
+  PENDIENTE
+  VINCULADA
+  REVOCADA
+  ERROR
+  DESVINCULADA
+}
+
 enum appointment_status {
   RESERVADO_SIN_PAGAR
   CONFIRMADO
@@ -256,12 +268,13 @@ model Professional {
   created_at             DateTime            @default(now()) @db.Timestamptz(6)
   updated_at             DateTime            @default(now()) @db.Timestamptz(6)
 
-  profile                 Profile                 @relation(fields: [profile_id], references: [id], onDelete: Cascade)
+  profile                 Profile                     @relation(fields: [profile_id], references: [id], onDelete: Cascade)
   specialties             ProfessionalSpecialty[]
   education               ProfessionalEducation[]
   schedule_rules          ScheduleRule[]
   schedule_blocks         ScheduleBlock[]
   cancellation_policy     CancellationPolicy?
+  payment_account         ProfessionalPaymentAccount?
   appointments            Appointment[]
   reviews                 Review[]
   review_responses        ReviewResponse[]
@@ -409,6 +422,39 @@ model ScheduleBlock {
   @@map("schedule_blocks")
 }
 
+/// ENG-209 (ADR-019, punto 3): la cuenta de MercadoPago que el profesional vincula
+/// por OAuth para cobrar con split. Los tokens se guardan cifrados por la
+/// aplicación (`MercadoPagoTokenCipher`, clave de `DATA_ENCRYPTION_KEYS`) y nunca
+/// salen de la API. El `state` del OAuth se guarda como hash: es de un solo uso.
+model ProfessionalPaymentAccount {
+  professional_id    String                 @id @db.Uuid
+  status             payment_account_status
+  /// `user_id` de MercadoPago: el `collector_id` de los pagos.
+  mp_user_id         String?                @db.VarChar(20)
+  access_token_enc   String?
+  refresh_token_enc  String?
+  public_key         String?                @db.VarChar(100)
+  live_mode          Boolean?
+  token_expires_at   DateTime?              @db.Timestamptz(6)
+  linked_at          DateTime?              @db.Timestamptz(6)
+  last_refreshed_at  DateTime?              @db.Timestamptz(6)
+  last_error         String?                @db.VarChar(200)
+  oauth_state_hash   String?                @db.Char(64)
+  oauth_verifier_enc String?
+  /// Adónde vuelve al terminar: `web` o `app`.
+  oauth_return_to    String?                @db.VarChar(3)
+  oauth_started_at   DateTime?              @db.Timestamptz(6)
+  created_at         DateTime               @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime               @default(now()) @updatedAt @db.Timestamptz(6)
+
+  professional Professional @relation(fields: [professional_id], references: [profile_id], onDelete: Cascade)
+
+  @@unique([oauth_state_hash])
+  @@index([mp_user_id])
+  @@index([status, token_expires_at])
+  @@map("professional_payment_accounts")
+}
+
 /// Política de cancelación/reembolso por profesional (1:1).
 model CancellationPolicy {
   professional_id        String   @id @db.Uuid
@@ -433,31 +479,31 @@ model CancellationPolicy {
 /// esa cláusula NO es equivalente — impediría revender un turno cancelado — así
 /// que el índice vive solo en el SQL de la migración.
 model Appointment {
-  id                            String                    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  patient_id                    String                    @db.Uuid
-  professional_id               String                    @db.Uuid
-  scheduled_at                  DateTime                  @db.Timestamptz(6)
-  duration_minutes              Int                       @db.SmallInt
-  price                         Decimal                   @db.Decimal(10, 2)
-  status                        appointment_status        @default(RESERVADO_SIN_PAGAR)
+  id                            String                       @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  patient_id                    String                       @db.Uuid
+  professional_id               String                       @db.Uuid
+  scheduled_at                  DateTime                     @db.Timestamptz(6)
+  duration_minutes              Int                          @db.SmallInt
+  price                         Decimal                      @db.Decimal(10, 2)
+  status                        appointment_status           @default(RESERVADO_SIN_PAGAR)
   cancellation_reason           String?
-  cancelled_at                  DateTime?                 @db.Timestamptz(6)
+  cancelled_at                  DateTime?                    @db.Timestamptz(6)
   /// Copia de la política de cancelación al reservar (ENG-65). La escribe un
   /// trigger; NULL = el profesional no tenía política y aplica el default.
-  policy_hours_full_refund      Int?                      @db.SmallInt
-  policy_hours_partial_refund   Int?                      @db.SmallInt
-  policy_partial_refund_percent Int?                      @db.SmallInt
+  policy_hours_full_refund      Int?                         @db.SmallInt
+  policy_hours_partial_refund   Int?                         @db.SmallInt
+  policy_partial_refund_percent Int?                         @db.SmallInt
   /// Cuándo se movió de horario (ENG-66). Un turno se reprograma una sola vez.
-  rescheduled_at                DateTime?                 @db.Timestamptz(6)
+  rescheduled_at                DateTime?                    @db.Timestamptz(6)
   /// Quién canceló (ADR-018, caso 10). `null` en un turno que nadie canceló.
   cancelled_by                  appointment_cancelled_by?
   /// Hasta cuándo el paciente puede elegir en `A_REPROGRAMAR` (ADR-018, caso 2):
   /// la hora original del turno o 48 h desde el aviso, lo que llegue primero.
-  reprogram_deadline            DateTime?                 @db.Timestamptz(6)
+  reprogram_deadline            DateTime?                    @db.Timestamptz(6)
   /// ENG-237: por qué quedó a reprogramar si no fue una cancelación a mano.
   reprogram_cause               appointment_reprogram_cause?
-  created_at                    DateTime                  @default(now()) @db.Timestamptz(6)
-  updated_at                    DateTime                  @default(now()) @db.Timestamptz(6)
+  created_at                    DateTime                     @default(now()) @db.Timestamptz(6)
+  updated_at                    DateTime                     @default(now()) @db.Timestamptz(6)
 
   patient                 Patient                @relation(fields: [patient_id], references: [profile_id])
   professional            Professional           @relation(fields: [professional_id], references: [profile_id])

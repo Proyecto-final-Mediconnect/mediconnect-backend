@@ -228,6 +228,10 @@ export class AccountDeletionService {
             mercadopago_account_id: null,
           },
         });
+        // ENG-209: sin tokens para cobrar en su nombre.
+        await tx.professionalPaymentAccount.deleteMany({
+          where: { professional_id: userId },
+        });
         await tx.scheduleRule.deleteMany({
           where: { professional_id: userId },
         });
