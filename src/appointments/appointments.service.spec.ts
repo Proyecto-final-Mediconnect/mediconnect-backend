@@ -89,6 +89,7 @@ describe('AppointmentsService', () => {
     professional: { findFirst: jest.Mock; findMany: jest.Mock };
     patient: { findMany: jest.Mock };
     refund: { findMany: jest.Mock };
+    payment: { findMany: jest.Mock };
     cancellationPolicy: { findMany: jest.Mock };
     scheduleRule: { findMany: jest.Mock };
     scheduleBlock: { findMany: jest.Mock };
@@ -141,6 +142,7 @@ describe('AppointmentsService', () => {
       cancellationPolicy: { findMany: jest.fn().mockResolvedValue([]) },
       scheduleRule: { findMany: jest.fn().mockResolvedValue([RULE_ROW]) },
       scheduleBlock: { findMany: jest.fn().mockResolvedValue([]) },
+      payment: { findMany: jest.fn().mockResolvedValue([]) },
       appointment: {
         findMany: jest.fn().mockResolvedValue([]),
         update: jest.fn().mockResolvedValue(CANCELLED_PRISMA_ROW),
@@ -544,6 +546,87 @@ describe('AppointmentsService', () => {
   });
 
   describe('listMine', () => {
+    // ENG-212 (ADR-019): cuánto le queda al profesional de cada turno.
+    describe('desglose para el profesional', () => {
+      const CON_COMISION = {
+        ...INSERTED_ROW,
+        status: 'CONFIRMADO',
+        commission_percent: '10.00',
+        is_first_consultation: true,
+      };
+
+      it('test_should_show_commission_and_net_given_professional_and_credited_payment', async () => {
+        results = [{ data: [CON_COMISION], error: null }];
+        prisma.payment.findMany.mockResolvedValue([
+          {
+            appointment_id: INSERTED_ROW.id,
+            status: 'APROBADO',
+            commission_percent: new Prisma.Decimal(10),
+            mercadopago_fee: new Prisma.Decimal('980.55'),
+            debt_recovered_amount: new Prisma.Decimal(500),
+          },
+        ]);
+
+        const [view] = await service.listMine(TOKEN, PRO_ID);
+
+        expect(view.earnings).toEqual({
+          commissionPercent: 10,
+          isFirstConsultation: true,
+          commission: 1500,
+          netBeforeMercadoPago: 13500,
+          mercadopagoFee: 980.55,
+          debtRecovered: 500,
+          // 15000 − 1500 − 980,55 − 500
+          net: 12019.45,
+        });
+      });
+
+      it('test_should_leave_net_null_given_payment_not_credited_yet', async () => {
+        results = [{ data: [CON_COMISION], error: null }];
+        prisma.payment.findMany.mockResolvedValue([
+          {
+            appointment_id: INSERTED_ROW.id,
+            status: 'PENDIENTE',
+            // Bajó a 5 % al ir a pagar: manda el del pago.
+            commission_percent: new Prisma.Decimal(5),
+            mercadopago_fee: null,
+            // Planificado, todavía no descontado.
+            debt_recovered_amount: new Prisma.Decimal(7500),
+          },
+        ]);
+
+        const [view] = await service.listMine(TOKEN, PRO_ID);
+
+        expect(view.earnings).toMatchObject({
+          commissionPercent: 5,
+          commission: 750,
+          netBeforeMercadoPago: 14250,
+          mercadopagoFee: null,
+          debtRecovered: 0,
+          net: null,
+        });
+      });
+
+      it('test_should_hide_breakdown_given_patient_viewer', async () => {
+        results = [{ data: [CON_COMISION], error: null }];
+
+        const [view] = await service.listMine(TOKEN, PATIENT_ID);
+
+        expect(view.earnings).toBeNull();
+        expect(prisma.payment.findMany).not.toHaveBeenCalled();
+      });
+
+      it('test_should_hide_breakdown_given_appointment_before_commission', async () => {
+        results = [
+          { data: [{ ...INSERTED_ROW, status: 'CONFIRMADO' }], error: null },
+        ];
+
+        const [view] = await service.listMine(TOKEN, PRO_ID);
+
+        expect(view.earnings).toBeNull();
+      });
+    });
+
     // ENG-229: los plazos vienen calculados, así web y mobile no repiten reglas.
     describe('plazos del turno', () => {
       it('uno sin pagar trae hasta cuándo pagarlo, la sala y el cierre manual', async () => {

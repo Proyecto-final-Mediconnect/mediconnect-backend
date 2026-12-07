@@ -29,6 +29,8 @@ import { UpdateProfessionalProfileDto } from './dto/update-professional-profile.
 import { ProfessionalStatsService } from './professional-stats.service';
 import { MyPatientsService } from './my-patients.service';
 import { ProfessionalsService } from './professionals.service';
+import { CommissionService } from '../commission/commission.service';
+import { PricePreviewQueryDto } from './dto/price-preview-query.dto';
 import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 
 /**
@@ -59,6 +61,7 @@ export class ProfessionalsController {
     private readonly stats: ProfessionalStatsService,
     private readonly myPatients: MyPatientsService,
     private readonly debts: ProfessionalDebtsService,
+    private readonly commission: CommissionService,
   ) {}
 
   /**
@@ -70,6 +73,17 @@ export class ProfessionalsController {
   getMyEarnings(@Req() req: Request, @Query() query: EarningsQueryDto) {
     const { userId } = requireAuth(req);
     return this.earnings.list(userId, query);
+  }
+
+  /**
+   * ENG-212: al fijar el precio, cuánto le queda de cada consulta (primera y
+   * siguientes) después de la comisión. Los porcentajes y el cálculo son los
+   * del backend: el cliente no los repite.
+   */
+  @Get('me/price-preview')
+  getPricePreview(@Req() req: Request, @Query() query: PricePreviewQueryDto) {
+    requireAuth(req);
+    return this.commission.preview(query.price);
   }
 
   /**

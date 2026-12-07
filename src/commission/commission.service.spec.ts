@@ -84,6 +84,34 @@ describe('CommissionService (ENG-210)', () => {
     });
   });
 
+  describe('preview (ENG-212)', () => {
+    it('test_should_show_net_for_first_and_followup_given_price', async () => {
+      await expect(service.preview(18000)).resolves.toEqual({
+        price: 18000,
+        firstConsultation: {
+          commissionPercent: 10,
+          commission: 1800,
+          netBeforeMercadoPago: 16200,
+        },
+        followUp: {
+          commissionPercent: 5,
+          commission: 900,
+          netBeforeMercadoPago: 17100,
+        },
+      });
+    });
+
+    it('test_should_round_to_cents_given_fractional_price', async () => {
+      const preview = await service.preview(12345.67);
+
+      expect(preview.followUp).toEqual({
+        commissionPercent: 5,
+        commission: 617.28,
+        netBeforeMercadoPago: 11728.39,
+      });
+    });
+  });
+
   describe('resolveForCheckout', () => {
     it('test_should_keep_followup_rate_without_queries_given_frozen_followup', async () => {
       prisma.appointment.findUnique.mockResolvedValue({

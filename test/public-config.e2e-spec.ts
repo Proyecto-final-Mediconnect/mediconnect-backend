@@ -73,7 +73,11 @@ describe('GET /config (e2e)', () => {
         maxFullRefundHours: MAX_FULL_REFUND_HOURS,
         minPartialRefundPercent: MIN_PARTIAL_REFUND_PERCENT,
       },
-      commission: { firstConsultationPercent: 10, followUpPercent: 5 },
+      commission: {
+        firstConsultationPercent: 10,
+        followUpPercent: 5,
+        paidBy: 'PROFESIONAL',
+      },
     });
   });
 

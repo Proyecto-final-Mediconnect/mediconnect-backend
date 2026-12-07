@@ -24,6 +24,7 @@ describe('PublicConfigController', () => {
     expect(config.commission).toEqual({
       firstConsultationPercent: 10,
       followUpPercent: 5.5,
+      paidBy: 'PROFESIONAL',
     });
   });
 });
