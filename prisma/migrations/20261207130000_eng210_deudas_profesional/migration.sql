@@ -25,9 +25,9 @@ $$;
 
 create table if not exists public.professional_debts (
   id uuid primary key default gen_random_uuid(),
-  professional_id uuid not null references public.professionals (profile_id),
+  professional_id uuid not null references public.professionals (profile_id) on delete restrict on update cascade,
   -- Una deuda por reembolso: registrarla dos veces sería cobrarla dos veces.
-  refund_id uuid not null unique references public.refunds (id),
+  refund_id uuid not null unique references public.refunds (id) on delete restrict on update cascade,
   amount numeric(10, 2) not null,
   balance numeric(10, 2) not null,
   status public.professional_debt_status not null default 'ABIERTA',
@@ -51,13 +51,13 @@ create index if not exists professional_debts_open_idx
 
 create table if not exists public.professional_debt_recoveries (
   id uuid primary key default gen_random_uuid(),
-  debt_id uuid not null references public.professional_debts (id),
+  debt_id uuid not null references public.professional_debts (id) on delete restrict on update cascade,
   -- El cobro del que se descontó (COBRO). NULL en un PAGO_MANUAL.
-  payment_id uuid references public.payments (id),
+  payment_id uuid references public.payments (id) on delete restrict on update cascade,
   source public.debt_recovery_source not null,
   amount numeric(10, 2) not null,
   -- El administrador que registró un pago manual, y su nota.
-  recorded_by uuid references public.profiles (id),
+  recorded_by uuid references public.profiles (id) on delete restrict on update cascade,
   note text,
   created_at timestamptz not null default now(),
   constraint professional_debt_recoveries_amount_positive check (amount > 0),
@@ -67,7 +67,7 @@ create table if not exists public.professional_debt_recoveries (
   )
 );
 
-create index if not exists professional_debt_recoveries_debt_idx
+create index if not exists professional_debt_recoveries_debt_id_idx
   on public.professional_debt_recoveries (debt_id);
 
 -- Solo el backend: el profesional ve las suyas por `GET /professionals/me/debts`.
