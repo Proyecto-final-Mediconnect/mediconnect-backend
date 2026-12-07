@@ -7,9 +7,6 @@ import {
   monthsBetween,
 } from '../professionals/professional-stats.service';
 
-/** Cuántas especialidades se listan: las que más profesionales validados tienen. */
-export const TOP_SPECIALTIES = 8;
-
 const ZONA = 'America/Argentina/Buenos_Aires';
 
 /** La última verificación de la cadena de hash de la historia clínica (ENG-85). */
@@ -42,7 +39,11 @@ export interface PlatformStats {
     pendientes: number;
     rechazados: number;
     suspendidos: number;
-    /** De los validados, por especialidad, de la que más tiene a la que menos. */
+    /**
+     * De los validados, por especialidad, de la que más tiene a la que menos.
+     * Van todas: el catálogo es curado y corto, y cortar en las primeras
+     * dejaba especialidades con profesionales sin aparecer.
+     */
     porEspecialidad: { especialidad: string; profesionales: number }[];
   };
   /** Turnos del período, por la fecha del turno. */
@@ -137,8 +138,7 @@ export class PlatformStatsService {
          where p.status = 'VALIDADO'::professional_status
            and pr.deleted_at is null
          group by s.name
-         order by profesionales desc, s.name asc
-         limit ${TOP_SPECIALTIES}`,
+         order by profesionales desc, s.name asc`,
       this.prisma.appointment.groupBy({
         by: ['status'],
         where: { scheduled_at: enPeriodo },
