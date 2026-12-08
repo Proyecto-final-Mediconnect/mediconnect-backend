@@ -199,3 +199,21 @@ describe('aviso al profesional que no se conectó (ENG-237)', () => {
     expect(body).toContain('Queda registrado en tu actividad');
   });
 });
+
+describe('aviso de activación del cobro con split (ENG-255)', () => {
+  it('test_should_render_split_activation_with_date_in_argentina', () => {
+    const { title, body } = renderInAppNotification('ACTIVACION_COBRO_SPLIT', {
+      // Medianoche del 15 en Argentina: en UTC ya es el 15 a las 3.
+      startsAt: '2027-01-15T03:00:00.000Z',
+    });
+    expect(title).toBe('Vinculá tu cuenta de MercadoPago');
+    expect(body).toMatch(/^Desde el 15 de enero /);
+    expect(body).toContain('tu perfil deja de aparecer en el catálogo');
+  });
+
+  it('test_should_render_split_activation_without_date_given_missing_payload', () => {
+    expect(renderInAppNotification('ACTIVACION_COBRO_SPLIT', {}).body).toMatch(
+      /^Pronto /,
+    );
+  });
+});

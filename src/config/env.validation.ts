@@ -1,6 +1,7 @@
 import { plainToInstance, Transform } from 'class-transformer';
 import {
   IsIn,
+  IsISO8601,
   IsOptional,
   IsString,
   IsUrl,
@@ -283,6 +284,23 @@ class EnvironmentVariables {
       'PAYMENTS_SPLIT_PILOT_PROFESSIONALS: IDs de profesionales separados por coma',
   })
   PAYMENTS_SPLIT_PILOT_PROFESSIONALS?: string;
+
+  /**
+   * ENG-255: fecha en que se va a prender el split (ISO 8601, p. ej.
+   * `2027-01-15` o `2027-01-15T00:00:00-03:00`). Solo anuncia: la web muestra
+   * el aviso y el job `notify-split-activation` les escribe a los que no
+   * vincularon su cuenta. No prende nada; eso sigue siendo `PAYMENTS_SPLIT_ENABLED`.
+   */
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsISO8601(
+    { strict: true },
+    {
+      message:
+        'PAYMENTS_SPLIT_STARTS_AT debe ser una fecha ISO 8601 (p. ej. 2027-01-15).',
+    },
+  )
+  PAYMENTS_SPLIT_STARTS_AT?: string;
 
   // Claves maestras del cifrado del contenido clínico (ENG-216, ADR-020):
   // `k1:<base64 de 32 bytes>`, y para rotar `k1:<...>,k2:<...>` (la última es la
