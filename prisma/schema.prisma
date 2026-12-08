@@ -36,6 +36,18 @@ enum professional_status {
   SUSPENDIDO
 }
 
+/// ENG-209 (ADR-019, punto 3): estado de la cuenta de MercadoPago del profesional.
+/// `PENDIENTE`: empezó la vinculación y todavía no volvió de MercadoPago.
+/// `REVOCADA`: MercadoPago ya no acepta el refresh token (lo revocó el profesional).
+/// `ERROR`: la última renovación falló por otro motivo; se reintenta.
+enum payment_account_status {
+  PENDIENTE
+  VINCULADA
+  REVOCADA
+  ERROR
+  DESVINCULADA
+}
+
 enum appointment_status {
   RESERVADO_SIN_PAGAR
   CONFIRMADO
@@ -274,12 +286,13 @@ model Professional {
   created_at             DateTime            @default(now()) @db.Timestamptz(6)
   updated_at             DateTime            @default(now()) @db.Timestamptz(6)
 
-  profile                 Profile                 @relation(fields: [profile_id], references: [id], onDelete: Cascade)
+  profile                 Profile                     @relation(fields: [profile_id], references: [id], onDelete: Cascade)
   specialties             ProfessionalSpecialty[]
   education               ProfessionalEducation[]
   schedule_rules          ScheduleRule[]
   schedule_blocks         ScheduleBlock[]
   cancellation_policy     CancellationPolicy?
+  payment_account         ProfessionalPaymentAccount?
   appointments            Appointment[]
   reviews                 Review[]
   review_responses        ReviewResponse[]
@@ -426,6 +439,39 @@ model ScheduleBlock {
   @@unique([professional_id, block_date, start_time], map: "schedule_blocks_professional_date_start_key")
   @@index([professional_id, block_date], map: "schedule_blocks_professional_date_idx")
   @@map("schedule_blocks")
+}
+
+/// ENG-209 (ADR-019, punto 3): la cuenta de MercadoPago que el profesional vincula
+/// por OAuth para cobrar con split. Los tokens se guardan cifrados por la
+/// aplicación (`MercadoPagoTokenCipher`, clave de `DATA_ENCRYPTION_KEYS`) y nunca
+/// salen de la API. El `state` del OAuth se guarda como hash: es de un solo uso.
+model ProfessionalPaymentAccount {
+  professional_id    String                 @id @db.Uuid
+  status             payment_account_status
+  /// `user_id` de MercadoPago: el `collector_id` de los pagos.
+  mp_user_id         String?                @db.VarChar(20)
+  access_token_enc   String?
+  refresh_token_enc  String?
+  public_key         String?                @db.VarChar(100)
+  live_mode          Boolean?
+  token_expires_at   DateTime?              @db.Timestamptz(6)
+  linked_at          DateTime?              @db.Timestamptz(6)
+  last_refreshed_at  DateTime?              @db.Timestamptz(6)
+  last_error         String?                @db.VarChar(200)
+  oauth_state_hash   String?                @db.Char(64)
+  oauth_verifier_enc String?
+  /// Adónde vuelve al terminar: `web` o `app`.
+  oauth_return_to    String?                @db.VarChar(3)
+  oauth_started_at   DateTime?              @db.Timestamptz(6)
+  created_at         DateTime               @default(now()) @db.Timestamptz(6)
+  updated_at         DateTime               @default(now()) @updatedAt @db.Timestamptz(6)
+
+  professional Professional @relation(fields: [professional_id], references: [profile_id], onDelete: Cascade)
+
+  @@unique([oauth_state_hash])
+  @@index([mp_user_id])
+  @@index([status, token_expires_at])
+  @@map("professional_payment_accounts")
 }
 
 /// Política de cancelación/reembolso por profesional (1:1).

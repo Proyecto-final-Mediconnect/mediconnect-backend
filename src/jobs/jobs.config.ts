@@ -22,6 +22,8 @@ export const JOBS = {
   'resolve-reprogram-deadlines': { everyMinutes: 5 },
   /** ENG-205 (ADR-018, caso 16): retoma los reembolsos que quedaron pendientes. */
   'retry-pending-refunds': { everyMinutes: 15 },
+  /** ENG-209 (ADR-019): renueva los tokens de MercadoPago que vencen en 30 días. */
+  'refresh-mercadopago-tokens': { everyMinutes: 1440 },
 } as const satisfies Record<string, { everyMinutes: number }>;
 
 export type JobName = keyof typeof JOBS;

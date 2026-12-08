@@ -5,7 +5,13 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { AppointmentPaymentController } from './appointment-payment.controller';
 import { AppointmentPaymentService } from './appointment-payment.service';
 import { CancellationRefundService } from './cancellation-refund.service';
+import {
+  MercadoPagoOAuthCallbackController,
+  PaymentAccountController,
+} from './mercadopago-account.controller';
+import { MercadoPagoAccountService } from './mercadopago-account.service';
 import { MercadoPagoService } from './mercadopago.service';
+import { MercadoPagoTokenCipher } from './mercadopago-token-cipher';
 import { PaymentWebhookService } from './payment-webhook.service';
 import { PaymentsWebhookController } from './payments-webhook.controller';
 
@@ -24,17 +30,29 @@ import { PaymentsWebhookController } from './payments-webhook.controller';
 @Module({
   // El webhook manda el email de confirmación al confirmar el turno (ENG-68).
   imports: [CommissionModule, NotificationsModule, ProfessionalDebtsModule],
-  controllers: [PaymentsWebhookController, AppointmentPaymentController],
+  controllers: [
+    PaymentsWebhookController,
+    AppointmentPaymentController,
+    // ENG-209: vinculación de la cuenta de MercadoPago del profesional.
+    PaymentAccountController,
+    MercadoPagoOAuthCallbackController,
+  ],
   providers: [
     MercadoPagoService,
     PaymentWebhookService,
     AppointmentPaymentService,
     CancellationRefundService,
+    MercadoPagoAccountService,
+    {
+      provide: MercadoPagoTokenCipher,
+      useFactory: () => MercadoPagoTokenCipher.fromEnv(),
+    },
   ],
   exports: [
     MercadoPagoService,
     AppointmentPaymentService,
     CancellationRefundService,
+    MercadoPagoAccountService,
   ],
 })
 export class PaymentsModule {}
