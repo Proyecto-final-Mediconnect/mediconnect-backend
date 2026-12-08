@@ -498,7 +498,7 @@ export function toXlsx(
         value: (r) => r.commission,
       },
       {
-        header: 'Costo MercadoPago',
+        header: 'Cargo de MercadoPago',
         width: 18,
         format: 'moneda',
         value: (r) => r.mercadopagoFee,

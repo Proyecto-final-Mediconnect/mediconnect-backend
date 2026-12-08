@@ -383,7 +383,7 @@ describe('EarningsService', () => {
         'Cobrado',
         'Reembolsado',
         'Comisión',
-        'Costo MercadoPago',
+        'Cargo de MercadoPago',
         'Deuda descontada',
         'Neto',
         'Estado',
