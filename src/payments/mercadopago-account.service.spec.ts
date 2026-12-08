@@ -70,6 +70,7 @@ describe('MercadoPagoAccountService', () => {
     $transaction: jest.Mock;
   };
   let env: Record<string, string>;
+  let notices: { paymentAccountProblem: jest.Mock };
   const realFetch = global.fetch;
 
   beforeEach(() => {
@@ -104,11 +105,13 @@ describe('MercadoPagoAccountService', () => {
       },
     };
     const mercadopago = { isSandbox: () => true };
+    notices = { paymentAccountProblem: jest.fn().mockResolvedValue(undefined) };
     service = new MercadoPagoAccountService(
       prisma as unknown as PrismaService,
       config as unknown as ConfigService,
       mercadopago as unknown as MercadoPagoService,
       cipher,
+      notices as never,
     );
   });
 
@@ -158,6 +161,7 @@ describe('MercadoPagoAccountService', () => {
         } as unknown as ConfigService,
         { isSandbox: () => true } as unknown as MercadoPagoService,
         new MercadoPagoTokenCipher(null),
+        notices as never,
       );
       await expect(service.startLink(PRO)).rejects.toBeInstanceOf(
         ServiceUnavailableException,
@@ -353,6 +357,15 @@ describe('MercadoPagoAccountService', () => {
       expect(body.get('refresh_token')).toBe('TG-refresh-del-profesional');
     });
 
+    it('test_should_not_notify_given_successful_refresh', async () => {
+      await linked(86_400);
+      global.fetch = okFetch(tokenResponse());
+
+      await service.refreshExpiring(NOW);
+
+      expect(notices.paymentAccountProblem).not.toHaveBeenCalled();
+    });
+
     it('un refresh rechazado (400) deja la cuenta REVOCADA', async () => {
       await linked(86_400);
       global.fetch = jest.fn().mockResolvedValue({
@@ -367,6 +380,23 @@ describe('MercadoPagoAccountService', () => {
       expect(row?.status).toBe('REVOCADA');
     });
 
+    it('test_should_notify_professional_given_token_revoked', async () => {
+      await linked(86_400);
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false,
+        status: 400,
+        text: () => Promise.resolve('{"error":"invalid_grant"}'),
+      });
+
+      await service.refreshExpiring(NOW);
+
+      expect(notices.paymentAccountProblem).toHaveBeenCalledWith(
+        PRO,
+        'REVOCADA',
+        NOW,
+      );
+    });
+
     it('una caída de MercadoPago deja ERROR y se reintenta', async () => {
       await linked(86_400);
       global.fetch = jest.fn().mockRejectedValue(new Error('timeout'));
@@ -375,6 +405,22 @@ describe('MercadoPagoAccountService', () => {
         failed: 1,
       });
       expect(row?.status).toBe('ERROR');
+    });
+
+    it('test_should_notify_once_given_repeated_refresh_errors', async () => {
+      await linked(86_400);
+      global.fetch = jest.fn().mockRejectedValue(new Error('timeout'));
+
+      await service.refreshExpiring(NOW);
+      await service.refreshExpiring(NOW);
+      await service.refreshExpiring(NOW);
+
+      expect(notices.paymentAccountProblem).toHaveBeenCalledTimes(1);
+      expect(notices.paymentAccountProblem).toHaveBeenCalledWith(
+        PRO,
+        'ERROR',
+        NOW,
+      );
     });
 
     it('getAccessToken renueva antes de cobrar si vence en menos de un día', async () => {

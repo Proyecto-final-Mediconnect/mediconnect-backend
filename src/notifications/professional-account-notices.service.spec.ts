@@ -126,3 +126,65 @@ describe('ProfessionalAccountNoticesService · licenseDecided', () => {
     ).resolves.toBeUndefined();
   });
 });
+
+/** ENG-257 — la cuenta de MercadoPago del profesional dejó de servir. */
+describe('ProfessionalAccountNoticesService · paymentAccountProblem', () => {
+  let email: { isConfigured: jest.Mock; send: jest.Mock };
+  let create: jest.Mock;
+  let service: ProfessionalAccountNoticesService;
+  const NOW = new Date('2026-12-09T07:37:00Z');
+
+  beforeEach(() => {
+    email = {
+      isConfigured: jest.fn().mockReturnValue(true),
+      send: jest.fn().mockResolvedValue('msg-1'),
+    };
+    create = jest.fn().mockResolvedValue({ id: 'n-1' });
+    service = new ProfessionalAccountNoticesService(
+      {
+        notification: { create },
+        professional: {
+          findUnique: jest.fn().mockResolvedValue({
+            first_name: 'Ana',
+            profile: { email: 'ana@test.com' },
+          }),
+        },
+      } as unknown as PrismaService,
+      email as unknown as EmailService,
+      {
+        get: (k: string) =>
+          k === 'WEB_ORIGIN' ? 'https://mediconnect.test' : undefined,
+      } as unknown as ConfigService,
+    );
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('revocada: aviso en la campanita y mail con el link a Mis cobros', async () => {
+    await service.paymentAccountProblem(PRO, 'REVOCADA', NOW);
+
+    expect(create).toHaveBeenCalledWith({
+      data: {
+        user_id: PRO,
+        type: 'CUENTA_MERCADOPAGO',
+        channel: 'IN_APP',
+        payload: { status: 'REVOCADA' },
+        sent_at: NOW,
+      },
+    });
+    const mail = email.send.mock.calls[0][0] as { to: string; html: string };
+    expect(mail.to).toBe('ana@test.com');
+    expect(mail.html).toContain('https://mediconnect.test/profesional/cobros');
+    expect(mail.html).toContain('se desvinculó');
+  });
+
+  it('si falla la campanita, igual manda el mail y no tira', async () => {
+    create.mockRejectedValue(new Error('caída'));
+
+    await expect(
+      service.paymentAccountProblem(PRO, 'ERROR', NOW),
+    ).resolves.toBeUndefined();
+    expect(email.send).toHaveBeenCalled();
+  });
+});

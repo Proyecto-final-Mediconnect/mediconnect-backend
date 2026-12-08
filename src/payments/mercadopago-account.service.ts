@@ -18,6 +18,7 @@ import {
 } from './mercadopago.config';
 import { MercadoPagoService } from './mercadopago.service';
 import { MercadoPagoTokenCipher } from './mercadopago-token-cipher';
+import { ProfessionalAccountNoticesService } from '../notifications/professional-account-notices.service';
 import { splitPilotIds } from './split-rules';
 
 /** Lo que ve el profesional de su cuenta de cobro. Nunca incluye tokens. */
@@ -81,6 +82,7 @@ export class MercadoPagoAccountService {
     private readonly config: ConfigService,
     private readonly mercadopago: MercadoPagoService,
     private readonly cipher: MercadoPagoTokenCipher,
+    private readonly notices: ProfessionalAccountNoticesService,
   ) {}
 
   /**
@@ -462,7 +464,7 @@ export class MercadoPagoAccountService {
   ): Promise<'refreshed' | 'revoked' | 'failed'> {
     const row = await this.prisma.professionalPaymentAccount.findUnique({
       where: { professional_id: professionalId },
-      select: { refresh_token_enc: true },
+      select: { refresh_token_enc: true, status: true },
     });
     if (!row?.refresh_token_enc) return 'failed';
 
@@ -493,13 +495,15 @@ export class MercadoPagoAccountService {
       this.logger.warn(
         `No se pudo renovar el token de MercadoPago del profesional ${professionalId}: ${describe(error)}`,
       );
+      const status = revoked ? 'REVOCADA' : 'ERROR';
       await this.prisma.professionalPaymentAccount.update({
         where: { professional_id: professionalId },
-        data: {
-          status: revoked ? 'REVOCADA' : 'ERROR',
-          last_error: describe(error).slice(0, 200),
-        },
+        data: { status, last_error: describe(error).slice(0, 200) },
       });
+      // ENG-257: se avisa cuando el estado cambia, no en cada corrida del job.
+      if (row.status !== status) {
+        await this.notices.paymentAccountProblem(professionalId, status, now);
+      }
       return revoked ? 'revoked' : 'failed';
     }
   }

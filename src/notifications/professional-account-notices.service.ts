@@ -4,6 +4,10 @@ import { formatAmount } from './patient-notices';
 import { PrismaService } from '../prisma/prisma.service';
 import { renderNoticeEmail } from './appointment-emails';
 import { EmailService } from './email.service';
+import {
+  paymentAccountNoticeText,
+  type PaymentAccountProblem,
+} from './in-app-notification-text';
 
 /** `7 de enero de 2027`, en hora de Argentina. */
 const LONG_DATE = new Intl.DateTimeFormat('es-AR', {
@@ -35,6 +39,62 @@ export class ProfessionalAccountNoticesService {
     private readonly email: EmailService,
     private readonly config: ConfigService,
   ) {}
+
+  /**
+   * Le avisa al profesional que su cuenta de MercadoPago dejó de servir
+   * (ENG-257): en la campanita y por mail, con el link a "Mis cobros". Lo
+   * llama la renovación del token solo cuando el estado **cambia**, así que no
+   * se repite en cada corrida del job. Nunca tira.
+   */
+  async paymentAccountProblem(
+    professionalId: string,
+    status: PaymentAccountProblem,
+    now: Date = new Date(),
+  ): Promise<void> {
+    const { title, body } = paymentAccountNoticeText(status);
+    try {
+      await this.prisma.notification.create({
+        data: {
+          user_id: professionalId,
+          type: 'CUENTA_MERCADOPAGO',
+          channel: 'IN_APP',
+          payload: { status },
+          sent_at: now,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo dejar el aviso de la cuenta de MercadoPago de ${professionalId}: ${String(error)}`,
+      );
+    }
+
+    if (!this.email.isConfigured()) return;
+    try {
+      const professional = await this.prisma.professional.findUnique({
+        where: { profile_id: professionalId },
+        select: { first_name: true, profile: { select: { email: true } } },
+      });
+      if (!professional) return;
+      await this.email.send({
+        to: professional.profile.email,
+        ...renderNoticeEmail({
+          greeting: professional.first_name
+            ? `Hola, ${professional.first_name}:`
+            : 'Hola:',
+          title,
+          body,
+          url: this.webUrl('/profesional/cobros'),
+          label: 'Ir a Mis cobros',
+        }),
+        // Un aviso por cambio de estado: si el envío se reintenta, no llega dos veces.
+        idempotencyKey: `mp-account:${professionalId}:${status}:${now.toISOString()}`,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo mandar el mail de la cuenta de MercadoPago a ${professionalId}: ${String(error)}`,
+      );
+    }
+  }
 
   /** Le avisa al profesional que su matrícula se validó o se rechazó. */
   async licenseDecided(

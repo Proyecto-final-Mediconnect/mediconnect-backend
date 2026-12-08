@@ -175,6 +175,15 @@ describe('avisos al profesional del ciclo del turno (ENG-208)', () => {
     expect(body).toContain('no eligió un horario nuevo a tiempo');
   });
 
+  it('cuenta de MercadoPago revocada o con error (ENG-257)', () => {
+    expect(
+      renderInAppNotification('CUENTA_MERCADOPAGO', { status: 'REVOCADA' }),
+    ).toMatchObject({ title: 'Tu cuenta de MercadoPago se desvinculó' });
+    expect(
+      renderInAppNotification('CUENTA_MERCADOPAGO', { status: 'ERROR' }).body,
+    ).toMatch(/No pudimos renovar/);
+  });
+
   it('los recordatorios dicen la hora', () => {
     expect(
       renderInAppNotification('RECORDATORIO_1H', {
