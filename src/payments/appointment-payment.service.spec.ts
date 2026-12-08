@@ -73,6 +73,7 @@ describe('AppointmentPaymentService', () => {
   let debts: { planRecovery: jest.Mock };
   let accounts: {
     isSplitEnabled: jest.Mock;
+    isSplitPilot: jest.Mock;
     getCharger: jest.Mock;
     tokenForPayment: jest.Mock;
   };
@@ -140,6 +141,7 @@ describe('AppointmentPaymentService', () => {
     } as unknown as ConfigService;
     accounts = {
       isSplitEnabled: jest.fn().mockReturnValue(false),
+      isSplitPilot: jest.fn().mockReturnValue(false),
       getCharger: jest.fn().mockResolvedValue(null),
       tokenForPayment: jest.fn().mockResolvedValue(undefined),
     };
@@ -298,6 +300,33 @@ describe('AppointmentPaymentService', () => {
       ];
       expect(params.accessToken).toBeUndefined();
       expect(params.marketplaceFee).toBeUndefined();
+      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create.model).toBe('CENTRALIZADO');
+    });
+
+    it('test_should_charge_with_split_given_pilot_professional_and_flag_off', async () => {
+      accounts.isSplitPilot.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(CHARGER);
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      expect(accounts.isSplitPilot).toHaveBeenCalledWith(PROFESSIONAL);
+      expect(mercadopago.createPreference).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accessToken: 'TOKEN-PRO',
+          marketplaceFee: 1500,
+        }),
+      );
+      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create.model).toBe('SPLIT');
+    });
+
+    it('test_should_charge_centralized_given_pilot_professional_without_account', async () => {
+      accounts.isSplitPilot.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(null);
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
       const { create } = prisma.payment.upsert.mock.calls[0][0];
       expect(create.model).toBe('CENTRALIZADO');
     });

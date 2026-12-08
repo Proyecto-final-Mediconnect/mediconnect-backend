@@ -1,4 +1,8 @@
-import { isSplitEnabled, withPaymentAccount } from './split-rules';
+import {
+  isSplitEnabled,
+  splitPilotIds,
+  withPaymentAccount,
+} from './split-rules';
 
 describe('split-rules (ENG-210)', () => {
   it('test_should_enable_split_only_given_flag_true', () => {
@@ -15,5 +19,13 @@ describe('split-rules (ENG-210)', () => {
 
   it('test_should_not_filter_given_split_disabled', () => {
     expect(withPaymentAccount(false)).toEqual({});
+  });
+});
+
+describe('splitPilotIds', () => {
+  it('test_should_parse_comma_separated_ids_given_pilot_env', () => {
+    expect([...splitPilotIds(' a , b,,c ')]).toEqual(['a', 'b', 'c']);
+    expect(splitPilotIds(undefined).size).toBe(0);
+    expect(splitPilotIds('').size).toBe(0);
   });
 });

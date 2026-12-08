@@ -235,10 +235,13 @@ export class AppointmentPaymentService {
     // ENG-210 (ADR-019 §1): con el split, la preferencia se crea con el token
     // del profesional y `marketplace_fee` = comisión + deuda que se recupera.
     // Sin una cuenta vinculada que sirva, no se cobra: el pago no tendría adónde ir.
-    const split = this.accounts.isSplitEnabled()
-      ? await this.accounts.getCharger(appointment.professional_id, now)
-      : null;
-    if (this.accounts.isSplitEnabled() && !split) {
+    // En la prueba piloto (flag apagado), sin cuenta se cobra centralizado.
+    const splitRequired = this.accounts.isSplitEnabled();
+    const split =
+      splitRequired || this.accounts.isSplitPilot(appointment.professional_id)
+        ? await this.accounts.getCharger(appointment.professional_id, now)
+        : null;
+    if (splitRequired && !split) {
       throw new ConflictException(
         'Este profesional todavía no puede recibir pagos. Probá más tarde.',
       );

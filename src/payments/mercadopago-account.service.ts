@@ -18,6 +18,7 @@ import {
 } from './mercadopago.config';
 import { MercadoPagoService } from './mercadopago.service';
 import { MercadoPagoTokenCipher } from './mercadopago-token-cipher';
+import { splitPilotIds } from './split-rules';
 
 /** Lo que ve el profesional de su cuenta de cobro. Nunca incluye tokens. */
 export interface PaymentAccountView {
@@ -89,6 +90,16 @@ export class MercadoPagoAccountService {
    */
   isSplitEnabled(): boolean {
     return this.config.get<string>('PAYMENTS_SPLIT_ENABLED') === 'true';
+  }
+
+  /**
+   * Si el profesional está en la prueba piloto (`PAYMENTS_SPLIT_PILOT_PROFESSIONALS`):
+   * cobra con split aunque el flag general esté apagado.
+   */
+  isSplitPilot(professionalId: string): boolean {
+    return splitPilotIds(
+      this.config.get<string>('PAYMENTS_SPLIT_PILOT_PROFESSIONALS'),
+    ).has(professionalId);
   }
 
   /**

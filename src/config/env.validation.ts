@@ -222,6 +222,18 @@ class EnvironmentVariables {
   @IsIn(['true', 'false'])
   PAYMENTS_SPLIT_ENABLED?: 'true' | 'false';
 
+  /**
+   * ENG-210: prueba piloto. IDs de profesionales separados por coma que cobran
+   * con split aunque `PAYMENTS_SPLIT_ENABLED` esté apagado. No filtra el catálogo.
+   */
+  @EmptyAsUndefined()
+  @IsOptional()
+  @Matches(/^[0-9a-f,\s-]+$/i, {
+    message:
+      'PAYMENTS_SPLIT_PILOT_PROFESSIONALS: IDs de profesionales separados por coma',
+  })
+  PAYMENTS_SPLIT_PILOT_PROFESSIONALS?: string;
+
   // Claves maestras del cifrado del contenido clínico (ENG-216, ADR-020):
   // `k1:<base64 de 32 bytes>`, y para rotar `k1:<...>,k2:<...>` (la última es la
   // activa). Opcional: sin ella lo nuevo se guarda sin cifrar, como antes. El

@@ -10,6 +10,21 @@ export function isSplitEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 /**
+ * Prueba piloto: IDs de profesionales (separados por coma) que cobran con split
+ * aunque el flag general esté apagado. Sirve para probar con plata real en
+ * producción sin que el resto salga del catálogo: el filtro de catálogo sigue
+ * atado solo al flag general.
+ */
+export function splitPilotIds(raw: string | undefined): Set<string> {
+  return new Set(
+    (raw ?? '')
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean),
+  );
+}
+
+/**
  * Con el split prendido, un profesional sin una cuenta de MercadoPago que sirva
  * no puede cobrar: sale del catálogo y no se lo puede reservar. `ERROR` entra
  * porque el token puede seguir vigente (fue un refresh que falló); es el mismo
