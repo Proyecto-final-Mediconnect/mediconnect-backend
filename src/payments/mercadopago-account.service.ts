@@ -393,9 +393,17 @@ export class MercadoPagoAccountService {
     const soon = new Date(now.getTime() + 24 * 3_600_000);
     if (row.token_expires_at && row.token_expires_at <= soon) {
       const result = await this.refreshOne(professionalId, now);
-      return result === 'refreshed'
-        ? this.readAccessToken(professionalId)
-        : null;
+      if (result === 'refreshed') return this.readAccessToken(professionalId);
+      // Una caída de MercadoPago al renovar no invalida el token actual: si
+      // todavía no venció, sirve. Revocado, no.
+      if (result === 'failed' && row.token_expires_at > now) {
+        return this.cipher.decrypt(
+          professionalId,
+          'access_token',
+          row.access_token_enc,
+        );
+      }
+      return null;
     }
     return this.cipher.decrypt(
       professionalId,

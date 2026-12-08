@@ -321,6 +321,45 @@ describe('AppointmentPaymentService', () => {
       expect(create.model).toBe('SPLIT');
     });
 
+    it('test_should_expire_centralized_preference_given_split_turned_on', async () => {
+      accounts.isSplitEnabled.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(CHARGER);
+      prisma.payment.findUnique.mockResolvedValue({
+        id: 'pay-1',
+        status: 'PENDIENTE',
+        model: 'CENTRALIZADO',
+        mercadopago_preference_id: 'pref-centralizada',
+      });
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      // Se vence con el token de la plataforma (sin token del profesional).
+      expect(mercadopago.expirePreference).toHaveBeenCalledWith(
+        'pref-centralizada',
+        NOW,
+      );
+      expect(mercadopago.createPreference).toHaveBeenCalledWith(
+        expect.objectContaining({ accessToken: 'TOKEN-PRO' }),
+      );
+    });
+
+    it('test_should_reject_checkout_given_split_preference_and_no_professional_token', async () => {
+      accounts.isSplitPilot.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(null);
+      prisma.payment.findUnique.mockResolvedValue({
+        id: 'pay-1',
+        status: 'PENDIENTE',
+        model: 'SPLIT',
+        mercadopago_preference_id: 'pref-split',
+      });
+
+      await expect(
+        service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(mercadopago.expirePreference).not.toHaveBeenCalled();
+      expect(mercadopago.createPreference).not.toHaveBeenCalled();
+    });
+
     it('test_should_charge_centralized_given_pilot_professional_without_account', async () => {
       accounts.isSplitPilot.mockReturnValue(true);
       accounts.getCharger.mockResolvedValue(null);
@@ -403,6 +442,35 @@ describe('AppointmentPaymentService', () => {
           idempotencyKey: `${APPOINTMENT}:pref-vieja`,
         }),
       );
+      // La vieja se vence antes: no puede quedar cobrable al lado de la nueva.
+      expect(mercadopago.expirePreference).toHaveBeenCalledWith(
+        'pref-vieja',
+        NOW,
+      );
+      expect(
+        mercadopago.expirePreference.mock.invocationCallOrder[0],
+      ).toBeLessThan(mercadopago.createPreference.mock.invocationCallOrder[0]);
+    });
+
+    it('test_should_not_create_preference_given_old_one_cannot_be_expired', async () => {
+      prisma.payment.findUnique.mockResolvedValue({
+        id: 'pay-1',
+        status: 'PENDIENTE',
+        mercadopago_preference_id: 'pref-vieja',
+      });
+      mercadopago.getPreference.mockResolvedValue({
+        id: 'pref-vieja',
+        initPoint: 'x',
+        sandboxInitPoint: 'x',
+        externalReference: APPOINTMENT,
+        expiresAt: new Date(NOW.getTime() + 30 * 1000),
+      });
+      mercadopago.expirePreference.mockRejectedValue(new Error('timeout'));
+
+      await expect(
+        service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW),
+      ).rejects.toThrow('timeout');
+      expect(mercadopago.createPreference).not.toHaveBeenCalled();
     });
 
     it('si MercadoPago ya no conoce la guardada (404) crea otra', async () => {

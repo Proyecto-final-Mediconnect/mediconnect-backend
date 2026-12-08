@@ -300,6 +300,19 @@ export class AppointmentPaymentService {
       );
     }
 
+    // La preferencia anterior que no se reutiliza se vence antes de crear otra.
+    // Si quedara viva, el paciente podría pagarla desde otra pestaña con el
+    // reparto viejo, mientras la fila (modelo, comisión, deuda) ya es la de la
+    // nueva: la plata iría a una cuenta y el reembolso se pediría a otra.
+    if (!reusable && existing?.mercadopago_preference_id) {
+      await this.expireReplaced(
+        existing.mercadopago_preference_id,
+        existing.model,
+        split?.accessToken,
+        now,
+      );
+    }
+
     const preference =
       reusable ??
       (await this.mercadopago.createPreference({
@@ -473,6 +486,37 @@ export class AppointmentPaymentService {
    * rotar credenciales) también es "crear otra". Cualquier otro error se
    * propaga: si MercadoPago no contesta un GET, tampoco va a contestar el POST.
    */
+  /**
+   * Vence la preferencia que se reemplaza. Una de split solo se puede vencer
+   * con el token del profesional: si ahora no lo hay, no se crea otra (habría
+   * dos cobrables a la vez). Un 404 es que MercadoPago ya no la conoce.
+   */
+  private async expireReplaced(
+    preferenceId: string,
+    model: string | null,
+    splitToken: string | undefined,
+    now: Date,
+  ): Promise<void> {
+    const token = model === 'SPLIT' ? splitToken : undefined;
+    if (model === 'SPLIT' && !token) {
+      throw new ConflictException(
+        'No pudimos preparar el pago de este turno. Probá de nuevo en unos minutos.',
+      );
+    }
+    try {
+      await this.mercadopago.expirePreference(
+        preferenceId,
+        now,
+        ...tokenArg(token),
+      );
+    } catch (err) {
+      if (err instanceof MercadoPagoApiError && err.providerStatus === 404) {
+        return;
+      }
+      throw err;
+    }
+  }
+
   private async reusablePreference(
     preferenceId: string | null,
     appointmentId: string,

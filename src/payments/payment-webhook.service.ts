@@ -1,4 +1,8 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import * as Sentry from '@sentry/nestjs';
 import { Prisma, type Payment } from '../../generated/prisma/client';
 import { paymentBreakdown } from '../commission/commission';
@@ -150,18 +154,22 @@ export class PaymentWebhookService {
     // Si la API de MercadoPago falla, esto tira y el controller contesta 5xx:
     // es el único caso en el que queremos que MercadoPago reintente.
     // Pago con split: con el token de la plataforma MercadoPago no lo encuentra.
-    // Si el profesional ya no tiene token (desvinculó entre el pago y el aviso),
-    // queda para revisar a mano.
+    // Si el profesional no tiene token (desvinculó entre el pago y el aviso, o
+    // falló la renovación), se tira para que el controller conteste 5xx y
+    // MercadoPago reintente: contestar 200 perdería el aviso de un pago real y
+    // el turno se liberaría sin reembolso. Queda en Sentry para soporte.
     let token: string | undefined;
     if (incoming.professionalId) {
       token =
         (await this.accounts.getAccessToken(incoming.professionalId, now)) ??
         undefined;
       if (!token) {
-        this.logger.error(
-          `Webhook de un pago con split (payment_id=${mpPaymentId}) de un profesional sin token vigente (${incoming.professionalId}).`,
+        const message = `Webhook de un pago con split (payment_id=${mpPaymentId}) de un profesional sin token vigente (${incoming.professionalId}): se pide reintento.`;
+        this.logger.error(message);
+        Sentry.captureMessage(message, 'error');
+        throw new ServiceUnavailableException(
+          'El profesional del pago no tiene un token vigente.',
         );
-        return 'pago-desconocido';
       }
     }
 

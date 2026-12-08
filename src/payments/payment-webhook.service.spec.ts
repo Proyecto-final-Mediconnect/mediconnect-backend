@@ -2,7 +2,7 @@ import { createHmac } from 'node:crypto';
 import * as Sentry from '@sentry/nestjs';
 import { Prisma } from '../../generated/prisma/client';
 import { buildManifest } from './mercadopago-signature';
-import { HttpStatus } from '@nestjs/common';
+import { HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import {
   MercadoPagoApiError,
   type MercadoPagoPayment,
@@ -247,10 +247,11 @@ describe('PaymentWebhookService', () => {
       );
     });
 
-    it('test_should_not_query_mp_given_split_webhook_without_valid_token', async () => {
+    it('test_should_ask_for_retry_given_split_webhook_without_valid_token', async () => {
+      // 5xx: MercadoPago reintenta. Con 200 se perdería el aviso de un pago real.
       await expect(
         service.handle(signed({ professionalId: PRO }), SECRET, NOW),
-      ).resolves.toBe('pago-desconocido');
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
 
       expect(mercadopago.getPayment).not.toHaveBeenCalled();
       expect(prisma.payment.updateMany).not.toHaveBeenCalled();
