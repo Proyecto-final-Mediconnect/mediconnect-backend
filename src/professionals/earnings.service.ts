@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
+import { commissionAmount } from '../commission/commission';
 import { buildXlsx, excelDate } from '../common/excel/excel';
 import { toLocalDateTime } from '../common/time/argentina-time';
 import {
@@ -18,6 +19,13 @@ export type EarningState =
   | 'REEMBOLSADO'
   | 'REEMBOLSO_PENDIENTE';
 
+/**
+ * Dónde está la plata del cobro (ENG-213): `A_LIBERAR` mientras MercadoPago la
+ * retiene, `LIBERADO` cuando ya se puede usar, `SIN_DATO` si MercadoPago no
+ * informó la fecha (pagos anteriores al desglose).
+ */
+export type ReleaseState = 'A_LIBERAR' | 'LIBERADO' | 'SIN_DATO';
+
 /** Un cobro, por turno. Solo el nombre del paciente: ningún dato clínico. */
 export interface EarningRow {
   appointmentId: string;
@@ -32,8 +40,20 @@ export interface EarningRow {
   refunded: number;
   /** Reembolsos pedidos que MercadoPago todavía no procesó. */
   refundPending: number;
+  /** Porcentaje de comisión congelado. `null` en los pagos anteriores (ENG-210). */
+  commissionPercent: number | null;
+  /** Comisión de la plataforma sobre lo que quedó cobrado. */
+  commission: number | null;
+  /** Costo de MercadoPago sobre lo que quedó cobrado; `null` si no lo informó. */
+  mercadopagoFee: number | null;
+  /** Deuda con la plataforma descontada de este cobro (ADR-019 §5). */
+  debtRecovered: number;
+  /** Lo que le queda: cobrado − reembolsado − comisión − costo de MP − deuda. */
   net: number;
   state: EarningState;
+  /** Cuándo MercadoPago libera la plata, ISO-8601. */
+  releaseAt: string | null;
+  release: ReleaseState;
   /** Porcentaje devuelto, para "Reembolsado 50 %". `null` sin reembolso. */
   refundPercent: number | null;
 }
@@ -52,8 +72,16 @@ export interface EarningsFilters {
 export interface EarningsTotals {
   cobrado: number;
   reembolsado: number;
+  comision: number;
+  costoMercadoPago: number;
+  deudaRecuperada: number;
   neto: number;
+  /** Reembolsos pedidos que MercadoPago todavía no procesó. */
   pendiente: number;
+  /** Neto que MercadoPago todavía retiene. */
+  aLiberar: number;
+  /** Neto ya disponible en MercadoPago. */
+  liberado: number;
   turnos: number;
 }
 
@@ -97,8 +125,18 @@ export interface EarningsView {
  * octubre" es una pregunta válida. La lista de pacientes no se filtra, para
  * poder cambiar de uno a otro.
  *
- * Sin comisiones ni liquidaciones: el cobro va directo a la cuenta de
- * MercadoPago del profesional. Esto solo muestra.
+ * ## Conciliación (ENG-213, ADR-019 §4 y §7)
+ *
+ * Cada fila lleva la comisión de la plataforma, el costo de MercadoPago, la
+ * deuda recuperada y el neto. Con un reembolso, comisión y costo se reparten en
+ * la misma proporción que el cobro: sobre lo que quedó cobrado (ADR-019 §4; la
+ * prueba en sandbox mostró el costo de MercadoPago devuelto en proporción). La
+ * deuda recuperada no se devuelve. Los pagos anteriores a la comisión no la
+ * tienen: su neto es lo cobrado menos lo devuelto.
+ *
+ * No hay liquidaciones: con el split el cobro va directo a la cuenta de
+ * MercadoPago del profesional, que lo libera en la fecha que informa
+ * (`money_release_date`). Esto solo muestra.
  */
 @Injectable()
 export class EarningsService {
@@ -110,7 +148,11 @@ export class EarningsService {
     now: Date = new Date(),
   ): Promise<EarningsView> {
     const period = resolvePeriod(query.from, query.to, currentMonth(now));
-    const { currency, rows: todas } = await this.load(professionalId, period);
+    const { currency, rows: todas } = await this.load(
+      professionalId,
+      period,
+      now,
+    );
     const rows = filterRows(todas, query);
     const pagina = query.pagina ?? 1;
     const desde = (pagina - 1) * EARNINGS_PAGE_SIZE;
@@ -136,7 +178,7 @@ export class EarningsService {
     now: Date = new Date(),
   ): Promise<{ filename: string; xlsx: Buffer }> {
     const period = resolvePeriod(query.from, query.to, currentMonth(now));
-    const { rows } = await this.load(professionalId, period);
+    const { rows } = await this.load(professionalId, period, now);
     const pro = await this.prisma.professional.findUnique({
       where: { profile_id: professionalId },
       select: { first_name: true, last_name: true },
@@ -157,6 +199,7 @@ export class EarningsService {
   private async load(
     professionalId: string,
     period: ReportPeriod,
+    now: Date,
   ): Promise<{ currency: string; rows: EarningRow[] }> {
     const professional = await this.prisma.professional.findUnique({
       where: { profile_id: professionalId },
@@ -176,6 +219,10 @@ export class EarningsService {
       select: {
         amount: true,
         confirmed_at: true,
+        commission_percent: true,
+        mercadopago_fee: true,
+        debt_recovered_amount: true,
+        money_release_date: true,
         refunds: { select: { amount: true, status: true } },
         appointment: {
           select: {
@@ -196,6 +243,15 @@ export class EarningsService {
         p.refunds.filter((r) => r.status === 'PENDIENTE'),
       );
       const { date, startTime } = toLocalDateTime(p.appointment.scheduled_at);
+      const settled = settle({
+        amount,
+        refunded,
+        commissionPercent: p.commission_percent,
+        mercadopagoFee:
+          p.mercadopago_fee == null ? null : cents(p.mercadopago_fee),
+        debtRecovered:
+          p.debt_recovered_amount == null ? 0 : cents(p.debt_recovered_amount),
+      });
       return {
         appointmentId: p.appointment.id,
         // `confirmed_at` no es null: el filtro del período lo exige.
@@ -207,10 +263,19 @@ export class EarningsService {
         amount: amount / 100,
         refunded: refunded / 100,
         refundPending: refundPending / 100,
-        net: (amount - refunded) / 100,
+        commissionPercent:
+          p.commission_percent == null ? null : Number(p.commission_percent),
+        commission:
+          settled.commission == null ? null : settled.commission / 100,
+        mercadopagoFee:
+          settled.mercadopagoFee == null ? null : settled.mercadopagoFee / 100,
+        debtRecovered: settled.debtRecovered / 100,
+        net: settled.net / 100,
         state: stateOf(amount, refunded, refundPending),
         refundPercent:
           refunded > 0 ? Math.round((refunded / amount) * 100) : null,
+        releaseAt: p.money_release_date?.toISOString() ?? null,
+        release: releaseOf(p.money_release_date, now),
       };
     });
 
@@ -253,6 +318,46 @@ function sumCents(items: { amount: { toString(): string } }[]): number {
   return items.reduce((total, item) => total + cents(item.amount), 0);
 }
 
+/**
+ * Cómo queda repartido un cobro después de sus reembolsos, en centavos. La
+ * comisión es la del ADR-019 §4 sobre lo que quedó cobrado (mismo redondeo que
+ * al cobrar); el costo de MercadoPago baja en la misma proporción.
+ */
+export function settle(params: {
+  amount: number;
+  refunded: number;
+  commissionPercent: { toString(): string } | null;
+  mercadopagoFee: number | null;
+  debtRecovered: number;
+}): {
+  commission: number | null;
+  mercadopagoFee: number | null;
+  debtRecovered: number;
+  net: number;
+} {
+  const { amount, refunded, commissionPercent, debtRecovered } = params;
+  const kept = Math.max(amount - refunded, 0);
+  const commission =
+    commissionPercent == null
+      ? null
+      : cents(commissionAmount(kept / 100, commissionPercent.toString()));
+  const mercadopagoFee =
+    params.mercadopagoFee == null || amount === 0
+      ? params.mercadopagoFee
+      : Math.round((params.mercadopagoFee * kept) / amount);
+  return {
+    commission,
+    mercadopagoFee,
+    debtRecovered,
+    net: kept - (commission ?? 0) - (mercadopagoFee ?? 0) - debtRecovered,
+  };
+}
+
+function releaseOf(releaseAt: Date | null, now: Date): ReleaseState {
+  if (!releaseAt) return 'SIN_DATO';
+  return releaseAt > now ? 'A_LIBERAR' : 'LIBERADO';
+}
+
 function stateOf(
   amount: number,
   refunded: number,
@@ -265,15 +370,35 @@ function stateOf(
 }
 
 export function totalsOf(rows: EarningRow[]): EarningsTotals {
-  const suma = (key: 'amount' | 'refunded' | 'refundPending') =>
-    rows.reduce((total, row) => total + Math.round(row[key] * 100), 0);
-  const cobrado = suma('amount');
-  const reembolsado = suma('refunded');
+  const suma = (
+    key:
+      | 'amount'
+      | 'refunded'
+      | 'refundPending'
+      | 'commission'
+      | 'mercadopagoFee'
+      | 'debtRecovered'
+      | 'net',
+    filas: EarningRow[] = rows,
+  ) =>
+    filas.reduce((total, row) => total + Math.round((row[key] ?? 0) * 100), 0) /
+    100;
   return {
-    cobrado: cobrado / 100,
-    reembolsado: reembolsado / 100,
-    neto: (cobrado - reembolsado) / 100,
-    pendiente: suma('refundPending') / 100,
+    cobrado: suma('amount'),
+    reembolsado: suma('refunded'),
+    comision: suma('commission'),
+    costoMercadoPago: suma('mercadopagoFee'),
+    deudaRecuperada: suma('debtRecovered'),
+    neto: suma('net'),
+    pendiente: suma('refundPending'),
+    aLiberar: suma(
+      'net',
+      rows.filter((r) => r.release === 'A_LIBERAR'),
+    ),
+    liberado: suma(
+      'net',
+      rows.filter((r) => r.release === 'LIBERADO'),
+    ),
     turnos: rows.length,
   };
 }
@@ -366,6 +491,24 @@ export function toXlsx(
         format: 'moneda',
         value: (r) => r.refunded,
       },
+      {
+        header: 'Comisión',
+        width: 16,
+        format: 'moneda',
+        value: (r) => r.commission,
+      },
+      {
+        header: 'Cargo de MercadoPago',
+        width: 18,
+        format: 'moneda',
+        value: (r) => r.mercadopagoFee,
+      },
+      {
+        header: 'Deuda descontada',
+        width: 18,
+        format: 'moneda',
+        value: (r) => r.debtRecovered,
+      },
       { header: 'Neto', width: 16, format: 'moneda', value: (r) => r.net },
       {
         header: 'Estado',
@@ -375,6 +518,16 @@ export function toXlsx(
             ? `Reembolsado ${r.refundPercent} %`
             : ESTADOS[r.state],
       },
+      {
+        header: 'Liberación',
+        width: 20,
+        format: 'fechaHora',
+        value: (r) => {
+          if (!r.releaseAt) return null;
+          const { date, startTime } = toLocalDateTime(new Date(r.releaseAt));
+          return excelDate(date, startTime);
+        },
+      },
     ],
     rows,
     totals: [
@@ -383,8 +536,12 @@ export function toXlsx(
       `${totales.turnos} ${totales.turnos === 1 ? 'turno' : 'turnos'}`,
       totales.cobrado,
       totales.reembolsado,
+      totales.comision,
+      totales.costoMercadoPago,
+      totales.deudaRecuperada,
       totales.neto,
       totales.pendiente > 0 ? 'Hay reembolsos pendientes' : null,
+      null,
     ],
   });
 }
