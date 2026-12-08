@@ -6,6 +6,7 @@ import {
   IsUrl,
   Matches,
   MinLength,
+  ValidateIf,
   validateSync,
 } from 'class-validator';
 
@@ -26,6 +27,16 @@ const EmptyAsUndefined = (): PropertyDecorator =>
   Transform(({ value }: { value: unknown }) =>
     value === '' ? undefined : value,
   );
+
+/**
+ * En producción algunas variables dejan de ser opcionales (ENG-230): un valor
+ * por default que en local es cómodo —la web en `localhost`, la barrera legal
+ * apagada, el modo de MercadoPago deducido del token— en producción es una falla
+ * silenciosa. Ahí se exige que estén declaradas, y el arranque falla diciendo
+ * cuál falta.
+ */
+const isProduction = (env: EnvironmentVariables): boolean =>
+  env.NODE_ENV === 'production';
 
 class EnvironmentVariables {
   @IsString()
@@ -49,6 +60,25 @@ class EnvironmentVariables {
   @IsOptional()
   @IsIn(['development', 'test', 'production'])
   NODE_ENV?: string;
+
+  // URL de la web (ENG-230). La usan CORS, los links de los mails (recuperar la
+  // contraseña, confirmar el email, avisos de turnos) y la vuelta del checkout de
+  // MercadoPago. Obligatoria en producción: sin ella todo eso apuntaba a
+  // `localhost:5173` sin ningún error. Fuera de producción, si falta, se usa
+  // `localhost:5173` (ver `config/web-origin.ts`). Una sola URL, sin lista.
+  @EmptyAsUndefined()
+  @ValidateIf(
+    (env: EnvironmentVariables) =>
+      isProduction(env) || env.WEB_ORIGIN !== undefined,
+  )
+  @IsUrl(
+    { require_tld: false, require_protocol: true },
+    {
+      message:
+        'WEB_ORIGIN tiene que ser la URL de la web (una sola, con https://). Es obligatoria en producción.',
+    },
+  )
+  WEB_ORIGIN?: string;
 
   // Monitoreo de errores (ENG-83). Opcional a propósito: sin DSN el SDK queda
   // inactivo, y así local y CI corren sin configuración extra ni eventos de
@@ -178,9 +208,19 @@ class EnvironmentVariables {
   // Hace falta con credenciales de un usuario de prueba, que son `APP_USR-`
   // igual que las productivas: ahí el prefijo no distingue nada. Ver
   // `MercadoPagoService.isSandbox`.
+  //
+  // En producción, si hay token, es obligatoria (ENG-230): cobrar de verdad o de
+  // mentira no puede depender de una inferencia.
   @EmptyAsUndefined()
-  @IsOptional()
-  @IsIn(['true', 'false'])
+  @ValidateIf(
+    (env: EnvironmentVariables) =>
+      env.MERCADOPAGO_SANDBOX !== undefined ||
+      (isProduction(env) && env.MERCADOPAGO_ACCESS_TOKEN !== undefined),
+  )
+  @IsIn(['true', 'false'], {
+    message:
+      'MERCADOPAGO_SANDBOX tiene que ser true (sandbox) o false (cobros reales). Con MERCADOPAGO_ACCESS_TOKEN cargado, es obligatoria en producción.',
+  })
   MERCADOPAGO_SANDBOX?: string;
 
   // Exige la aceptación de los textos legales en toda ruta autenticada y en el
@@ -188,9 +228,19 @@ class EnvironmentVariables {
   // antes que la web, y entre los dos deploys exigirla rompería el registro y
   // dejaría 403 a todos los usuarios existentes. Se prende cuando la web y el
   // build mobile ya están publicados — ver `docs/security/legal-enforcement.md`.
+  //
+  // En producción es obligatoria (ENG-230): exigir o no la aceptación de los
+  // términos es una decisión, y tiene que estar escrita en Render en vez de
+  // quedar apagada porque nadie cargó la variable.
   @EmptyAsUndefined()
-  @IsOptional()
-  @IsIn(['true', 'false'])
+  @ValidateIf(
+    (env: EnvironmentVariables) =>
+      isProduction(env) || env.LEGAL_ENFORCEMENT !== undefined,
+  )
+  @IsIn(['true', 'false'], {
+    message:
+      'LEGAL_ENFORCEMENT tiene que ser true o false. Es obligatoria en producción.',
+  })
   LEGAL_ENFORCEMENT?: string;
 
   // ENG-209 (ADR-019): app de la plataforma en MercadoPago, para que cada

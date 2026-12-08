@@ -23,6 +23,7 @@ import {
   Preference,
   tokenArg,
 } from './mercadopago.service';
+import { DEV_WEB_ORIGIN } from '../config/web-origin';
 
 /**
  * Cobro del turno con MercadoPago Checkout Pro (ENG-63).
@@ -758,7 +759,7 @@ export class AppointmentPaymentService {
       // Una lista separada por comas puede parsear como un host raro: se
       // rechaza antes de que `URL` la acepte.
       if (configured?.includes(',')) throw new Error('lista');
-      web = new URL(configured ?? 'http://localhost:5173').origin;
+      web = new URL(configured ?? DEV_WEB_ORIGIN).origin;
     } catch {
       this.logger.error(
         `Cobro deshabilitado: WEB_ORIGIN no es una URL única (${configured}).`,

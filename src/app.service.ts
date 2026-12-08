@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { webOrigin } from './config/web-origin';
 
 @Injectable()
 export class AppService {
@@ -8,7 +9,7 @@ export class AppService {
    * frontend se resuelve en ENG-44.
    */
   getConfirmationPage(): string {
-    const webUrl = process.env.WEB_ORIGIN ?? 'http://localhost:5173';
+    const webUrl = webOrigin();
     return `<!doctype html>
 <html lang="es">
 <head>
