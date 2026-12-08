@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ReviewsService, type RatingSummary } from '../reviews/reviews.service';
 import type { ListProfessionalsQueryDto } from './dto/list-professionals-query.dto';
 import { withoutOverdueDebt } from '../professional-debts/debt-rules';
+import { withPaymentAccount } from '../payments/split-rules';
 
 /** Especialidad tal como se expone en el catálogo público. */
 export type SpecialtyView = {
@@ -198,6 +199,8 @@ function buildWhere(
   const where: Prisma.ProfessionalWhereInput = {
     status: PUBLIC_STATUS,
     ...withoutOverdueDebt(now),
+    // ENG-210: con split, solo quien puede cobrar.
+    ...withPaymentAccount(),
   };
 
   // `some` + `in` es un OR: entra el profesional que tenga AL MENOS UNA de las

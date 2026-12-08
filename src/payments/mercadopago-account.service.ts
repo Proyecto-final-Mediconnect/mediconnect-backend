@@ -18,6 +18,7 @@ import {
 } from './mercadopago.config';
 import { MercadoPagoService } from './mercadopago.service';
 import { MercadoPagoTokenCipher } from './mercadopago-token-cipher';
+import { splitPilotIds } from './split-rules';
 
 /** Lo que ve el profesional de su cuenta de cobro. Nunca incluye tokens. */
 export interface PaymentAccountView {
@@ -81,6 +82,70 @@ export class MercadoPagoAccountService {
     private readonly mercadopago: MercadoPagoService,
     private readonly cipher: MercadoPagoTokenCipher,
   ) {}
+
+  /**
+   * ENG-210 (ADR-019 §9): si el cobro ya es con split. Apagado por default: se
+   * prende cuando los profesionales de la demo vincularon su cuenta. Con el
+   * flag apagado todo sigue cobrando en la cuenta de la plataforma.
+   */
+  isSplitEnabled(): boolean {
+    return this.config.get<string>('PAYMENTS_SPLIT_ENABLED') === 'true';
+  }
+
+  /**
+   * Si el profesional está en la prueba piloto (`PAYMENTS_SPLIT_PILOT_PROFESSIONALS`):
+   * cobra con split aunque el flag general esté apagado.
+   */
+  isSplitPilot(professionalId: string): boolean {
+    return splitPilotIds(
+      this.config.get<string>('PAYMENTS_SPLIT_PILOT_PROFESSIONALS'),
+    ).has(professionalId);
+  }
+
+  /**
+   * Con qué cobrar en nombre del profesional: su token vigente y su `user_id` de
+   * MercadoPago (el `collector_id` del pago). `null` si no tiene una cuenta que
+   * sirva.
+   */
+  async getCharger(
+    professionalId: string,
+    now: Date = new Date(),
+  ): Promise<{ accessToken: string; mpUserId: string } | null> {
+    const accessToken = await this.getAccessToken(professionalId, now);
+    if (!accessToken) return null;
+    const row = await this.prisma.professionalPaymentAccount.findUnique({
+      where: { professional_id: professionalId },
+      select: { mp_user_id: true },
+    });
+    return row?.mp_user_id ? { accessToken, mpUserId: row.mp_user_id } : null;
+  }
+
+  /**
+   * El token con el que hay que hablarle a MercadoPago de un pago nuestro:
+   * `undefined` (el de la plataforma) si es `CENTRALIZADO`, el del profesional
+   * si es `SPLIT`. Un pago con split es del profesional: con el token de la
+   * plataforma MercadoPago no lo encuentra. Tira si el profesional ya no tiene
+   * un token que sirva: quien llama lo trata como un fallo del proveedor.
+   */
+  async tokenForPayment(paymentId: string): Promise<string | undefined> {
+    const payment = await this.prisma.payment.findUnique({
+      where: { id: paymentId },
+      select: {
+        model: true,
+        appointment: { select: { professional_id: true } },
+      },
+    });
+    if (payment?.model !== 'SPLIT') return undefined;
+    const token = await this.getAccessToken(
+      payment.appointment.professional_id,
+    );
+    if (!token) {
+      throw new ServiceUnavailableException(
+        'El profesional no tiene una cuenta de MercadoPago vinculada que sirva para este pago.',
+      );
+    }
+    return token;
+  }
 
   /** Credenciales de la app de la plataforma y clave de cifrado. */
   isAvailable(): boolean {

@@ -71,6 +71,12 @@ describe('AppointmentPaymentService', () => {
   let env: Record<string, string | undefined>;
   let commission: { resolveForCheckout: jest.Mock };
   let debts: { planRecovery: jest.Mock };
+  let accounts: {
+    isSplitEnabled: jest.Mock;
+    isSplitPilot: jest.Mock;
+    getCharger: jest.Mock;
+    tokenForPayment: jest.Mock;
+  };
 
   function build(row: Row | null, error: unknown = null) {
     const supabase = {
@@ -133,6 +139,12 @@ describe('AppointmentPaymentService', () => {
     const config = {
       get: jest.fn((key: string) => env[key]),
     } as unknown as ConfigService;
+    accounts = {
+      isSplitEnabled: jest.fn().mockReturnValue(false),
+      isSplitPilot: jest.fn().mockReturnValue(false),
+      getCharger: jest.fn().mockResolvedValue(null),
+      tokenForPayment: jest.fn().mockResolvedValue(undefined),
+    };
 
     service = new AppointmentPaymentService(
       prisma as unknown as PrismaService,
@@ -141,6 +153,7 @@ describe('AppointmentPaymentService', () => {
       config,
       commission as unknown as CommissionService,
       debts as unknown as ProfessionalDebtsService,
+      accounts as never,
     );
   }
 
@@ -240,6 +253,82 @@ describe('AppointmentPaymentService', () => {
           notificationUrl: 'https://api.test/payments/webhook',
         }),
       );
+    });
+  });
+
+  describe('split (ENG-210)', () => {
+    const CHARGER = { accessToken: 'TOKEN-PRO', mpUserId: '987654' };
+
+    it('test_should_charge_with_professional_token_and_marketplace_fee_given_split_enabled', async () => {
+      accounts.isSplitEnabled.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(CHARGER);
+      debts.planRecovery.mockResolvedValue(new Prisma.Decimal(500));
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      // Comisión 10 % de 15000 + 500 de deuda que se recupera.
+      expect(mercadopago.createPreference).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accessToken: 'TOKEN-PRO',
+          marketplaceFee: 2000,
+          notificationUrl: `https://api.test/payments/webhook?pro=${PROFESSIONAL}`,
+        }),
+      );
+      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create).toEqual(
+        expect.objectContaining({ model: 'SPLIT', collector_id: '987654' }),
+      );
+    });
+
+    it('test_should_reject_checkout_given_split_enabled_and_no_linked_account', async () => {
+      accounts.isSplitEnabled.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(null);
+
+      await expect(
+        service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(mercadopago.createPreference).not.toHaveBeenCalled();
+      expect(prisma.payment.upsert).not.toHaveBeenCalled();
+    });
+
+    it('test_should_charge_centralized_given_split_disabled', async () => {
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      expect(accounts.getCharger).not.toHaveBeenCalled();
+      const [params] = mercadopago.createPreference.mock.calls[0] as [
+        Record<string, unknown>,
+      ];
+      expect(params.accessToken).toBeUndefined();
+      expect(params.marketplaceFee).toBeUndefined();
+      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create.model).toBe('CENTRALIZADO');
+    });
+
+    it('test_should_charge_with_split_given_pilot_professional_and_flag_off', async () => {
+      accounts.isSplitPilot.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(CHARGER);
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      expect(accounts.isSplitPilot).toHaveBeenCalledWith(PROFESSIONAL);
+      expect(mercadopago.createPreference).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accessToken: 'TOKEN-PRO',
+          marketplaceFee: 1500,
+        }),
+      );
+      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create.model).toBe('SPLIT');
+    });
+
+    it('test_should_charge_centralized_given_pilot_professional_without_account', async () => {
+      accounts.isSplitPilot.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(null);
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create.model).toBe('CENTRALIZADO');
     });
   });
 

@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ReviewsService, type RatingSummary } from '../reviews/reviews.service';
 import { resolvePolicy, type CancellationPolicy } from './cancellation-policy';
 import { withoutOverdueDebt } from '../professional-debts/debt-rules';
+import { withPaymentAccount } from '../payments/split-rules';
 
 /** Especialidad tal como se expone en el perfil público. */
 export type PublicSpecialtyView = {
@@ -110,6 +111,7 @@ export class PublicProfessionalsService {
         status: PUBLIC_STATUS,
         // ENG-210: con una deuda vencida sale del catálogo, perfil incluido.
         ...withoutOverdueDebt(new Date()),
+        ...withPaymentAccount(),
       },
       select: PUBLIC_SELECT,
     });

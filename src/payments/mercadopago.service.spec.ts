@@ -169,6 +169,7 @@ describe('MercadoPagoService', () => {
         externalReference: APPOINTMENT_ID,
         expiresAt: null,
         backUrlSuccess: null,
+        marketplaceFee: null,
       });
     });
 
