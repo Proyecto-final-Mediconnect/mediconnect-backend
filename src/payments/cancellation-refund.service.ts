@@ -55,6 +55,9 @@ export interface CancellationRefund {
   /** `null` si no hubo nada que devolver: el turno no estaba pago o la
    *  política da 0 %. */
   status: RefundOutcome | null;
+  /** `payment_method_id` de MercadoPago (`account_money`, `visa`…), para decirle
+   *  al paciente dónde ve la devolución. Solo cuando hubo un pago. */
+  paymentMethod?: string | null;
 }
 
 /** Fila del turno que hace falta para calcular el reembolso. */
@@ -69,6 +72,7 @@ interface RefundableAppointment {
     amount: Prisma.Decimal;
     status: string;
     mercadopago_payment_id: string | null;
+    method: string | null;
     /** La devolución entera que anotó el webhook (ENG-180), si la hay. */
     refunds: { amount: Prisma.Decimal; status: RefundOutcome }[];
   } | null;
@@ -90,6 +94,7 @@ const REFUNDABLE_SELECT = {
       amount: true,
       status: true,
       mercadopago_payment_id: true,
+      method: true,
       // Viaja en la misma consulta del turno: evita un viaje más por cancelación.
       refunds: {
         where: { reason: { startsWith: `${INACTIVE_APPOINTMENT_REASON}:` } },
@@ -384,10 +389,16 @@ export class CancellationRefundService {
 
     const { percent, amount } = this.compute(appointment, now, full?.percent);
     const payment = appointment?.payment;
+    const paymentMethod = payment?.method ?? null;
 
     // Sin pago aprobado `compute` da monto 0; con la política en 0 % también.
     if (!payment || amount.isZero()) {
-      return { percent, amount: amount.toNumber(), status: null };
+      return {
+        percent,
+        amount: amount.toNumber(),
+        status: null,
+        paymentMethod,
+      };
     }
 
     // Desde acá el monto ya está calculado: si registrar el reembolso falla se
@@ -417,13 +428,19 @@ export class CancellationRefundService {
             percent,
             amount: existing.amount.toNumber(),
             status: existing.status,
+            paymentMethod,
           };
         }
       }
       this.logger.error(
         `REFUND_LOST: no se pudo registrar el reembolso del turno ${appointmentId} (pago ${payment.id}, ${amount.toString()}): ${String(err)}`,
       );
-      return { percent, amount: amount.toNumber(), status: 'PENDIENTE' };
+      return {
+        percent,
+        amount: amount.toNumber(),
+        status: 'PENDIENTE',
+        paymentMethod,
+      };
     }
 
     // Pago aprobado sin id de MercadoPago: no hay a quién pedirle la
@@ -435,7 +452,12 @@ export class CancellationRefundService {
         'El pago no tiene ID de MercadoPago: devolverlo a mano.',
         now,
       );
-      return { percent, amount: amount.toNumber(), status: 'RECHAZADO' };
+      return {
+        percent,
+        amount: amount.toNumber(),
+        status: 'RECHAZADO',
+        paymentMethod,
+      };
     }
 
     let status: RefundOutcome = 'PENDIENTE';
@@ -489,7 +511,7 @@ export class CancellationRefundService {
       );
     }
 
-    return { percent, amount: amount.toNumber(), status };
+    return { percent, amount: amount.toNumber(), status, paymentMethod };
   }
 
   /**
@@ -798,6 +820,7 @@ export class CancellationRefundService {
       percent: 100,
       amount: refund.amount.toNumber(),
       status: refund.status,
+      paymentMethod: payment?.method ?? null,
     };
   }
 
