@@ -14,6 +14,7 @@ import {
   CancellationRefundService,
   RefundOutcome,
 } from '../payments/cancellation-refund.service';
+import { withoutOverdueDebt } from '../professional-debts/debt-rules';
 import { CommissionService } from '../commission/commission.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
@@ -1081,7 +1082,12 @@ export class AppointmentsService {
     professionalId: string,
   ): Promise<BookableProfessional> {
     const row = await this.prisma.professional.findFirst({
-      where: { profile_id: professionalId, status: BOOKABLE_STATUS },
+      where: {
+        profile_id: professionalId,
+        status: BOOKABLE_STATUS,
+        // ENG-210 (ADR-019 §5): con una deuda vencida no se lo puede reservar.
+        ...withoutOverdueDebt(new Date()),
+      },
       select: {
         profile_id: true,
         first_name: true,

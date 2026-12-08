@@ -68,6 +68,23 @@ describe('CatalogService', () => {
   });
 
   describe('listProfessionals — recorte de lo público', () => {
+    it('test_should_hide_professionals_given_overdue_open_debt', async () => {
+      // ENG-210 (ADR-019 §5): en el listado y en el total.
+      await service.listProfessionals(query());
+
+      const debtFilter = {
+        debts: {
+          none: { status: 'ABIERTA', delist_at: { lte: expect.any(Date) } },
+        },
+      };
+      expect((findMany.mock.calls[0][0] as FindManyArgs).where).toMatchObject(
+        debtFilter,
+      );
+      expect((count.mock.calls[0][0] as FindManyArgs).where).toMatchObject(
+        debtFilter,
+      );
+    });
+
     it('expone únicamente profesionales VALIDADO', async () => {
       await service.listProfessionals(query());
 

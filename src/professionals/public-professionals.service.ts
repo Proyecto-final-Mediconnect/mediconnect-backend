@@ -3,6 +3,7 @@ import type { Prisma } from '../../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReviewsService, type RatingSummary } from '../reviews/reviews.service';
 import { resolvePolicy, type CancellationPolicy } from './cancellation-policy';
+import { withoutOverdueDebt } from '../professional-debts/debt-rules';
 
 /** Especialidad tal como se expone en el perfil público. */
 export type PublicSpecialtyView = {
@@ -104,7 +105,12 @@ export class PublicProfessionalsService {
    */
   async getPublicProfile(id: string): Promise<PublicProfessionalProfileView> {
     const row = await this.prisma.professional.findFirst({
-      where: { profile_id: id, status: PUBLIC_STATUS },
+      where: {
+        profile_id: id,
+        status: PUBLIC_STATUS,
+        // ENG-210: con una deuda vencida sale del catálogo, perfil incluido.
+        ...withoutOverdueDebt(new Date()),
+      },
       select: PUBLIC_SELECT,
     });
 

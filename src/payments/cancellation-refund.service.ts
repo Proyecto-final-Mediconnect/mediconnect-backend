@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import * as Sentry from '@sentry/nestjs';
 import { Prisma } from '../../generated/prisma/client';
 import { PatientNoticesService } from '../notifications/patient-notices.service';
+import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   refundPercentFor,
@@ -159,6 +160,7 @@ export class CancellationRefundService {
     private readonly prisma: PrismaService,
     private readonly mercadoPago: MercadoPagoService,
     private readonly notices: PatientNoticesService,
+    private readonly debts: ProfessionalDebtsService,
   ) {}
 
   /**
@@ -538,7 +540,13 @@ export class CancellationRefundService {
       summary.revisados += 1;
       const outcome = await this.retryOne(row, now);
       if (outcome === 'PROCESADO') summary.procesados += 1;
-      if (outcome === 'RECHAZADO') summary.rechazados += 1;
+      if (outcome === 'RECHAZADO') {
+        summary.rechazados += 1;
+        // ENG-210 (ADR-019 §5): si el pago era SPLIT, el dinero estaba en la
+        // cuenta del profesional. Soporte le paga al paciente y la parte del
+        // profesional queda como deuda. Nunca tira; en CENTRALIZADO no hace nada.
+        await this.debts.registerFromRefund(row.id, now);
+      }
       // ENG-208: el paciente se entera de cómo terminó. Nunca tira.
       if (outcome !== 'PENDIENTE') {
         await this.notices.refundUpdated(

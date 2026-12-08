@@ -3,6 +3,7 @@ import { Prisma } from '../../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReviewsService, type RatingSummary } from '../reviews/reviews.service';
 import type { ListProfessionalsQueryDto } from './dto/list-professionals-query.dto';
+import { withoutOverdueDebt } from '../professional-debts/debt-rules';
 
 /** Especialidad tal como se expone en el catálogo público. */
 export type SpecialtyView = {
@@ -112,7 +113,7 @@ export class CatalogService {
     query: ListProfessionalsQueryDto,
   ): Promise<ProfessionalListView> {
     const { page, limit } = query;
-    const where = buildWhere(query);
+    const where = buildWhere(query, new Date());
 
     if (query.search) {
       const ids = await this.idsMatching(query.search);
@@ -189,10 +190,15 @@ function escapeLike(texto: string): string {
 
 function buildWhere(
   query: ListProfessionalsQueryDto,
+  now: Date,
 ): Prisma.ProfessionalWhereInput {
   const { specialtyId: specialtyIds, minPrice, maxPrice } = query;
 
-  const where: Prisma.ProfessionalWhereInput = { status: PUBLIC_STATUS };
+  // ENG-210 (ADR-019 §5): fuera los que tienen una deuda vencida.
+  const where: Prisma.ProfessionalWhereInput = {
+    status: PUBLIC_STATUS,
+    ...withoutOverdueDebt(now),
+  };
 
   // `some` + `in` es un OR: entra el profesional que tenga AL MENOS UNA de las
   // especialidades elegidas. Con una sola, es exactamente la query de antes.

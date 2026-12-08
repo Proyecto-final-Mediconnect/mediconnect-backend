@@ -4,6 +4,7 @@ import { Prisma, type Payment } from '../../generated/prisma/client';
 import { paymentBreakdown } from '../commission/commission';
 import { AppointmentNotificationsService } from '../notifications/appointment-notifications.service';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
+import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CancellationRefundService } from './cancellation-refund.service';
 import { verifyWebhookSignature } from './mercadopago-signature';
@@ -85,6 +86,7 @@ export class PaymentWebhookService {
     private readonly notifications: AppointmentNotificationsService,
     private readonly inApp: InAppNotificationsService,
     private readonly refunds: CancellationRefundService,
+    private readonly debts: ProfessionalDebtsService,
   ) {}
 
   async handle(
@@ -290,6 +292,9 @@ export class PaymentWebhookService {
       return 'monto-no-coincide';
     }
 
+    const breakdown = breakdownOf(payment, mpPayment);
+    const plannedRecovery = payment.debt_recovered_amount;
+
     const outcome = await this.prisma.$transaction(async (tx) => {
       // RECHAZADO también es origen válido: un intento rechazado seguido de uno
       // aprobado sobre la misma preferencia.
@@ -302,7 +307,10 @@ export class PaymentWebhookService {
           confirmed_at: mpPayment.approvedAt
             ? new Date(mpPayment.approvedAt)
             : now,
-          ...breakdownOf(payment, mpPayment),
+          ...breakdown,
+          // Lo planificado al crear el link se reemplaza por lo que se aplica
+          // de verdad, abajo, si el turno se confirma.
+          ...(plannedRecovery != null ? { debt_recovered_amount: 0 } : {}),
         },
       });
       if (paid.count === 0) {
@@ -351,6 +359,30 @@ export class PaymentWebhookService {
           },
         });
         return 'turno-no-confirmable' as const;
+      }
+
+      // ENG-210 (ADR-019 §5): se descuenta la deuda del profesional, hasta lo
+      // planificado al crear el link. Solo con el turno confirmado: un pago que
+      // se devuelve no salda nada.
+      if (plannedRecovery?.gt(0)) {
+        const { professional_id } = await tx.appointment.findUniqueOrThrow({
+          where: { id: payment.appointment_id },
+          select: { professional_id: true },
+        });
+        const recovered = await this.debts.applyRecovery(tx, {
+          professionalId: professional_id,
+          paymentId: payment.id,
+          max: plannedRecovery,
+          now,
+        });
+        const net = breakdown.net_amount as Prisma.Decimal | null | undefined;
+        await tx.payment.update({
+          where: { id: payment.id },
+          data: {
+            debt_recovered_amount: recovered,
+            ...(net ? { net_amount: net.minus(recovered) } : {}),
+          },
+        });
       }
       return 'turno-confirmado' as const;
     });

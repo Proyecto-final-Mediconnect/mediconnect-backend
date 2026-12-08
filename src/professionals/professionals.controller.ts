@@ -29,6 +29,7 @@ import { UpdateProfessionalProfileDto } from './dto/update-professional-profile.
 import { ProfessionalStatsService } from './professional-stats.service';
 import { MyPatientsService } from './my-patients.service';
 import { ProfessionalsService } from './professionals.service';
+import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 
 /**
  * Tope DURO del interceptor, deliberadamente por encima del límite real de la foto
@@ -57,6 +58,7 @@ export class ProfessionalsController {
     private readonly earnings: EarningsService,
     private readonly stats: ProfessionalStatsService,
     private readonly myPatients: MyPatientsService,
+    private readonly debts: ProfessionalDebtsService,
   ) {}
 
   /**
@@ -68,6 +70,16 @@ export class ProfessionalsController {
   getMyEarnings(@Req() req: Request, @Query() query: EarningsQueryDto) {
     const { userId } = requireAuth(req);
     return this.earnings.list(userId, query);
+  }
+
+  /**
+   * ENG-210 (ADR-019 §5): lo que el profesional le debe a la plataforma por
+   * reembolsos que ella cubrió, cuánto se recuperó de cada cobro y desde
+   * cuándo sale del catálogo si no lo salda. Solo las propias.
+   */
+  @Get('me/debts')
+  getMyDebts(@Req() req: Request) {
+    return this.debts.listMine(requireAuth(req).userId);
   }
 
   /** Las mismas filas que la tabla, todas, en Excel con los totales. */

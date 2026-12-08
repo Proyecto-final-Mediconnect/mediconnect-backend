@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ProfessionalDebtsModule } from '../professional-debts/professional-debts.module';
 import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PaymentsModule } from '../payments/payments.module';
@@ -16,6 +17,7 @@ import { ProfessionalSuspensionService } from './professional-suspension.service
     AuthModule,
     NotificationsModule,
     PaymentsModule,
+    ProfessionalDebtsModule,
     ProfessionalsModule,
   ],
   controllers: [AdminController],

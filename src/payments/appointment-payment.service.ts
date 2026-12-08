@@ -11,6 +11,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '../../generated/prisma/client';
 import { paymentBreakdown } from '../commission/commission';
 import { CommissionService } from '../commission/commission.service';
+import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { holdExpiresAt } from '../appointments/unpaid-hold';
@@ -149,6 +150,7 @@ export class AppointmentPaymentService {
     private readonly mercadopago: MercadoPagoService,
     private readonly config: ConfigService,
     private readonly commission: CommissionService,
+    private readonly debts: ProfessionalDebtsService,
   ) {}
 
   /**
@@ -220,6 +222,12 @@ export class AppointmentPaymentService {
     // profesional desde que reservó.
     const commissionPercent =
       await this.commission.resolveForCheckout(appointment);
+    // ADR-019 §5: lo que se le descuenta de este cobro por deudas abiertas, con
+    // tope. Con el split se suma al `marketplace_fee`; se aplica al acreditar.
+    const debtRecovery = await this.debts.planRecovery(
+      appointment.professional_id,
+      amount,
+    );
 
     const existing = await this.prisma.payment.findUnique({
       where: { appointment_id: appointment.id },
@@ -282,6 +290,7 @@ export class AppointmentPaymentService {
       currency,
       preference.id,
       commissionPercent,
+      debtRecovery,
     );
 
     const sandbox = this.mercadopago.isSandbox();
@@ -463,6 +472,7 @@ export class AppointmentPaymentService {
     currency: string,
     preferenceId: string,
     commissionPercent: Prisma.Decimal,
+    debtRecovery: Prisma.Decimal,
   ): Promise<{ status: string; amount: unknown; currency: string }> {
     const { commission } = paymentBreakdown({
       gross: amount,
@@ -482,12 +492,14 @@ export class AppointmentPaymentService {
           mercadopago_preference_id: preferenceId,
           commission_percent: commissionPercent,
           commission_amount: commission,
+          debt_recovered_amount: debtRecovery,
         },
         update: {
           mercadopago_preference_id: preferenceId,
           status: 'PENDIENTE',
           commission_percent: commissionPercent,
           commission_amount: commission,
+          debt_recovered_amount: debtRecovery,
         },
         select: { status: true, amount: true, currency: true },
       });
