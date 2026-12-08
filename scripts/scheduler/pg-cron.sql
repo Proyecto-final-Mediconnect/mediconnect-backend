@@ -122,7 +122,7 @@ select cron.schedule('mediconnect-retry-pending-refunds', '4-59/15 * * * *',
   $$select scheduler.trigger_job('retry-pending-refunds')$$);
 select cron.schedule('mediconnect-refresh-mercadopago-tokens', '37 4 * * *',
   $$select scheduler.trigger_job('refresh-mercadopago-tokens')$$);
-select cron.schedule('mediconnect-notify-split-activation', '47 12 * * *',
+select cron.schedule('mediconnect-notify-split-activation', '0 11 * * *',
   $$select scheduler.trigger_job('notify-split-activation')$$);
 
 -- Limpieza: la bitácora no crece sin control.
