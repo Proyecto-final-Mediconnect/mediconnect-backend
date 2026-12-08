@@ -275,6 +275,47 @@ describe('Administración (e2e)', () => {
     });
   });
 
+  describe('deudas de profesionales (ENG-210)', () => {
+    const DEBT = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+
+    it('saldar sin nota da 400 y no toca nada', async () => {
+      findUnique.mockResolvedValue(perfil('ADMINISTRADOR'));
+
+      await request(app.getHttpServer())
+        .post(`/admin/debts/${DEBT}/settlement`)
+        .set('Authorization', `Bearer ${await signToken()}`)
+        .send({ note: 'x' })
+        .expect(400);
+      expect(auditCreate).not.toHaveBeenCalled();
+    });
+
+    it('un id que no es UUID da 400', async () => {
+      findUnique.mockResolvedValue(perfil('ADMINISTRADOR'));
+
+      await request(app.getHttpServer())
+        .post('/admin/debts/no-es-uuid/settlement')
+        .set('Authorization', `Bearer ${await signToken()}`)
+        .send({ note: 'Transferencia del 05/12' })
+        .expect(400);
+    });
+
+    it('un profesional no ve ni salda deudas: 403', async () => {
+      findUnique.mockResolvedValue(perfil('PROFESIONAL'));
+      const token = await signToken();
+
+      await request(app.getHttpServer())
+        .get('/admin/debts')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(403);
+      await request(app.getHttpServer())
+        .post(`/admin/debts/${DEBT}/settlement`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ note: 'Transferencia del 05/12' })
+        .expect(403);
+      expect(auditCreate).not.toHaveBeenCalled();
+    });
+  });
+
   describe('panel de plataforma (ENG-195)', () => {
     it('un profesional no ve las métricas de la plataforma: 403', async () => {
       findUnique.mockResolvedValue(perfil('PROFESIONAL'));

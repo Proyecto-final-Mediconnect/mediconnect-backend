@@ -9,6 +9,7 @@ import { UNPAID_HOLD_MS } from './../src/appointments/unpaid-hold';
 import { LEGAL_VERSION } from './../src/legal/legal';
 import { CODE_TTL_MS, SESSION_TTL_MS } from './../src/medipass/medipass.config';
 import { PrismaService } from './../src/prisma/prisma.service';
+import { PLATFORM_SETTINGS_ROW } from './platform-settings.mock';
 import {
   MAX_FULL_REFUND_HOURS,
   MAX_POLICY_HOURS,
@@ -31,7 +32,12 @@ describe('GET /config (e2e)', () => {
       imports: [AppModule],
     })
       .overrideProvider(PrismaService)
-      .useValue({})
+      // ENG-210: la comisión sale de `platform_settings`.
+      .useValue({
+        platformSettings: {
+          findUnique: jest.fn().mockResolvedValue(PLATFORM_SETTINGS_ROW),
+        },
+      })
       .compile();
     app = moduleFixture.createNestApplication<NestExpressApplication>();
     configureApp(app);
@@ -66,6 +72,11 @@ describe('GET /config (e2e)', () => {
         maxHours: MAX_POLICY_HOURS,
         maxFullRefundHours: MAX_FULL_REFUND_HOURS,
         minPartialRefundPercent: MIN_PARTIAL_REFUND_PERCENT,
+      },
+      commission: {
+        firstConsultationPercent: 10,
+        followUpPercent: 5,
+        paidBy: 'PROFESIONAL',
       },
     });
   });

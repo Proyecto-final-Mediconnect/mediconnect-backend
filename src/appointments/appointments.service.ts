@@ -14,6 +14,10 @@ import {
   CancellationRefundService,
   RefundOutcome,
 } from '../payments/cancellation-refund.service';
+import { withoutOverdueDebt } from '../professional-debts/debt-rules';
+import { CommissionService } from '../commission/commission.service';
+import { Prisma } from '../../generated/prisma/client';
+import { paymentBreakdown } from '../commission/commission';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import {
@@ -238,6 +242,30 @@ export interface AppointmentView {
    * confirmado.
    */
   fullRefundUntil: string | null;
+  /**
+   * ENG-212 (ADR-019 §2 y §7): cuánto le queda al profesional de este turno.
+   * Solo lo ve el profesional del turno; `null` para el paciente y en los
+   * turnos anteriores a la comisión.
+   */
+  earnings: AppointmentEarnings | null;
+}
+
+/** El desglose del turno para el profesional (ENG-212). */
+export interface AppointmentEarnings {
+  /** Porcentaje congelado al reservar. */
+  commissionPercent: number;
+  isFirstConsultation: boolean;
+  /** Comisión de la plataforma, en la moneda del turno. */
+  commission: number;
+  /** Precio − comisión: lo que le queda antes del costo de MercadoPago. */
+  netBeforeMercadoPago: number;
+  /** Costo del medio de pago; `null` hasta que MercadoPago acredita el pago. */
+  mercadopagoFee: number | null;
+  /** Deuda con la plataforma descontada de este cobro (ADR-019 §5). */
+  debtRecovered: number;
+  /** Lo que recibe: precio − comisión − costo de MercadoPago − deuda. `null`
+   *  hasta que MercadoPago informa el costo. */
+  net: number | null;
 }
 
 /** El reembolso de un turno, tal como quedó registrado. */
@@ -272,12 +300,14 @@ interface AppointmentRow {
   policy_hours_full_refund?: number | null;
   policy_hours_partial_refund?: number | null;
   policy_partial_refund_percent?: number | null;
+  commission_percent?: string | number | null;
+  is_first_consultation?: boolean | null;
 }
 
 /** Estados en los que un turno pago puede haber tenido un reembolso (ENG-174). */
 const ESTADOS_CON_REEMBOLSO = new Set(['CANCELADO', 'LIBERADO']);
 
-const APPOINTMENT_SELECT = `id, patient_id, professional_id, scheduled_at, duration_minutes, price, status, created_at, cancelled_at, rescheduled_at, cancelled_by, cancellation_reason, reprogram_deadline, reprogram_cause, ${FROZEN_POLICY_COLUMNS}`;
+const APPOINTMENT_SELECT = `id, patient_id, professional_id, scheduled_at, duration_minutes, price, status, created_at, cancelled_at, rescheduled_at, cancelled_by, cancellation_reason, reprogram_deadline, reprogram_cause, commission_percent, is_first_consultation, ${FROZEN_POLICY_COLUMNS}`;
 
 @Injectable()
 export class AppointmentsService {
@@ -292,6 +322,7 @@ export class AppointmentsService {
     private readonly policies: CancellationPolicyService,
     private readonly refunds: CancellationRefundService,
     private readonly notices: PatientNoticesService,
+    private readonly commission: CommissionService,
   ) {}
 
   /**
@@ -382,6 +413,12 @@ export class AppointmentsService {
     // abierto, cualquiera podía reservar por PostgREST un turno CONFIRMADO, a
     // $1 o fuera de la agenda; así, todo lo que se escribe sale de acá. El
     // `patient_id` es el del JWT, nunca uno del body.
+    // ENG-210 (ADR-019 §2): la comisión se congela en el turno, como el precio.
+    const frozenCommission = await this.commission.freezeForBooking(
+      userId,
+      dto.professionalId,
+    );
+
     let created;
     try {
       created = await this.prisma.appointment.create({
@@ -391,6 +428,7 @@ export class AppointmentsService {
           scheduled_at: scheduledAt,
           duration_minutes: slot.durationMinutes,
           price: professional.consultationPrice,
+          ...frozenCommission,
           // `status` no se manda: lo pone el DEFAULT de la columna
           // (RESERVADO_SIN_PAGAR).
         },
@@ -1072,7 +1110,12 @@ export class AppointmentsService {
     professionalId: string,
   ): Promise<BookableProfessional> {
     const row = await this.prisma.professional.findFirst({
-      where: { profile_id: professionalId, status: BOOKABLE_STATUS },
+      where: {
+        profile_id: professionalId,
+        status: BOOKABLE_STATUS,
+        // ENG-210 (ADR-019 §5): con una deuda vencida no se lo puede reservar.
+        ...withoutOverdueDebt(new Date()),
+      },
       select: {
         profile_id: true,
         first_name: true,
@@ -1313,7 +1356,16 @@ export class AppointmentsService {
       ),
     ];
 
-    const [professionals, patients, refunds, currentPolicies] =
+    // ENG-212: el desglose solo para el profesional del turno, y solo en los
+    // turnos con comisión congelada.
+    const conDesglose = rows
+      .filter(
+        (row) =>
+          row.professional_id === viewerId && row.commission_percent != null,
+      )
+      .map((row) => row.id);
+
+    const [professionals, patients, refunds, currentPolicies, payments] =
       await Promise.all([
         this.prisma.professional.findMany({
           where: { profile_id: { in: professionalIds } },
@@ -1352,7 +1404,20 @@ export class AppointmentsService {
                 partial_refund_percent: true,
               },
             }),
+        conDesglose.length === 0
+          ? Promise.resolve([])
+          : this.prisma.payment.findMany({
+              where: { appointment_id: { in: conDesglose } },
+              select: {
+                appointment_id: true,
+                status: true,
+                commission_percent: true,
+                mercadopago_fee: true,
+                debt_recovered_amount: true,
+              },
+            }),
       ]);
+    const paymentById = new Map(payments.map((p) => [p.appointment_id, p]));
     const currentPolicyById = new Map(
       currentPolicies.map((row) => [
         row.professional_id,
@@ -1462,9 +1527,55 @@ export class AppointmentsService {
           row.status === 'CONFIRMADO'
             ? fullRefundUntil(policy, scheduledAt).toISOString()
             : null,
+        earnings: conDesglose.includes(row.id)
+          ? earningsOf(row, paymentById.get(row.id))
+          : null,
       };
     });
   }
+}
+
+/**
+ * ENG-212: el desglose del turno para el profesional. Sale del porcentaje
+ * congelado y de lo que informó MercadoPago al acreditar; el mismo cálculo que
+ * guarda el webhook (`paymentBreakdown`), así los números coinciden.
+ */
+function earningsOf(
+  row: AppointmentRow,
+  payment:
+    | {
+        status: string;
+        commission_percent: Prisma.Decimal | null;
+        mercadopago_fee: Prisma.Decimal | null;
+        debt_recovered_amount: Prisma.Decimal | null;
+      }
+    | undefined,
+): AppointmentEarnings {
+  // El pago puede haber bajado el porcentaje al ir a pagar
+  // (`resolveForCheckout`); si ya existe, manda el suyo.
+  const percent =
+    payment?.commission_percent ?? new Prisma.Decimal(row.commission_percent!);
+  const breakdown = paymentBreakdown({
+    gross: row.price,
+    commissionPercent: percent,
+    mercadopagoFee: payment?.mercadopago_fee ?? null,
+  });
+  // Antes de acreditarse es solo lo planificado: todavía no se descontó nada.
+  const debtRecovered =
+    payment?.status === 'APROBADO' || payment?.status === 'REEMBOLSADO'
+      ? (payment.debt_recovered_amount ?? new Prisma.Decimal(0))
+      : new Prisma.Decimal(0);
+  return {
+    commissionPercent: percent.toNumber(),
+    isFirstConsultation: row.is_first_consultation ?? false,
+    commission: breakdown.commission.toNumber(),
+    netBeforeMercadoPago: breakdown.gross
+      .minus(breakdown.commission)
+      .toNumber(),
+    mercadopagoFee: breakdown.mercadopagoFee?.toNumber() ?? null,
+    debtRecovered: debtRecovered.toNumber(),
+    net: breakdown.net ? breakdown.net.minus(debtRecovered).toNumber() : null,
+  };
 }
 
 /** PostgREST manda `timestamptz` con offset (`+00:00`); se normaliza a ISO en UTC. */

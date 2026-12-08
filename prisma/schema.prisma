@@ -73,6 +73,23 @@ enum video_session_status {
   FINALIZADA
 }
 
+/// ADR-019 §9: a qué cuenta entra el dinero del pago.
+enum payment_model {
+  CENTRALIZADO
+  SPLIT
+}
+
+/// ADR-019 §5: deuda del profesional por un reembolso que no pudo cubrir.
+enum professional_debt_status {
+  ABIERTA
+  SALDADA
+}
+
+enum debt_recovery_source {
+  COBRO
+  PAGO_MANUAL
+}
+
 enum payment_status {
   PENDIENTE
   APROBADO
@@ -169,11 +186,12 @@ model Profile {
   push_tokens              PushToken[]
   review_prompt_dismissals ReviewPromptDismissal[]
   messages                 Message[]
-  moderated_reviews        Review[]                @relation("ReviewModerator")
+  moderated_reviews        Review[]                   @relation("ReviewModerator")
   audit_logs               AuditLog[]
-  medipass_as_consultant   MediPassSession[]       @relation("MediPassConsultant")
-  medipass_revoked         MediPassSession[]       @relation("MediPassRevoker")
+  medipass_as_consultant   MediPassSession[]          @relation("MediPassConsultant")
+  medipass_revoked         MediPassSession[]          @relation("MediPassRevoker")
   legal_acceptances        LegalAcceptance[]
+  debt_recoveries_recorded ProfessionalDebtRecovery[] @relation("DebtRecoveryRecorder")
 
   @@map("profiles")
 }
@@ -281,6 +299,7 @@ model Professional {
   clinical_record_entries ClinicalRecordEntry[]
   conversations           Conversation[]
   validated_summaries     ConsultationSummary[]
+  debts                   ProfessionalDebt[]
 
   @@index([status])
   // Catálogo público (ENG-49): el listado siempre filtra por status = VALIDADO
@@ -502,6 +521,11 @@ model Appointment {
   reprogram_deadline            DateTime?                    @db.Timestamptz(6)
   /// ENG-237: por qué quedó a reprogramar si no fue una cancelación a mano.
   reprogram_cause               appointment_reprogram_cause?
+  /// ADR-019 §2: comisión de la plataforma congelada al reservar. `null` en los
+  /// turnos anteriores al modelo de comisión.
+  commission_percent            Decimal?                     @db.Decimal(5, 2)
+  /// Si al reservar era la primera consulta del paciente con el profesional.
+  is_first_consultation         Boolean?
   created_at                    DateTime                     @default(now()) @db.Timestamptz(6)
   updated_at                    DateTime                     @default(now()) @db.Timestamptz(6)
 
@@ -577,10 +601,24 @@ model Payment {
   status                    payment_status @default(PENDIENTE)
   confirmed_at              DateTime?      @db.Timestamptz(6)
   created_at                DateTime       @default(now()) @db.Timestamptz(6)
+  /// ADR-019 §7 y §9: desglose del pago. `null` en los anteriores a la comisión.
+  model                     payment_model  @default(CENTRALIZADO)
+  /// `user_id` de MercadoPago de la cuenta que cobró (solo en `SPLIT`).
+  collector_id              String?
+  commission_percent        Decimal?       @db.Decimal(5, 2)
+  commission_amount         Decimal?       @db.Decimal(10, 2)
+  /// Costo del medio de pago que informa MercadoPago al acreditar.
+  mercadopago_fee           Decimal?       @db.Decimal(10, 2)
+  /// Lo que le queda al profesional: bruto − comisión − costo de MercadoPago.
+  net_amount                Decimal?       @db.Decimal(10, 2)
+  money_release_date        DateTime?      @db.Timestamptz(6)
+  /// Deuda del profesional recuperada en este cobro (ADR-019 §5).
+  debt_recovered_amount     Decimal?       @db.Decimal(10, 2)
 
-  appointment    Appointment           @relation(fields: [appointment_id], references: [id])
-  webhook_events PaymentWebhookEvent[]
-  refunds        Refund[]
+  appointment     Appointment                @relation(fields: [appointment_id], references: [id])
+  webhook_events  PaymentWebhookEvent[]
+  refunds         Refund[]
+  debt_recoveries ProfessionalDebtRecovery[]
 
   @@map("payments")
 }
@@ -618,7 +656,8 @@ model Refund {
   /// El último error de MercadoPago, para soporte. Nunca datos del paciente.
   last_error            String?
 
-  payment Payment @relation(fields: [payment_id], references: [id])
+  payment Payment           @relation(fields: [payment_id], references: [id])
+  debt    ProfessionalDebt?
 
   @@index([payment_id])
   @@map("refunds")
@@ -1054,4 +1093,57 @@ model ReviewPromptDismissal {
 
   @@index([patient_id], map: "review_prompt_dismissals_patient_idx")
   @@map("review_prompt_dismissals")
+}
+
+/// ADR-019 §2 y §5: configuración del cobro. Una sola fila (`id = 1`).
+model PlatformSettings {
+  id                          Int      @id @default(1) @db.SmallInt
+  commission_first_percent    Decimal  @default(10) @db.Decimal(5, 2)
+  commission_followup_percent Decimal  @default(5) @db.Decimal(5, 2)
+  debt_recovery_cap_percent   Decimal  @default(50) @db.Decimal(5, 2)
+  debt_delist_days            Int      @default(30) @db.SmallInt
+  updated_at                  DateTime @default(now()) @db.Timestamptz(6)
+
+  @@map("platform_settings")
+}
+
+/// ADR-019 §5: lo que el profesional le debe a la plataforma por un reembolso
+/// que la plataforma cubrió. Una por reembolso.
+model ProfessionalDebt {
+  id              String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  professional_id String                   @db.Uuid
+  refund_id       String                   @unique @db.Uuid
+  amount          Decimal                  @db.Decimal(10, 2)
+  balance         Decimal                  @db.Decimal(10, 2)
+  status          professional_debt_status @default(ABIERTA)
+  /// Desde cuándo, si sigue abierta, el profesional sale del catálogo.
+  delist_at       DateTime                 @db.Timestamptz(6)
+  settled_at      DateTime?                @db.Timestamptz(6)
+  created_at      DateTime                 @default(now()) @db.Timestamptz(6)
+
+  professional Professional               @relation(fields: [professional_id], references: [profile_id])
+  refund       Refund                     @relation(fields: [refund_id], references: [id])
+  recoveries   ProfessionalDebtRecovery[]
+
+  @@map("professional_debts")
+}
+
+/// Cada parte de una deuda que se recuperó: de un cobro o de un pago manual.
+model ProfessionalDebtRecovery {
+  id          String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  debt_id     String               @db.Uuid
+  payment_id  String?              @db.Uuid
+  source      debt_recovery_source
+  amount      Decimal              @db.Decimal(10, 2)
+  recorded_by String?              @db.Uuid
+  note        String?
+  created_at  DateTime             @default(now()) @db.Timestamptz(6)
+
+  debt     ProfessionalDebt @relation(fields: [debt_id], references: [id])
+  payment  Payment?         @relation(fields: [payment_id], references: [id], onDelete: Restrict)
+  /// El administrador que registró un pago manual.
+  recorder Profile?         @relation("DebtRecoveryRecorder", fields: [recorded_by], references: [id], onDelete: Restrict)
+
+  @@index([debt_id])
+  @@map("professional_debt_recoveries")
 }

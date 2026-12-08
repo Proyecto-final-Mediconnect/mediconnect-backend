@@ -7,6 +7,7 @@ jest.mock('@sentry/nestjs', () => ({
 }));
 import { Prisma } from '../../generated/prisma/client';
 import { PatientNoticesService } from '../notifications/patient-notices.service';
+import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CancellationRefundService } from './cancellation-refund.service';
 import { MercadoPagoService } from './mercadopago.service';
@@ -76,6 +77,7 @@ describe('CancellationRefundService', () => {
   };
   let loggerError: jest.SpyInstance;
   let notices: { refundUpdated: jest.Mock };
+  let debts: { registerFromRefund: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -98,10 +100,12 @@ describe('CancellationRefundService', () => {
       getRefund: jest.fn(),
     };
     notices = { refundUpdated: jest.fn().mockResolvedValue(undefined) };
+    debts = { registerFromRefund: jest.fn().mockResolvedValue(null) };
     service = new CancellationRefundService(
       prisma as unknown as PrismaService,
       mercadoPago as unknown as MercadoPagoService,
       notices as unknown as PatientNoticesService,
+      debts as unknown as ProfessionalDebtsService,
     );
     loggerError = jest
       .spyOn(Logger.prototype, 'error')
@@ -474,6 +478,9 @@ describe('CancellationRefundService', () => {
         expect.objectContaining({ status: 'RECHAZADO' }),
         NOW,
       );
+      // ENG-210 (ADR-019 §5): si el pago era SPLIT, queda la deuda del
+      // profesional. El servicio decide; en CENTRALIZADO no hace nada.
+      expect(debts.registerFromRefund).toHaveBeenCalledWith('ref-9', NOW);
     });
 
     it('si MercadoPago falla, guarda el error y sigue pendiente', async () => {

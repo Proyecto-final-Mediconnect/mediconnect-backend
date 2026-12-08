@@ -360,6 +360,31 @@ describe('MercadoPagoService', () => {
         externalReference: APPOINTMENT_ID,
         paymentMethodId: 'visa',
         approvedAt: '2026-09-03T12:00:00.000-03:00',
+        mercadopagoFee: null,
+        moneyReleaseDate: null,
+        collectorId: null,
+      });
+    });
+
+    it('test_should_return_mp_fee_release_date_and_collector_given_accredited_payment', async () => {
+      fetchMock.mockResolvedValue(
+        ok({
+          ...PAYMENT_BODY,
+          collector_id: 555,
+          money_release_date: '2026-09-17T12:00:00.000-03:00',
+          fee_details: [
+            { type: 'mercadopago_fee', amount: 980.55, fee_payer: 'collector' },
+            { type: 'application_fee', amount: 1500, fee_payer: 'collector' },
+          ],
+        }),
+      );
+
+      await expect(service.getPayment('1234567890')).resolves.toMatchObject({
+        // La comisión de la plataforma (`application_fee`) no es costo de
+        // MercadoPago: se calcula con el porcentaje congelado.
+        mercadopagoFee: 980.55,
+        moneyReleaseDate: '2026-09-17T12:00:00.000-03:00',
+        collectorId: '555',
       });
     });
 

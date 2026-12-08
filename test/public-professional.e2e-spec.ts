@@ -152,7 +152,14 @@ describe('GET /professionals/:id — perfil público (e2e)', () => {
 
     expect(findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { profile_id: ID, status: 'VALIDADO' },
+        where: {
+          profile_id: ID,
+          status: 'VALIDADO',
+          // ENG-210 (ADR-019 §5): con una deuda vencida no se muestra.
+          debts: {
+            none: { status: 'ABIERTA', delist_at: { lte: expect.any(Date) } },
+          },
+        },
       }),
     );
   });
