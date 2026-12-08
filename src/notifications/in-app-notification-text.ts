@@ -108,6 +108,22 @@ export function renderInAppNotification(
             body: `${quien} eligió el reembolso del 100 % del turno${del} que cancelaste, en vez de reprogramarlo. El turno quedó cancelado.`,
           };
     }
+    case 'REEMBOLSO_MANUAL': {
+      // ENG-256: al administrador.
+      const amount = formatAmount(p.amount, text(p.currency));
+      const quien = patient ?? 'el paciente';
+      const turno = [
+        professional ? `con ${professional}` : undefined,
+        when ? `del ${when}` : undefined,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const motivo = text(p.motivo);
+      return {
+        title: 'Reembolso para devolver a mano',
+        body: `Hay que devolverle ${amount ?? 'el reembolso'} a ${quien}${turno ? ` (turno ${turno})` : ''}.${motivo ? ` ${motivo}` : ''}`,
+      };
+    }
     case 'TURNO_RESERVADO':
       return { title: 'Turno reservado', body: 'Tenés un turno reservado.' };
     case 'RECORDATORIO_24H': {

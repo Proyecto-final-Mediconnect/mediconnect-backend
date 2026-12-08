@@ -10,6 +10,7 @@ import { PatientNoticesService } from '../notifications/patient-notices.service'
 import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CancellationRefundService } from './cancellation-refund.service';
+import { NoPaymentAccountError } from './mercadopago-account.service';
 import { MercadoPagoService } from './mercadopago.service';
 
 /**
@@ -80,6 +81,7 @@ describe('CancellationRefundService', () => {
   let notices: { refundUpdated: jest.Mock };
   let debts: { registerFromRefund: jest.Mock };
   let accounts: { tokenForPayment: jest.Mock };
+  let inApp: { notifyAdminsManualRefund: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -104,12 +106,16 @@ describe('CancellationRefundService', () => {
     notices = { refundUpdated: jest.fn().mockResolvedValue(undefined) };
     debts = { registerFromRefund: jest.fn().mockResolvedValue(null) };
     accounts = { tokenForPayment: jest.fn().mockResolvedValue(undefined) };
+    inApp = {
+      notifyAdminsManualRefund: jest.fn().mockResolvedValue(undefined),
+    };
     service = new CancellationRefundService(
       prisma as unknown as PrismaService,
       mercadoPago as unknown as MercadoPagoService,
       notices as unknown as PatientNoticesService,
       debts as unknown as ProfessionalDebtsService,
       accounts as never,
+      inApp as never,
     );
     loggerError = jest
       .spyOn(Logger.prototype, 'error')
@@ -380,6 +386,17 @@ describe('CancellationRefundService', () => {
         expect.objectContaining({ level: 'error' }),
       );
     });
+    it('test_should_reject_on_cancel_given_split_payment_without_account', async () => {
+      accounts.tokenForPayment.mockRejectedValue(new NoPaymentAccountError());
+
+      await expect(
+        service.refundCancellation(APPOINTMENT_ID, NOW),
+      ).resolves.toMatchObject({ amount: 15000, status: 'RECHAZADO' });
+
+      expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
+      expect(debts.registerFromRefund).toHaveBeenCalledWith('ref-1', NOW);
+      expect(Sentry.captureMessage).toHaveBeenCalled();
+    });
   });
 
   describe('retryPending (ENG-205)', () => {
@@ -535,6 +552,31 @@ describe('CancellationRefundService', () => {
       // ENG-210 (ADR-019 §5): si el pago era SPLIT, queda la deuda del
       // profesional. El servicio decide; en CENTRALIZADO no hace nada.
       expect(debts.registerFromRefund).toHaveBeenCalledWith('ref-9', NOW);
+    });
+
+    it('test_should_reject_immediately_and_register_debt_given_split_payment_without_account', async () => {
+      // Recién creado: con un error transitorio se reintentaría 48 h.
+      prisma.refund.findMany.mockResolvedValueOnce([pendiente(1)]);
+      accounts.tokenForPayment.mockRejectedValue(new NoPaymentAccountError());
+
+      const summary = await service.retryPending(NOW);
+
+      expect(summary).toEqual({ revisados: 1, procesados: 0, rechazados: 1 });
+      expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
+      expect(prisma.refund.update).toHaveBeenCalledWith({
+        where: { id: 'ref-9' },
+        data: expect.objectContaining({
+          status: 'RECHAZADO',
+          last_error: expect.stringMatching(/no tiene la cuenta/),
+        }),
+      });
+      expect(debts.registerFromRefund).toHaveBeenCalledWith('ref-9', NOW);
+      expect(Sentry.captureMessage).toHaveBeenCalled();
+      expect(inApp.notifyAdminsManualRefund).toHaveBeenCalledWith(
+        'ref-9',
+        expect.stringMatching(/no tiene la cuenta/),
+        NOW,
+      );
     });
 
     it('si MercadoPago falla, guarda el error y sigue pendiente', async () => {

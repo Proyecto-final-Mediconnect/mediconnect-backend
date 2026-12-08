@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as Sentry from '@sentry/nestjs';
 import { Prisma } from '../../generated/prisma/client';
+import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
 import { PatientNoticesService } from '../notifications/patient-notices.service';
 import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -8,7 +9,10 @@ import {
   refundPercentFor,
   resolvePolicy,
 } from '../professionals/cancellation-policy';
-import { MercadoPagoAccountService } from './mercadopago-account.service';
+import {
+  MercadoPagoAccountService,
+  NoPaymentAccountError,
+} from './mercadopago-account.service';
 import { MercadoPagoService, tokenArg } from './mercadopago.service';
 
 /** Estado del reembolso de una cancelación, tal como lo ve el paciente. */
@@ -114,6 +118,10 @@ const IDEMPOTENCY_KEY_TTL_MS = 24 * 3_600_000;
 /** Motivo que queda en `refunds.reason` cuando cancela el paciente. */
 const CANCELLATION_REASON = 'CANCELACION_PACIENTE';
 
+/** Motivo del rechazo cuando el pago es SPLIT y el profesional no tiene cuenta (ENG-256). */
+const NO_ACCOUNT_REASON =
+  'El profesional no tiene la cuenta de MercadoPago vinculada: devolverlo a mano.';
+
 /**
  * Por qué se devuelve el 100 % de un turno pagado que no se dio por causa del
  * profesional (ADR-018). Va en `refunds.reason`; ninguno empieza con `PAGO_`,
@@ -168,6 +176,7 @@ export class CancellationRefundService {
     private readonly notices: PatientNoticesService,
     private readonly debts: ProfessionalDebtsService,
     private readonly accounts: MercadoPagoAccountService,
+    private readonly inApp: InAppNotificationsService,
   ) {}
 
   /**
@@ -498,11 +507,19 @@ export class CancellationRefundService {
         });
       }
     } catch (err) {
-      this.logger.error(
-        `REFUND_FAILED: no se pudo reembolsar el turno ${appointmentId} (refund ${refund.id}): ${String(err)}`,
-      );
-      // Queda PENDIENTE con el error: lo retoma `retryPending` (ENG-205).
-      await this.recordFailedAttempt(refund.id, err, now);
+      if (err instanceof NoPaymentAccountError) {
+        // ENG-256: soporte le devuelve al paciente y al profesional le queda
+        // la deuda, sin esperar los reintentos.
+        await this.giveUp(refund.id, NO_ACCOUNT_REASON, now);
+        await this.debts.registerFromRefund(refund.id, now);
+        status = 'RECHAZADO';
+      } else {
+        this.logger.error(
+          `REFUND_FAILED: no se pudo reembolsar el turno ${appointmentId} (refund ${refund.id}): ${String(err)}`,
+        );
+        // Queda PENDIENTE con el error: lo retoma `retryPending` (ENG-205).
+        await this.recordFailedAttempt(refund.id, err, now);
+      }
     }
 
     if (status !== 'PROCESADO') {
@@ -662,6 +679,11 @@ export class CancellationRefundService {
         this.alertRejected(row.id, 'MercadoPago lo rechazó');
       return status;
     } catch (err) {
+      // ENG-256: sin cuenta no hay con qué devolver; esperar 48 h no lo arregla.
+      if (err instanceof NoPaymentAccountError) {
+        await this.giveUp(row.id, NO_ACCOUNT_REASON, now);
+        return 'RECHAZADO';
+      }
       this.logger.error(
         `REFUND_RETRY_FAILED: refund ${row.id}: ${String(err)}`,
       );
@@ -782,6 +804,8 @@ export class CancellationRefundService {
       );
     }
     this.alertRejected(refundId, motivo);
+    // ENG-256: el administrador lo ve en la campanita, no solo en Sentry.
+    await this.inApp.notifyAdminsManualRefund(refundId, motivo, now);
   }
 
   private alertRejected(refundId: string, motivo: string): void {

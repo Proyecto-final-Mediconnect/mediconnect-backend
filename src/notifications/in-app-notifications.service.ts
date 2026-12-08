@@ -94,6 +94,76 @@ export class InAppNotificationsService {
    * cambio de estado ya pasó: si el aviso falla, el turno sigue confirmado (o
    * cancelado) y eso es lo importante.
    */
+  /**
+   * Avisa a cada administrador que hay un reembolso para devolver a mano
+   * (ENG-256): con el turno, el paciente, el monto y el motivo.
+   *
+   * **Nunca tira.** El reembolso ya quedó rechazado; el aviso es un extra.
+   */
+  async notifyAdminsManualRefund(
+    refundId: string,
+    motivo: string,
+    now: Date = new Date(),
+  ): Promise<void> {
+    try {
+      const refund = await this.prisma.refund.findUnique({
+        where: { id: refundId },
+        select: {
+          amount: true,
+          payment: {
+            select: {
+              currency: true,
+              appointment: {
+                select: {
+                  id: true,
+                  scheduled_at: true,
+                  patient: { select: { first_name: true, last_name: true } },
+                  professional: {
+                    select: { first_name: true, last_name: true },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+      if (!refund) return;
+      const admins = await this.prisma.profile.findMany({
+        where: { role: 'ADMINISTRADOR' },
+        select: { id: true },
+      });
+      if (admins.length === 0) return;
+
+      const { appointment, currency } = refund.payment;
+      const payload = {
+        appointmentId: appointment.id,
+        patient:
+          `${appointment.patient.first_name} ${appointment.patient.last_name}`.trim(),
+        professional:
+          `${appointment.professional.first_name} ${appointment.professional.last_name}`.trim(),
+        scheduledAt: appointment.scheduled_at.toISOString(),
+        amount: refund.amount.toNumber(),
+        currency,
+        motivo,
+      };
+      // Sin `appointment_id`: el índice único es por turno, tipo y canal, y
+      // cada administrador necesita su propio aviso.
+      await this.prisma.notification.createMany({
+        data: admins.map((admin) => ({
+          user_id: admin.id,
+          type: 'REEMBOLSO_MANUAL' as const,
+          channel: 'IN_APP' as const,
+          payload,
+          sent_at: now,
+        })),
+      });
+    } catch (err) {
+      this.logger.error(
+        `No se pudo avisar a los administradores del reembolso ${refundId}: ${String(err)}`,
+      );
+    }
+  }
+
   async notifyProfessional(
     appointmentId: string,
     type: ProfessionalAppointmentNotice,
