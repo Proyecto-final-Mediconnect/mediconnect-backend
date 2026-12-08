@@ -88,6 +88,11 @@ export interface MercadoPagoPayment {
   moneyReleaseDate: string | null;
   /** `user_id` de la cuenta que cobró. */
   collectorId: string | null;
+  /**
+   * ENG-254: lo que se quedó la plataforma en un pago con split
+   * (`fee_details` de tipo `application_fee`). `null` sin split.
+   */
+  marketplaceFee: number | null;
 }
 
 /** Reembolso tal como lo reporta MercadoPago (ENG-65). */
@@ -147,8 +152,16 @@ export function toMercadoPagoDate(date: Date): string {
 export function mercadopagoFeeOf(
   feeDetails: { type: string; amount: number }[] | null | undefined,
 ): number | null {
+  return feeSumOf(feeDetails, 'mercadopago_fee');
+}
+
+/** Suma de los cargos de un tipo de `fee_details`; `null` si no hay ninguno. */
+function feeSumOf(
+  feeDetails: { type: string; amount: number }[] | null | undefined,
+  type: 'mercadopago_fee' | 'application_fee',
+): number | null {
   if (!feeDetails) return null;
-  const fees = feeDetails.filter((f) => f.type === 'mercadopago_fee');
+  const fees = feeDetails.filter((f) => f.type === type);
   if (fees.length === 0) return null;
   return Math.round(fees.reduce((sum, f) => sum + f.amount, 0) * 100) / 100;
 }
@@ -414,6 +427,7 @@ export class MercadoPagoService {
       mercadopagoFee: mercadopagoFeeOf(body.fee_details),
       moneyReleaseDate: body.money_release_date ?? null,
       collectorId: body.collector_id == null ? null : String(body.collector_id),
+      marketplaceFee: feeSumOf(body.fee_details, 'application_fee'),
     };
   }
 

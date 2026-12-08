@@ -124,6 +124,9 @@ select cron.schedule('mediconnect-refresh-mercadopago-tokens', '37 4 * * *',
   $$select scheduler.trigger_job('refresh-mercadopago-tokens')$$);
 select cron.schedule('mediconnect-notify-split-activation', '0 11 * * *',
   $$select scheduler.trigger_job('notify-split-activation')$$);
+-- ENG-254: 6:15 de Argentina, con el día anterior ya cerrado.
+select cron.schedule('mediconnect-reconcile-payments', '15 9 * * *',
+  $$select scheduler.trigger_job('reconcile-payments')$$);
 
 -- Limpieza: la bitácora no crece sin control.
 select cron.schedule('mediconnect-purge-job-runs', '17 3 * * *',

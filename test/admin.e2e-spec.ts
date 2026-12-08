@@ -344,6 +344,26 @@ describe('Administración (e2e)', () => {
     });
   });
 
+  describe('conciliación con MercadoPago (ENG-254)', () => {
+    it.each(['PACIENTE', 'PROFESIONAL'])(
+      'un %s no ve las diferencias: 403',
+      async (role) => {
+        findUnique.mockResolvedValue(perfil(role));
+
+        await request(app.getHttpServer())
+          .get('/admin/reconciliation-issues')
+          .set('Authorization', `Bearer ${await signToken()}`)
+          .expect(403);
+      },
+    );
+
+    it('sin sesión: 401', async () => {
+      await request(app.getHttpServer())
+        .get('/admin/reconciliation-issues')
+        .expect(401);
+    });
+  });
+
   describe('panel de plataforma (ENG-195)', () => {
     it('un profesional no ve las métricas de la plataforma: 403', async () => {
       findUnique.mockResolvedValue(perfil('PROFESIONAL'));
