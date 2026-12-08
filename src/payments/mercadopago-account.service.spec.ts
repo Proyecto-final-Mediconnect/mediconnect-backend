@@ -388,6 +388,14 @@ describe('MercadoPagoAccountService', () => {
       );
     });
 
+    it('test_should_return_current_token_given_refresh_outage_and_token_not_expired', async () => {
+      await linked(3_600);
+      global.fetch = jest.fn().mockRejectedValue(new Error('timeout'));
+
+      await expect(service.getAccessToken(PRO, NOW)).resolves.toMatch(/\S/);
+      expect(row?.status).toBe('ERROR');
+    });
+
     it('getAccessToken sin cuenta vinculada devuelve null', async () => {
       await expect(service.getAccessToken(PRO, NOW)).resolves.toBeNull();
     });
