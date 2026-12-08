@@ -35,6 +35,10 @@ import { DecideLicenseDto } from './dto/decide-license.dto';
 import { LicenseQueueQueryDto } from './dto/license-queue-query.dto';
 import { ListProfessionalsAdminQueryDto } from './dto/list-professionals-query.dto';
 import {
+  PlatformSettingsService,
+  type PlatformSettingsView,
+} from './platform-settings.service';
+import {
   PlatformStatsService,
   type PlatformStats,
 } from './platform-stats.service';
@@ -44,6 +48,7 @@ import {
 } from './professional-suspension.service';
 import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { SettleDebtDto } from './dto/settle-debt.dto';
+import { UpdatePlatformSettingsDto } from './dto/update-platform-settings.dto';
 
 /**
  * Administración de la plataforma (ENG-220): todo lo de `/admin` es solo para
@@ -60,6 +65,7 @@ export class AdminController {
     private readonly platform: PlatformStatsService,
     private readonly debts: ProfessionalDebtsService,
     private readonly earnings: AdminEarningsService,
+    private readonly settings: PlatformSettingsService,
   ) {}
 
   /**
@@ -202,5 +208,25 @@ export class AdminController {
     @Body() dto: SettleDebtDto,
   ) {
     return this.debts.settleManually(requireAuth(req).userId, id, dto.note);
+  }
+
+  /**
+   * `GET /admin/settings` (ENG-258): la comisión y las reglas de deuda vigentes.
+   */
+  @Get('settings')
+  platformSettings(): Promise<PlatformSettingsView> {
+    return this.settings.get();
+  }
+
+  /**
+   * `PATCH /admin/settings` (ENG-258): las cambia y lo deja en la auditoría.
+   * Rige para las reservas y deudas nuevas; lo ya congelado no se toca.
+   */
+  @Patch('settings')
+  updatePlatformSettings(
+    @Req() req: Request,
+    @Body() dto: UpdatePlatformSettingsDto,
+  ): Promise<PlatformSettingsView> {
+    return this.settings.update(requireAuth(req).userId, dto);
   }
 }

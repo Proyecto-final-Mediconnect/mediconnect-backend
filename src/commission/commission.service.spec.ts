@@ -141,6 +141,30 @@ describe('CommissionService (ENG-210)', () => {
       expect(prisma.appointment.update).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['primera consulta', '10', true],
+      ['consulta siguiente', '5', false],
+    ])(
+      'test_should_keep_commission_given_existing_appointment (%s)',
+      async (_caso, frozen, isFirst) => {
+        // ENG-258: el administrador subió los porcentajes después de la reserva.
+        prisma.platformSettings.findUnique.mockResolvedValue({
+          ...SETTINGS_ROW,
+          commission_first_percent: new Prisma.Decimal(15),
+          commission_followup_percent: new Prisma.Decimal(8),
+        });
+        prisma.appointment.findUnique.mockResolvedValue({
+          commission_percent: new Prisma.Decimal(frozen),
+          is_first_consultation: isFirst,
+        });
+
+        const percent = await service.resolveForCheckout(APPOINTMENT);
+
+        expect(percent.toString()).toBe(frozen);
+        expect(prisma.appointment.update).not.toHaveBeenCalled();
+      },
+    );
+
     it('test_should_downgrade_to_followup_given_other_booking_paid_first', async () => {
       // Dos reservas simultáneas de un paciente nuevo: la otra ya se pagó.
       prisma.appointment.findUnique.mockResolvedValue({
