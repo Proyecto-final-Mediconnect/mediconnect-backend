@@ -58,7 +58,7 @@ export interface PlatformStats {
     /** `YYYY-MM` en hora de Argentina, con los meses en 0. */
     porMes: { mes: string; turnos: number; completados: number }[];
   };
-  /** Plata del período: cobros por fecha de acreditación, reembolsos por fecha de proceso. */
+  /** Plata del período: pagos acreditados en el período y lo devuelto de esos pagos (ENG-251). */
   cobros: {
     moneda: 'ARS';
     cobrado: number;
@@ -154,13 +154,27 @@ export class PlatformStatsService {
          where scheduled_at >= ${period.start}
            and scheduled_at < ${period.end}
          group by 1`,
+      // ENG-251: la misma base que la recaudación por profesional y "Mis
+      // cobros": los pagos acreditados en el período (también los que después
+      // se devolvieron enteros) y lo devuelto de esos pagos. Antes un pago
+      // devuelto entero quedaba fuera de lo cobrado pero su reembolso se
+      // restaba igual.
       this.prisma.payment.aggregate({
-        where: { status: 'APROBADO', confirmed_at: enPeriodo },
+        where: {
+          status: { in: ['APROBADO', 'REEMBOLSADO'] },
+          confirmed_at: enPeriodo,
+        },
         _sum: { amount: true },
         _count: { _all: true },
       }),
       this.prisma.refund.aggregate({
-        where: { status: 'PROCESADO', processed_at: enPeriodo },
+        where: {
+          status: 'PROCESADO',
+          payment: {
+            status: { in: ['APROBADO', 'REEMBOLSADO'] },
+            confirmed_at: enPeriodo,
+          },
+        },
         _sum: { amount: true },
       }),
       this.prisma.review.aggregate({

@@ -8,14 +8,21 @@ import {
   Patch,
   Query,
   Req,
+  Res,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { requireAuth } from '../common/http/require-auth';
+import { XLSX_CONTENT_TYPE } from '../common/excel/excel';
 import { PeriodQueryDto } from '../common/time/period.dto';
+import {
+  AdminEarningsService,
+  type AdminEarningsView,
+} from './admin-earnings.service';
 import {
   AdminService,
   type AdminProfessionalDetail,
@@ -52,6 +59,7 @@ export class AdminController {
     private readonly suspension: ProfessionalSuspensionService,
     private readonly platform: PlatformStatsService,
     private readonly debts: ProfessionalDebtsService,
+    private readonly earnings: AdminEarningsService,
   ) {}
 
   /**
@@ -70,6 +78,29 @@ export class AdminController {
   @Get('stats')
   stats(@Query() query: PeriodQueryDto): Promise<PlatformStats> {
     return this.platform.get(query);
+  }
+
+  /**
+   * `GET /admin/earnings?from=&to=` (ENG-251): recaudación por profesional del
+   * período, con la misma cuenta que "Mis cobros" de cada uno.
+   */
+  @Get('earnings')
+  earningsByProfessional(
+    @Query() query: PeriodQueryDto,
+  ): Promise<AdminEarningsView> {
+    return this.earnings.list(query);
+  }
+
+  /** La misma tabla en Excel, con los totales al pie. */
+  @Get('earnings/export')
+  async exportEarnings(
+    @Query() query: PeriodQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const { filename, xlsx } = await this.earnings.exportXlsx(query);
+    res.setHeader('Content-Type', XLSX_CONTENT_TYPE);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return new StreamableFile(xlsx);
   }
 
   /**

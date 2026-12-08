@@ -5,6 +5,7 @@ import { NotificationsModule } from '../notifications/notifications.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { ProfessionalsModule } from '../professionals/professionals.module';
 import { AdminController } from './admin.controller';
+import { AdminEarningsService } from './admin-earnings.service';
 import { AdminService } from './admin.service';
 import { PlatformStatsService } from './platform-stats.service';
 import { ProfessionalSuspensionService } from './professional-suspension.service';
@@ -23,6 +24,7 @@ import { ProfessionalSuspensionService } from './professional-suspension.service
   controllers: [AdminController],
   providers: [
     AdminService,
+    AdminEarningsService,
     ProfessionalSuspensionService,
     PlatformStatsService,
   ],

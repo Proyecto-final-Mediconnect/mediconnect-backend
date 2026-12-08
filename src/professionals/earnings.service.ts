@@ -1,4 +1,5 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma/client';
 import { commissionAmount } from '../commission/commission';
 import { buildXlsx, excelDate } from '../common/excel/excel';
 import { toLocalDateTime } from '../common/time/argentina-time';
@@ -211,76 +212,91 @@ export class EarningsService {
 
     const payments = await this.prisma.payment.findMany({
       where: {
-        status: { in: ['APROBADO', 'REEMBOLSADO'] },
-        confirmed_at: { gte: period.start, lt: period.end },
+        ...earningPaymentsWhere(period),
         appointment: { professional_id: professionalId },
       },
       orderBy: [{ confirmed_at: 'desc' }, { id: 'desc' }],
-      select: {
-        amount: true,
-        confirmed_at: true,
-        commission_percent: true,
-        mercadopago_fee: true,
-        debt_recovered_amount: true,
-        money_release_date: true,
-        refunds: { select: { amount: true, status: true } },
-        appointment: {
-          select: {
-            id: true,
-            scheduled_at: true,
-            patient: { select: { first_name: true, last_name: true } },
-          },
-        },
-      },
+      select: EARNING_PAYMENT_SELECT,
     });
 
-    const rows = payments.map((p): EarningRow => {
-      const amount = cents(p.amount);
-      const refunded = sumCents(
-        p.refunds.filter((r) => r.status === 'PROCESADO'),
-      );
-      const refundPending = sumCents(
-        p.refunds.filter((r) => r.status === 'PENDIENTE'),
-      );
-      const { date, startTime } = toLocalDateTime(p.appointment.scheduled_at);
-      const settled = settle({
-        amount,
-        refunded,
-        commissionPercent: p.commission_percent,
-        mercadopagoFee:
-          p.mercadopago_fee == null ? null : cents(p.mercadopago_fee),
-        debtRecovered:
-          p.debt_recovered_amount == null ? 0 : cents(p.debt_recovered_amount),
-      });
-      return {
-        appointmentId: p.appointment.id,
-        // `confirmed_at` no es null: el filtro del período lo exige.
-        paidAt: (p.confirmed_at as Date).toISOString(),
-        date,
-        startTime,
-        patient:
-          `${p.appointment.patient.first_name} ${p.appointment.patient.last_name}`.trim(),
-        amount: amount / 100,
-        refunded: refunded / 100,
-        refundPending: refundPending / 100,
-        commissionPercent:
-          p.commission_percent == null ? null : Number(p.commission_percent),
-        commission:
-          settled.commission == null ? null : settled.commission / 100,
-        mercadopagoFee:
-          settled.mercadopagoFee == null ? null : settled.mercadopagoFee / 100,
-        debtRecovered: settled.debtRecovered / 100,
-        net: settled.net / 100,
-        state: stateOf(amount, refunded, refundPending),
-        refundPercent:
-          refunded > 0 ? Math.round((refunded / amount) * 100) : null,
-        releaseAt: p.money_release_date?.toISOString() ?? null,
-        release: releaseOf(p.money_release_date, now),
-      };
-    });
+    const rows = payments.map((p) => toEarningRow(p, now));
 
     return { currency: professional.currency, rows };
   }
+}
+
+/**
+ * Los pagos que cuentan como cobrados en el período: acreditados (o devueltos
+ * enteros después) con fecha de acreditación en el período. Lo comparten "Mis
+ * cobros" y la recaudación del administrador (ENG-251), así cuadran.
+ */
+export function earningPaymentsWhere(period: ReportPeriod) {
+  return {
+    status: { in: ['APROBADO', 'REEMBOLSADO'] },
+    confirmed_at: { gte: period.start, lt: period.end },
+  } satisfies Prisma.PaymentWhereInput;
+}
+
+export const EARNING_PAYMENT_SELECT = {
+  amount: true,
+  confirmed_at: true,
+  commission_percent: true,
+  mercadopago_fee: true,
+  debt_recovered_amount: true,
+  money_release_date: true,
+  refunds: { select: { amount: true, status: true } },
+  appointment: {
+    select: {
+      id: true,
+      scheduled_at: true,
+      patient: { select: { first_name: true, last_name: true } },
+    },
+  },
+} satisfies Prisma.PaymentSelect;
+
+type EarningPayment = Prisma.PaymentGetPayload<{
+  select: typeof EARNING_PAYMENT_SELECT;
+}>;
+
+/** Un pago acreditado como fila de la conciliación (ENG-213). */
+export function toEarningRow(p: EarningPayment, now: Date): EarningRow {
+  const amount = cents(p.amount);
+  const refunded = sumCents(p.refunds.filter((r) => r.status === 'PROCESADO'));
+  const refundPending = sumCents(
+    p.refunds.filter((r) => r.status === 'PENDIENTE'),
+  );
+  const { date, startTime } = toLocalDateTime(p.appointment.scheduled_at);
+  const settled = settle({
+    amount,
+    refunded,
+    commissionPercent: p.commission_percent,
+    mercadopagoFee: p.mercadopago_fee == null ? null : cents(p.mercadopago_fee),
+    debtRecovered:
+      p.debt_recovered_amount == null ? 0 : cents(p.debt_recovered_amount),
+  });
+  return {
+    appointmentId: p.appointment.id,
+    // `confirmed_at` no es null: el filtro del período lo exige.
+    paidAt: (p.confirmed_at as Date).toISOString(),
+    date,
+    startTime,
+    patient:
+      `${p.appointment.patient.first_name} ${p.appointment.patient.last_name}`.trim(),
+    amount: amount / 100,
+    refunded: refunded / 100,
+    refundPending: refundPending / 100,
+    commissionPercent:
+      p.commission_percent == null ? null : Number(p.commission_percent),
+    commission: settled.commission == null ? null : settled.commission / 100,
+    mercadopagoFee:
+      settled.mercadopagoFee == null ? null : settled.mercadopagoFee / 100,
+    debtRecovered: settled.debtRecovered / 100,
+    net: settled.net / 100,
+    state: stateOf(amount, refunded, refundPending),
+    refundPercent: refunded > 0 ? Math.round((refunded / amount) * 100) : null,
+    releaseAt: p.money_release_date?.toISOString() ?? null,
+    release: releaseOf(p.money_release_date, now),
+  };
 }
 
 /** Para comparar nombres sin que mayúsculas ni tildes los distingan. */
