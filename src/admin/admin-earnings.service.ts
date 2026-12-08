@@ -190,7 +190,7 @@ const MONTOS: [
   ['Cobrado', 'cobrado'],
   ['Reembolsado', 'reembolsado'],
   ['Comisión', 'comision'],
-  ['Costo MercadoPago', 'costoMercadoPago'],
+  ['Cargo de MercadoPago', 'costoMercadoPago'],
   ['Deuda recuperada', 'deudaRecuperada'],
   ['Neto profesional', 'neto'],
   ['A liberar', 'aLiberar'],
