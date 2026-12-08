@@ -23,6 +23,7 @@ export class PublicConfigController {
       commission: {
         firstConsultationPercent: settings.firstPercent.toNumber(),
         followUpPercent: settings.followUpPercent.toNumber(),
+        paidBy: 'PROFESIONAL',
       },
     };
   }

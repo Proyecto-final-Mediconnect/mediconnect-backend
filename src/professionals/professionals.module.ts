@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { CommissionModule } from '../commission/commission.module';
 import { ProfessionalDebtsModule } from '../professional-debts/professional-debts.module';
 import { CancellationPolicyService } from './cancellation-policy.service';
 import { EarningsService } from './earnings.service';
@@ -13,7 +14,7 @@ import { ReviewsModule } from '../reviews/reviews.module';
 
 @Module({
   // El promedio de reseñas del perfil público (ENG-82).
-  imports: [ReviewsModule, ProfessionalDebtsModule],
+  imports: [ReviewsModule, ProfessionalDebtsModule, CommissionModule],
   // ProfessionalsController va primero: sus rutas estáticas `/me` se registran
   // antes que `professionals/:id` del controller público, evitando que "me"
   // sea interpretado como un id.

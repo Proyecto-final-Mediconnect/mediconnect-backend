@@ -1,9 +1,10 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
-import type { Prisma } from '../../generated/prisma/client';
+import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   type CommissionRates,
   commissionPercentFor,
+  paymentBreakdown,
   PRIOR_CONSULTATION_STATUSES,
 } from './commission';
 
@@ -11,6 +12,19 @@ import {
 export interface PlatformSettings extends CommissionRates {
   debtRecoveryCapPercent: Prisma.Decimal;
   debtDelistDays: number;
+}
+
+export interface PricePreviewRow {
+  commissionPercent: number;
+  commission: number;
+  netBeforeMercadoPago: number;
+}
+
+/** `GET /professionals/me/price-preview` (ENG-212). */
+export interface PricePreview {
+  price: number;
+  firstConsultation: PricePreviewRow;
+  followUp: PricePreviewRow;
 }
 
 /** Lo que se congela en el turno al reservar. */
@@ -46,6 +60,31 @@ export class CommissionService {
       followUpPercent: row.commission_followup_percent,
       debtRecoveryCapPercent: row.debt_recovery_cap_percent,
       debtDelistDays: row.debt_delist_days,
+    };
+  }
+
+  /**
+   * ENG-212: cuánto le quedaría al profesional de una consulta de `price`, en
+   * una primera consulta y en las siguientes, antes del costo de MercadoPago
+   * (que depende del plazo de cobro que elija en su cuenta y no se estima).
+   */
+  async preview(price: Prisma.Decimal.Value): Promise<PricePreview> {
+    const rates = await this.settings();
+    const row = (percent: Prisma.Decimal): PricePreviewRow => {
+      const { gross, commission } = paymentBreakdown({
+        gross: price,
+        commissionPercent: percent,
+      });
+      return {
+        commissionPercent: percent.toNumber(),
+        commission: commission.toNumber(),
+        netBeforeMercadoPago: gross.minus(commission).toNumber(),
+      };
+    };
+    return {
+      price: new Prisma.Decimal(price).toNumber(),
+      firstConsultation: row(rates.firstPercent),
+      followUp: row(rates.followUpPercent),
     };
   }
 

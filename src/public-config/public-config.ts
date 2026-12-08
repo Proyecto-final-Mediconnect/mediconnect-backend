@@ -62,6 +62,8 @@ export interface PublicConfig {
   commission: {
     firstConsultationPercent: number;
     followUpPercent: number;
+    /** Quién paga la comisión: el paciente paga siempre el precio publicado. */
+    paidBy: 'PROFESIONAL';
   };
   cancellationPolicy: {
     /** Tope de horas de anticipación configurables. */
