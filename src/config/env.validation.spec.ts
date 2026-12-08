@@ -127,6 +127,28 @@ describe('validate (env)', () => {
     });
   });
 
+  describe('PAYMENTS_SPLIT_STARTS_AT (ENG-255)', () => {
+    it.each([
+      '2027-01-15',
+      '2027-01-15T00:00:00-03:00',
+      '2027-01-15T03:00:00Z',
+    ])('test_should_accept_iso_date_given_%p', (value) => {
+      expect(
+        validate({ ...validConfig, PAYMENTS_SPLIT_STARTS_AT: value })
+          .PAYMENTS_SPLIT_STARTS_AT,
+      ).toBe(value);
+    });
+
+    it.each(['15/01/2027', 'mañana', '2027-13-45'])(
+      'test_should_reject_non_iso_date_given_%p',
+      (value) => {
+        expect(() =>
+          validate({ ...validConfig, PAYMENTS_SPLIT_STARTS_AT: value }),
+        ).toThrow(/PAYMENTS_SPLIT_STARTS_AT debe ser una fecha ISO 8601/);
+      },
+    );
+  });
+
   describe('consentimiento legal (ENG-140)', () => {
     it('acepta que LEGAL_ENFORCEMENT esté ausente: la barrera queda apagada', () => {
       expect(() => validate({ ...validConfig })).not.toThrow();
@@ -151,16 +173,18 @@ describe('validate (env)', () => {
   // exactamente así, con lo cual copiarlo a `.env` dejaba el backend sin
   // arrancar. Mismo problema que encontró la review de ENG-101 en JOBS_SECRET.
   describe('variables opcionales declaradas pero vacías', () => {
-    it.each(['LEGAL_ENFORCEMENT', 'MERCADOPAGO_SANDBOX', 'JOBS_SECRET'])(
-      '%s="" cuenta como ausente y no rompe el arranque',
-      (name) => {
-        expect(() => validate({ ...validConfig, [name]: '' })).not.toThrow();
-        const result = validate({
-          ...validConfig,
-          [name]: '',
-        }) as unknown as Record<string, unknown>;
-        expect(result[name]).toBeUndefined();
-      },
-    );
+    it.each([
+      'LEGAL_ENFORCEMENT',
+      'MERCADOPAGO_SANDBOX',
+      'JOBS_SECRET',
+      'PAYMENTS_SPLIT_STARTS_AT',
+    ])('%s="" cuenta como ausente y no rompe el arranque', (name) => {
+      expect(() => validate({ ...validConfig, [name]: '' })).not.toThrow();
+      const result = validate({
+        ...validConfig,
+        [name]: '',
+      }) as unknown as Record<string, unknown>;
+      expect(result[name]).toBeUndefined();
+    });
   });
 });

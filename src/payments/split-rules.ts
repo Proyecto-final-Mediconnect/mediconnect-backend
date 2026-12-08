@@ -37,3 +37,27 @@ export function withPaymentAccount(
     ? { payment_account: { is: { status: { in: ['VINCULADA', 'ERROR'] } } } }
     : {};
 }
+
+/** `2027-01-15`: una fecha sin hora, que se toma como medianoche de Argentina. */
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * ENG-255: desde cuándo se cobra con split (`PAYMENTS_SPLIT_STARTS_AT`), para
+ * avisarles antes a los que no vincularon su cuenta. Es solo el anuncio: lo que
+ * de verdad prende el split sigue siendo `PAYMENTS_SPLIT_ENABLED`.
+ *
+ * Devuelve el ISO normalizado (`toISOString`), que es lo que se guarda en el
+ * aviso y lo que lo deduplica: `2027-01-15` y `2027-01-15T00:00:00-03:00` son la
+ * misma fecha. Una fecha sin hora es la medianoche de Argentina, no la de UTC
+ * (que acá todavía es el día anterior). `null` si no está o no es una fecha.
+ */
+export function splitStartsAt(
+  raw: string | undefined = process.env.PAYMENTS_SPLIT_STARTS_AT,
+): string | null {
+  const value = raw?.trim();
+  if (!value) return null;
+  const instant = new Date(
+    DATE_ONLY.test(value) ? `${value}T00:00:00-03:00` : value,
+  );
+  return Number.isNaN(instant.getTime()) ? null : instant.toISOString();
+}
