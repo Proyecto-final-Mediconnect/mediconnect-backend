@@ -6,6 +6,8 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
 import { legalAcceptedPrismaMock } from './legal-accepted.mock';
+import { PLATFORM_SETTINGS_ROW } from './platform-settings.mock';
+import { Prisma } from '../generated/prisma/client';
 import { PrismaService } from './../src/prisma/prisma.service';
 import { SupabaseService } from './../src/supabase/supabase.service';
 
@@ -121,6 +123,11 @@ describe('Turnos (e2e)', () => {
         // Desde ENG-175 `book()` inserta como owner por Prisma, no por Supabase.
         create: jest.fn().mockResolvedValue(CREATED_ROW),
         update: jest.fn().mockResolvedValue(CANCELLED_ROW),
+        // ENG-210: ¿es la primera consulta con el profesional?
+        count: jest.fn().mockResolvedValue(0),
+      },
+      platformSettings: {
+        findUnique: jest.fn().mockResolvedValue(PLATFORM_SETTINGS_ROW),
       },
       profile: { findUnique: jest.fn() },
       // El `UPDATE … RETURNING` de `UnpaidReleaseService` (ENG-101), que `book()`
@@ -301,6 +308,9 @@ describe('Turnos (e2e)', () => {
           patient_id: PATIENT_ID,
           professional_id: PRO_ID,
           price: 15000,
+          // ENG-210: primera consulta, 10 %.
+          commission_percent: new Prisma.Decimal(10),
+          is_first_consultation: true,
         }),
       });
       // El estado lo pone el DEFAULT de la columna, no el cliente.

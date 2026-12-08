@@ -6,6 +6,8 @@ import {
 } from '@nestjs/common';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Prisma } from '../../generated/prisma/client';
+import { CommissionService } from '../commission/commission.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { AppointmentPaymentService } from './appointment-payment.service';
@@ -66,6 +68,7 @@ describe('AppointmentPaymentService', () => {
     professional: { findUnique: jest.Mock };
   };
   let env: Record<string, string | undefined>;
+  let commission: { resolveForCheckout: jest.Mock };
 
   function build(row: Row | null, error: unknown = null) {
     const supabase = {
@@ -118,6 +121,10 @@ describe('AppointmentPaymentService', () => {
       },
     };
 
+    commission = {
+      resolveForCheckout: jest.fn().mockResolvedValue(new Prisma.Decimal(10)),
+    };
+
     const config = {
       get: jest.fn((key: string) => env[key]),
     } as unknown as ConfigService;
@@ -127,6 +134,7 @@ describe('AppointmentPaymentService', () => {
       supabase,
       mercadopago as unknown as MercadoPagoService,
       config,
+      commission as unknown as CommissionService,
     );
   }
 
@@ -170,6 +178,24 @@ describe('AppointmentPaymentService', () => {
           create: expect.objectContaining({ amount: 15000, currency: 'ARS' }),
         }),
       );
+    });
+
+    it('test_should_save_frozen_commission_given_checkout', async () => {
+      // ENG-210: el pago guarda el porcentaje y el monto de la comisión, que se
+      // revisa antes de crear la preferencia.
+      build(appointmentRow({ price: '15000.00' }));
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      expect(commission.resolveForCheckout).toHaveBeenCalledWith(
+        expect.objectContaining({ id: APPOINTMENT, patient_id: PATIENT }),
+      );
+      expect(
+        commission.resolveForCheckout.mock.invocationCallOrder[0],
+      ).toBeLessThan(mercadopago.createPreference.mock.invocationCallOrder[0]);
+      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create.commission_percent.toString()).toBe('10');
+      expect(create.commission_amount.toString()).toBe('1500');
     });
 
     it('la fila nace en PENDIENTE', async () => {
@@ -314,7 +340,10 @@ describe('AppointmentPaymentService', () => {
             appointment_id: APPOINTMENT,
             status: { notIn: ['APROBADO', 'REEMBOLSADO'] },
           },
-          update: { mercadopago_preference_id: 'pref-1', status: 'PENDIENTE' },
+          update: expect.objectContaining({
+            mercadopago_preference_id: 'pref-1',
+            status: 'PENDIENTE',
+          }),
         }),
       );
     });

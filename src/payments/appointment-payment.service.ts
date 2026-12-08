@@ -8,6 +8,9 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { Prisma } from '../../generated/prisma/client';
+import { paymentBreakdown } from '../commission/commission';
+import { CommissionService } from '../commission/commission.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { holdExpiresAt } from '../appointments/unpaid-hold';
@@ -145,6 +148,7 @@ export class AppointmentPaymentService {
     private readonly supabase: SupabaseService,
     private readonly mercadopago: MercadoPagoService,
     private readonly config: ConfigService,
+    private readonly commission: CommissionService,
   ) {}
 
   /**
@@ -210,6 +214,13 @@ export class AppointmentPaymentService {
     const { amount, currency, professionalName } =
       await this.readChargeDetails(appointment);
 
+    // ENG-210: la comisión que se cobra en este pago (ADR-019 §2). Se revisa
+    // antes de crear la preferencia, que con el split la lleva como
+    // `marketplace_fee`, por si el paciente ya pagó otro turno con el mismo
+    // profesional desde que reservó.
+    const commissionPercent =
+      await this.commission.resolveForCheckout(appointment);
+
     const existing = await this.prisma.payment.findUnique({
       where: { appointment_id: appointment.id },
       select: { id: true, status: true, mercadopago_preference_id: true },
@@ -270,6 +281,7 @@ export class AppointmentPaymentService {
       amount,
       currency,
       preference.id,
+      commissionPercent,
     );
 
     const sandbox = this.mercadopago.isSandbox();
@@ -450,7 +462,12 @@ export class AppointmentPaymentService {
     amount: number,
     currency: string,
     preferenceId: string,
+    commissionPercent: Prisma.Decimal,
   ): Promise<{ status: string; amount: unknown; currency: string }> {
+    const { commission } = paymentBreakdown({
+      gross: amount,
+      commissionPercent,
+    });
     try {
       return await this.prisma.payment.upsert({
         where: {
@@ -463,10 +480,14 @@ export class AppointmentPaymentService {
           currency,
           status: 'PENDIENTE',
           mercadopago_preference_id: preferenceId,
+          commission_percent: commissionPercent,
+          commission_amount: commission,
         },
         update: {
           mercadopago_preference_id: preferenceId,
           status: 'PENDIENTE',
+          commission_percent: commissionPercent,
+          commission_amount: commission,
         },
         select: { status: true, amount: true, currency: true },
       });

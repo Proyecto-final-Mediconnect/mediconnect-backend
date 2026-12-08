@@ -77,6 +77,15 @@ export interface MercadoPagoPayment {
   paymentMethodId: string | null;
   /** Momento de la aprobación, ISO-8601. `null` mientras no esté aprobado. */
   approvedAt: string | null;
+  /**
+   * Costo del medio de pago (`fee_details` de tipo `mercadopago_fee`), para el
+   * desglose de ENG-210. `null` si MercadoPago no lo informó.
+   */
+  mercadopagoFee: number | null;
+  /** Cuándo se libera el dinero, ISO-8601. `null` si no lo informó. */
+  moneyReleaseDate: string | null;
+  /** `user_id` de la cuenta que cobró. */
+  collectorId: string | null;
 }
 
 /** Reembolso tal como lo reporta MercadoPago (ENG-65). */
@@ -127,6 +136,20 @@ export function toMercadoPagoDate(date: Date): string {
   return local.toISOString().replace('Z', '-03:00');
 }
 
+/**
+ * Suma de los cargos de MercadoPago del pago. `fee_details` también trae la
+ * comisión de la plataforma (`application_fee`) cuando hay split: esa no cuenta
+ * acá, se calcula con el porcentaje congelado.
+ */
+export function mercadopagoFeeOf(
+  feeDetails: { type: string; amount: number }[] | null | undefined,
+): number | null {
+  if (!feeDetails) return null;
+  const fees = feeDetails.filter((f) => f.type === 'mercadopago_fee');
+  if (fees.length === 0) return null;
+  return Math.round(fees.reduce((sum, f) => sum + f.amount, 0) * 100) / 100;
+}
+
 /** Respuesta de `GET /v1/payments/:id`. Solo se tipa lo que se usa. */
 interface PaymentResponse {
   id: number | string;
@@ -137,6 +160,9 @@ interface PaymentResponse {
   external_reference?: string | null;
   payment_method_id?: string | null;
   date_approved?: string | null;
+  fee_details?: { type: string; amount: number }[] | null;
+  money_release_date?: string | null;
+  collector_id?: number | string | null;
 }
 
 @Injectable()
@@ -352,6 +378,9 @@ export class MercadoPagoService {
       externalReference: body.external_reference ?? null,
       paymentMethodId: body.payment_method_id ?? null,
       approvedAt: body.date_approved ?? null,
+      mercadopagoFee: mercadopagoFeeOf(body.fee_details),
+      moneyReleaseDate: body.money_release_date ?? null,
+      collectorId: body.collector_id == null ? null : String(body.collector_id),
     };
   }
 

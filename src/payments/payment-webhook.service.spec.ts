@@ -8,6 +8,7 @@ import {
   type MercadoPagoPayment,
 } from './mercadopago.service';
 import {
+  breakdownOf,
   IncomingWebhook,
   PaymentWebhookService,
 } from './payment-webhook.service';
@@ -50,6 +51,9 @@ function mpPayment(
     externalReference: APPOINTMENT_ID,
     paymentMethodId: 'visa',
     approvedAt: '2026-10-01T14:59:00Z',
+    mercadopagoFee: null,
+    moneyReleaseDate: null,
+    collectorId: null,
     ...overrides,
   };
 }
@@ -61,6 +65,58 @@ const PAYMENT_ROW = {
   currency: 'ARS',
   status: 'PENDIENTE',
 };
+
+describe('breakdownOf (ENG-210)', () => {
+  const MP = {
+    mercadopagoFee: 980.55,
+    moneyReleaseDate: '2026-10-15T12:00:00.000-03:00',
+    collectorId: '555',
+  };
+
+  it('test_should_store_fee_release_and_net_given_payment_with_commission', () => {
+    const data = breakdownOf(
+      {
+        amount: new Prisma.Decimal('15000.00'),
+        commission_percent: new Prisma.Decimal(10),
+      },
+      MP,
+    );
+
+    expect(data.mercadopago_fee).toBe(980.55);
+    expect(data.money_release_date).toEqual(
+      new Date('2026-10-15T15:00:00.000Z'),
+    );
+    expect(data.collector_id).toBe('555');
+    expect(data.commission_amount).toEqual(new Prisma.Decimal('1500'));
+    // 15000 − 1500 − 980,55
+    expect(data.net_amount).toEqual(new Prisma.Decimal('12519.45'));
+  });
+
+  it('test_should_not_compute_net_given_legacy_payment_without_commission', () => {
+    const data = breakdownOf(
+      { amount: new Prisma.Decimal('15000.00'), commission_percent: null },
+      MP,
+    );
+
+    expect(data.mercadopago_fee).toBe(980.55);
+    expect(data).not.toHaveProperty('net_amount');
+    expect(data).not.toHaveProperty('commission_amount');
+  });
+
+  it('test_should_leave_net_null_given_mp_without_fee_details', () => {
+    const data = breakdownOf(
+      {
+        amount: new Prisma.Decimal('15000.00'),
+        commission_percent: new Prisma.Decimal(5),
+      },
+      { mercadopagoFee: null, moneyReleaseDate: null, collectorId: null },
+    );
+
+    expect(data.commission_amount).toEqual(new Prisma.Decimal('750'));
+    expect(data.net_amount).toBeNull();
+    expect(data.money_release_date).toBeNull();
+  });
+});
 
 describe('PaymentWebhookService', () => {
   let prisma: {
