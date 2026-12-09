@@ -18,6 +18,7 @@ describe('PlatformSettingsService (ENG-258)', () => {
   let prisma: {
     platformSettings: { findUnique: jest.Mock; update: jest.Mock };
     auditLog: { create: jest.Mock };
+    $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   };
   let service: PlatformSettingsService;
@@ -33,6 +34,7 @@ describe('PlatformSettingsService (ENG-258)', () => {
           ),
       },
       auditLog: { create: jest.fn().mockResolvedValue({}) },
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 1 }]),
       $transaction: jest.fn(),
     };
     prisma.$transaction.mockImplementation((cb: (tx: unknown) => unknown) =>
@@ -95,6 +97,20 @@ describe('PlatformSettingsService (ENG-258)', () => {
         },
       },
     });
+  });
+
+  it('test_should_lock_row_before_reading_given_update', async () => {
+    // Dos administradores a la vez: el segundo espera el bloqueo y su `before`
+    // de auditoría es lo que dejó el primero.
+    await service.update(ADMIN, { commissionFirstPercent: 12 });
+
+    const [[sql]] = prisma.$queryRaw.mock.calls as [[TemplateStringsArray]][];
+    expect(sql.join('?')).toMatch(
+      /from public\.platform_settings where id = 1 for update/,
+    );
+    expect(prisma.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.platformSettings.findUnique.mock.invocationCallOrder[0],
+    );
   });
 
   it('si nada cambia, no escribe ni audita', async () => {

@@ -67,6 +67,8 @@ describe('Administración (e2e)', () => {
         findUnique: settingsFindUnique,
         update: settingsUpdate,
       },
+      // `SELECT … FOR UPDATE` de la fila de `platform_settings` (ENG-258).
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 1 }]),
       $transaction: (cb: (tx: unknown) => unknown) => cb(prismaMock),
     };
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -472,6 +474,23 @@ describe('Administración (e2e)', () => {
           'Los días hasta la baja no pueden ser menos de 1.',
         ]),
       );
+      expect(settingsUpdate).not.toHaveBeenCalled();
+      expect(auditCreate).not.toHaveBeenCalled();
+    });
+
+    it('test_should_return_400_given_zero_debt_recovery_cap', async () => {
+      // La base exige `debt_recovery_cap_percent > 0`: sin esto daría 500.
+      findUnique.mockResolvedValue(perfil('ADMINISTRADOR'));
+
+      const res = await request(app.getHttpServer())
+        .patch('/admin/settings')
+        .set('Authorization', `Bearer ${await signToken()}`)
+        .send({ debtRecoveryCapPercent: 0 })
+        .expect(400);
+
+      expect(res.body.message).toEqual([
+        'El tope de recupero de deuda tiene que ser mayor a 0 % (mínimo 0,01 %).',
+      ]);
       expect(settingsUpdate).not.toHaveBeenCalled();
       expect(auditCreate).not.toHaveBeenCalled();
     });

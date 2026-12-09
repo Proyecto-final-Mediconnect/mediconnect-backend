@@ -185,6 +185,38 @@ describe('CommissionService (ENG-210)', () => {
       });
     });
 
+    it.each([
+      ['primera consulta', '15', true],
+      ['consulta siguiente', '8', false],
+    ])(
+      'test_should_use_new_settings_given_null_commission_and_admin_change (%s)',
+      async (_caso, expected, isFirst) => {
+        // ENG-258: turno reservado antes de ENG-210 (sin comisión congelada) y
+        // el administrador cambió los porcentajes: al pagar toma los nuevos.
+        prisma.platformSettings.findUnique.mockResolvedValue({
+          ...SETTINGS_ROW,
+          commission_first_percent: new Prisma.Decimal(15),
+          commission_followup_percent: new Prisma.Decimal(8),
+        });
+        prisma.appointment.findUnique.mockResolvedValue({
+          commission_percent: null,
+          is_first_consultation: null,
+        });
+        if (!isFirst) prisma.appointment.count.mockResolvedValue(1);
+
+        const percent = await service.resolveForCheckout(APPOINTMENT);
+
+        expect(percent.toString()).toBe(expected);
+        expect(prisma.appointment.update).toHaveBeenCalledWith({
+          where: { id: 'apt-1' },
+          data: {
+            commission_percent: new Prisma.Decimal(expected),
+            is_first_consultation: isFirst,
+          },
+        });
+      },
+    );
+
     it('test_should_freeze_on_checkout_given_appointment_booked_before_eng210', async () => {
       prisma.appointment.findUnique.mockResolvedValue({
         commission_percent: null,

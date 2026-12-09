@@ -27,6 +27,10 @@ describe('UpdatePlatformSettingsDto (ENG-258)', () => {
     expect(validate({ debtDelistDays: 365 })).toHaveLength(0);
   });
 
+  it('test_should_accept_minimum_debt_recovery_cap_given_0_01', () => {
+    expect(validate({ debtRecoveryCapPercent: 0.01 })).toHaveLength(0);
+  });
+
   it('acepta un cambio parcial', () => {
     expect(validate({ commissionFollowupPercent: 7 })).toHaveLength(0);
   });
@@ -46,6 +50,11 @@ describe('UpdatePlatformSettingsDto (ENG-258)', () => {
       'tope de recupero por encima de 50',
       { debtRecoveryCapPercent: 80 },
       'El tope de recupero de deuda no puede ser mayor a 50 %.',
+    ],
+    [
+      'tope de recupero en 0 (la base exige > 0)',
+      { debtRecoveryCapPercent: 0 },
+      'El tope de recupero de deuda tiene que ser mayor a 0 % (mínimo 0,01 %).',
     ],
     [
       'más de dos decimales',

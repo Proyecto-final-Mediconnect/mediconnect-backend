@@ -50,9 +50,15 @@ function editable(view: PlatformSettingsView): EditableValues {
 /**
  * ENG-258 — El administrador edita la comisión y las reglas de deuda
  * (ADR-019 §2 y §5). `CommissionService` las lee de la base en cada uso, sin
- * caché, así que un cambio rige desde la próxima reserva o deuda; lo ya
- * congelado en un turno (`commission_percent`) o en una deuda (`delist_at`)
- * queda como estaba.
+ * caché:
+ * - Las comisiones rigen para las reservas nuevas: cada turno congela la suya
+ *   en `commission_percent` (un turno anterior a ENG-210, con `null`, toma la
+ *   vigente al pagar).
+ * - El plazo de baja rige para las deudas nuevas: cada deuda congela su
+ *   `delist_at` al crearse.
+ * - El tope de recupero NO se congela: `ProfessionalDebtsService` lo lee en
+ *   cada recupero, así que un cambio se aplica de inmediato, también a las
+ *   deudas abiertas.
  */
 @Injectable()
 export class PlatformSettingsService {
@@ -65,12 +71,19 @@ export class PlatformSettingsService {
   /**
    * Cambia solo los campos que vienen y deja en la auditoría los valores de
    * antes y los de después. Si nada cambia, no escribe ni audita.
+   *
+   * La fila se bloquea (`FOR UPDATE`) antes de leerla: con dos administradores
+   * guardando a la vez, el segundo espera al primero y su `before` de
+   * auditoría refleja lo que dejó el primero.
    */
   async update(
     adminId: string,
     dto: UpdatePlatformSettingsDto,
   ): Promise<PlatformSettingsView> {
     return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        select id from public.platform_settings where id = 1 for update
+      `;
       const before = toView(await this.findRow(tx));
 
       const changes: Partial<EditableValues> = {};

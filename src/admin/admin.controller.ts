@@ -220,7 +220,9 @@ export class AdminController {
 
   /**
    * `PATCH /admin/settings` (ENG-258): las cambia y lo deja en la auditoría.
-   * Rige para las reservas y deudas nuevas; lo ya congelado no se toca.
+   * Las comisiones rigen para las reservas nuevas y el plazo de baja, para las
+   * deudas nuevas; el tope de recupero se aplica de inmediato, también a las
+   * deudas abiertas.
    */
   @Patch('settings')
   updatePlatformSettings(
