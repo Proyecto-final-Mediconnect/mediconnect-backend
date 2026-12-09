@@ -131,6 +131,7 @@ describe('ProfessionalAccountNoticesService · licenseDecided', () => {
 describe('ProfessionalAccountNoticesService · paymentAccountProblem', () => {
   let email: { isConfigured: jest.Mock; send: jest.Mock };
   let create: jest.Mock;
+  let updateMany: jest.Mock;
   let service: ProfessionalAccountNoticesService;
   const NOW = new Date('2026-12-09T07:37:00Z');
 
@@ -140,9 +141,10 @@ describe('ProfessionalAccountNoticesService · paymentAccountProblem', () => {
       send: jest.fn().mockResolvedValue('msg-1'),
     };
     create = jest.fn().mockResolvedValue({ id: 'n-1' });
+    updateMany = jest.fn().mockResolvedValue({ count: 1 });
     service = new ProfessionalAccountNoticesService(
       {
-        notification: { create },
+        notification: { create, updateMany },
         professional: {
           findUnique: jest.fn().mockResolvedValue({
             first_name: 'Ana',
@@ -177,6 +179,38 @@ describe('ProfessionalAccountNoticesService · paymentAccountProblem', () => {
     expect(mail.to).toBe('ana@test.com');
     expect(mail.html).toContain('https://mediconnect.test/profesional/cobros');
     expect(mail.html).toContain('se desvinculó');
+  });
+
+  it('test_should_use_stable_idempotency_key_given_same_status_same_day', async () => {
+    await service.paymentAccountProblem(PRO, 'ERROR', NOW);
+    await service.paymentAccountProblem(
+      PRO,
+      'ERROR',
+      new Date('2026-12-09T20:00:00Z'),
+    );
+
+    const [first, second] = email.send.mock.calls.map(
+      ([mail]: [{ idempotencyKey: string }]) => mail.idempotencyKey,
+    );
+    expect(first).toBe(`mp-account:${PRO}:ERROR:2026-12-09`);
+    expect(second).toBe(first);
+  });
+
+  it('test_should_mark_pending_notices_read_given_account_restored', async () => {
+    await service.paymentAccountRestored(PRO, NOW);
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { user_id: PRO, type: 'CUENTA_MERCADOPAGO', read_at: null },
+      data: { read_at: NOW },
+    });
+  });
+
+  it('test_should_not_throw_given_mark_read_fails', async () => {
+    updateMany.mockRejectedValue(new Error('caída'));
+
+    await expect(
+      service.paymentAccountRestored(PRO, NOW),
+    ).resolves.toBeUndefined();
   });
 
   it('si falla la campanita, igual manda el mail y no tira', async () => {

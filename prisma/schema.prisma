@@ -462,6 +462,8 @@ model ProfessionalPaymentAccount {
   linked_at          DateTime?              @db.Timestamptz(6)
   last_refreshed_at  DateTime?              @db.Timestamptz(6)
   last_error         String?                @db.VarChar(200)
+  /// ENG-257: renovaciones fallidas seguidas. Vuelve a 0 al renovar o vincular.
+  refresh_failures   Int                    @default(0)
   oauth_state_hash   String?                @db.Char(64)
   oauth_verifier_enc String?
   /// Adónde vuelve al terminar: `web` o `app`.

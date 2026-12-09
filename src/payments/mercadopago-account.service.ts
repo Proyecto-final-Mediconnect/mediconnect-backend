@@ -5,6 +5,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import * as Sentry from '@sentry/nestjs';
 import { createHash, randomBytes } from 'node:crypto';
 import type { payment_account_status } from '../../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
@@ -13,6 +14,7 @@ import {
   MERCADOPAGO_API_URL,
   MERCADOPAGO_AUTH_URL,
   OAUTH_STATE_TTL_MINUTES,
+  REFRESH_FAILURES_BEFORE_ERROR,
   REQUEST_TIMEOUT_MS,
   TOKEN_REFRESH_WINDOW_DAYS,
 } from './mercadopago.config';
@@ -71,7 +73,8 @@ const APP_RETURN_PATH = 'cobros';
  *    web o a la app con el resultado.
  *
  * Los tokens se renuevan con el refresh token antes de vencer (job diario). Si
- * MercadoPago ya no acepta el refresh token, la cuenta pasa a `REVOCADA`.
+ * MercadoPago ya no acepta el refresh token (`invalid_grant`), la cuenta pasa a
+ * `REVOCADA`; después de varias caídas seguidas, a `ERROR` (ENG-257).
  */
 @Injectable()
 export class MercadoPagoAccountService {
@@ -317,6 +320,7 @@ export class MercadoPagoAccountService {
           ...this.tokenData(professionalId, tokens, now),
           linked_at: now,
           last_error: null,
+          refresh_failures: 0,
         },
       }),
       this.prisma.auditLog.create({
@@ -332,6 +336,8 @@ export class MercadoPagoAccountService {
         },
       }),
     ]);
+    // ENG-257: el aviso de cuenta revocada o con error ya no corre.
+    await this.notices.paymentAccountRestored(professionalId, now);
     return this.returnUrl(origen, 'ok');
   }
 
@@ -467,13 +473,26 @@ export class MercadoPagoAccountService {
       select: { refresh_token_enc: true, status: true },
     });
     if (!row?.refresh_token_enc) return 'failed';
+    if (!this.isAvailable()) {
+      this.reportConfigProblem(professionalId, 'faltan credenciales o clave');
+      return 'failed';
+    }
 
+    let refreshToken: string;
     try {
-      const refreshToken = this.cipher.decrypt(
+      refreshToken = this.cipher.decrypt(
         professionalId,
         'refresh_token',
         row.refresh_token_enc,
       );
+    } catch (error) {
+      // La clave de cifrado falta o cambió: es nuestra, no de la cuenta del
+      // profesional. No se marca ni se avisa.
+      this.reportConfigProblem(professionalId, describe(error));
+      return 'failed';
+    }
+
+    try {
       const tokens = await this.requestToken({
         grant_type: 'refresh_token',
         refresh_token: refreshToken,
@@ -485,27 +504,82 @@ export class MercadoPagoAccountService {
           ...this.tokenData(professionalId, tokens, now),
           last_refreshed_at: now,
           last_error: null,
+          refresh_failures: 0,
         },
       });
-      return 'refreshed';
     } catch (error) {
-      // 400 `invalid_grant`: el profesional revocó el permiso o el refresh token
-      // ya no sirve. Cualquier otra cosa (caída, 5xx) se reintenta mañana.
-      const revoked = error instanceof OAuthError && error.status === 400;
-      this.logger.warn(
-        `No se pudo renovar el token de MercadoPago del profesional ${professionalId}: ${describe(error)}`,
-      );
-      const status = revoked ? 'REVOCADA' : 'ERROR';
-      await this.prisma.professionalPaymentAccount.update({
-        where: { professional_id: professionalId },
-        data: { status, last_error: describe(error).slice(0, 200) },
-      });
-      // ENG-257: se avisa cuando el estado cambia, no en cada corrida del job.
-      if (row.status !== status) {
-        await this.notices.paymentAccountProblem(professionalId, status, now);
-      }
-      return revoked ? 'revoked' : 'failed';
+      return this.refreshFailed(professionalId, error, now);
     }
+    if (row.status !== 'VINCULADA') {
+      await this.notices.paymentAccountRestored(professionalId, now);
+    }
+    return 'refreshed';
+  }
+
+  /**
+   * ENG-257: qué hacer con un refresh que falló. Los cambios de estado son
+   * condicionales (`updateMany`): si el job y un checkout fallan a la vez, solo
+   * el que cambia la fila avisa.
+   */
+  private async refreshFailed(
+    professionalId: string,
+    error: unknown,
+    now: Date,
+  ): Promise<'revoked' | 'failed'> {
+    const lastError = describe(error).slice(0, 200);
+    const kind = refreshErrorKind(error);
+    if (kind === 'config') {
+      // `client_secret` mal configurado: fallarían todas las cuentas a la vez.
+      this.reportConfigProblem(professionalId, lastError);
+      return 'failed';
+    }
+    this.logger.warn(
+      `No se pudo renovar el token de MercadoPago del profesional ${professionalId}: ${lastError}`,
+    );
+    const accounts = this.prisma.professionalPaymentAccount;
+
+    if (kind === 'revoked') {
+      const { count } = await accounts.updateMany({
+        where: {
+          professional_id: professionalId,
+          status: { in: ['VINCULADA', 'ERROR'] },
+        },
+        data: { status: 'REVOCADA', last_error: lastError },
+      });
+      if (count === 1) {
+        await this.notices.paymentAccountProblem(
+          professionalId,
+          'REVOCADA',
+          now,
+        );
+      }
+      return 'revoked';
+    }
+
+    // Caída, timeout o 5xx: se reintenta. Pasa a `ERROR` recién después de
+    // varias seguidas.
+    const { refresh_failures } = await accounts.update({
+      where: { professional_id: professionalId },
+      data: { last_error: lastError, refresh_failures: { increment: 1 } },
+      select: { refresh_failures: true },
+    });
+    if (refresh_failures >= REFRESH_FAILURES_BEFORE_ERROR) {
+      const { count } = await accounts.updateMany({
+        where: { professional_id: professionalId, status: 'VINCULADA' },
+        data: { status: 'ERROR' },
+      });
+      if (count === 1) {
+        await this.notices.paymentAccountProblem(professionalId, 'ERROR', now);
+      }
+    }
+    return 'failed';
+  }
+
+  /** Un problema de configuración nuestro: log y Sentry, sin tocar la cuenta. */
+  private reportConfigProblem(professionalId: string, detail: string): void {
+    const message = `No se pudo renovar el token de MercadoPago del profesional ${professionalId} por un problema de configuración: ${detail}`;
+    this.logger.error(message);
+    Sentry.captureMessage(message, 'error');
   }
 
   private tokenData(
@@ -612,11 +686,34 @@ export class MercadoPagoAccountService {
 export class OAuthError extends Error {
   constructor(
     readonly status: number,
-    detail: string,
+    readonly detail: string,
   ) {
     super(`MercadoPago OAuth respondió ${status}: ${detail}`);
     this.name = 'OAuthError';
   }
+}
+
+/**
+ * ENG-257: de quién es el problema de un refresh fallido.
+ * - `revoked`: MercadoPago rechazó el refresh token (`invalid_grant`): el
+ *   profesional revocó el permiso.
+ * - `config`: rechazó las credenciales de la app (`invalid_client`, 401). Es
+ *   nuestro y fallarían todas las cuentas: no se marca ni se avisa.
+ * - `transient`: caída, timeout, 5xx o cualquier otra cosa: se reintenta.
+ */
+export function refreshErrorKind(
+  error: unknown,
+): 'revoked' | 'config' | 'transient' {
+  if (!(error instanceof OAuthError)) return 'transient';
+  if (error.detail.includes('invalid_grant')) return 'revoked';
+  if (
+    error.status === 401 ||
+    error.detail.includes('invalid_client') ||
+    /client_(id|secret)/i.test(error.detail)
+  ) {
+    return 'config';
+  }
+  return 'transient';
 }
 
 function hashState(state: string): string {

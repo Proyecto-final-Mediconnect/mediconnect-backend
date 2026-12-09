@@ -43,8 +43,9 @@ export class ProfessionalAccountNoticesService {
   /**
    * Le avisa al profesional que su cuenta de MercadoPago dejó de servir
    * (ENG-257): en la campanita y por mail, con el link a "Mis cobros". Lo
-   * llama la renovación del token solo cuando el estado **cambia**, así que no
-   * se repite en cada corrida del job. Nunca tira.
+   * llama la renovación del token solo cuando el estado **cambia** (con un
+   * `updateMany` condicional), así que no se repite en cada corrida del job ni
+   * si dos procesos fallan a la vez. Nunca tira.
    */
   async paymentAccountProblem(
     professionalId: string,
@@ -86,12 +87,37 @@ export class ProfessionalAccountNoticesService {
           url: this.webUrl('/profesional/cobros'),
           label: 'Ir a Mis cobros',
         }),
-        // Un aviso por cambio de estado: si el envío se reintenta, no llega dos veces.
-        idempotencyKey: `mp-account:${professionalId}:${status}:${now.toISOString()}`,
+        // Uno por profesional, estado y día: si el envío se reintenta o el
+        // estado se repite en el día, no llega dos veces.
+        idempotencyKey: `mp-account:${professionalId}:${status}:${now.toISOString().slice(0, 10)}`,
       });
     } catch (error) {
       this.logger.warn(
         `No se pudo mandar el mail de la cuenta de MercadoPago a ${professionalId}: ${String(error)}`,
+      );
+    }
+  }
+
+  /**
+   * ENG-257: la cuenta de MercadoPago volvió a `VINCULADA` (renovó o la volvió a
+   * vincular). Marca como leídos los avisos que quedaron pendientes. Nunca tira.
+   */
+  async paymentAccountRestored(
+    professionalId: string,
+    now: Date = new Date(),
+  ): Promise<void> {
+    try {
+      await this.prisma.notification.updateMany({
+        where: {
+          user_id: professionalId,
+          type: 'CUENTA_MERCADOPAGO',
+          read_at: null,
+        },
+        data: { read_at: now },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo marcar como leído el aviso de la cuenta de MercadoPago de ${professionalId}: ${String(error)}`,
       );
     }
   }
