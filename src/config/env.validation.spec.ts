@@ -127,6 +127,28 @@ describe('validate (env)', () => {
     });
   });
 
+  describe('PAYMENTS_SPLIT_STARTS_AT (ENG-255)', () => {
+    it.each([
+      '2027-01-15',
+      '2027-01-15T00:00:00-03:00',
+      '2027-01-15T03:00:00Z',
+    ])('test_should_accept_iso_date_given_%p', (value) => {
+      expect(
+        validate({ ...validConfig, PAYMENTS_SPLIT_STARTS_AT: value })
+          .PAYMENTS_SPLIT_STARTS_AT,
+      ).toBe(value);
+    });
+
+    it.each(['15/01/2027', 'mañana', '2027-13-45'])(
+      'test_should_reject_non_iso_date_given_%p',
+      (value) => {
+        expect(() =>
+          validate({ ...validConfig, PAYMENTS_SPLIT_STARTS_AT: value }),
+        ).toThrow(/PAYMENTS_SPLIT_STARTS_AT debe ser una fecha ISO 8601/);
+      },
+    );
+  });
+
   describe('consentimiento legal (ENG-140)', () => {
     it('acepta que LEGAL_ENFORCEMENT esté ausente: la barrera queda apagada', () => {
       expect(() => validate({ ...validConfig })).not.toThrow();
@@ -146,21 +168,79 @@ describe('validate (env)', () => {
     });
   });
 
+  // ENG-230: lo que en local tiene un default cómodo, en producción tiene que
+  // estar declarado. Cada caso arranca con la configuración de producción
+  // completa y saca una sola variable, para que el error sea por esa.
+  describe('producción (ENG-230)', () => {
+    const prod = {
+      ...validConfig,
+      NODE_ENV: 'production',
+      WEB_ORIGIN: 'https://mediconnect-web.example.com',
+      LEGAL_ENFORCEMENT: 'false',
+    };
+
+    it('arranca con la configuración completa', () => {
+      expect(() => validate(prod)).not.toThrow();
+    });
+
+    it.each(['WEB_ORIGIN', 'LEGAL_ENFORCEMENT'])(
+      'no arranca sin %s y lo nombra en el error',
+      (name) => {
+        const sin: Record<string, unknown> = { ...prod };
+        delete sin[name];
+        expect(() => validate(sin)).toThrow(new RegExp(name));
+        expect(() => validate({ ...prod, [name]: '' })).toThrow(
+          new RegExp(name),
+        );
+      },
+    );
+
+    it('rechaza un WEB_ORIGIN que no es una URL', () => {
+      expect(() =>
+        validate({ ...prod, WEB_ORIGIN: 'mediconnect.com' }),
+      ).toThrow(/WEB_ORIGIN/);
+    });
+
+    it('con token de MercadoPago exige MERCADOPAGO_SANDBOX explícito', () => {
+      const conToken = { ...prod, MERCADOPAGO_ACCESS_TOKEN: 'APP_USR-123' };
+      expect(() => validate(conToken)).toThrow(/MERCADOPAGO_SANDBOX/);
+      expect(() =>
+        validate({ ...conToken, MERCADOPAGO_SANDBOX: 'true' }),
+      ).not.toThrow();
+    });
+
+    it('sin token de MercadoPago no pide MERCADOPAGO_SANDBOX', () => {
+      expect(() => validate(prod)).not.toThrow();
+    });
+
+    it('fuera de producción todo eso sigue siendo opcional', () => {
+      expect(() =>
+        validate({
+          ...validConfig,
+          NODE_ENV: 'development',
+          MERCADOPAGO_ACCESS_TOKEN: 'TEST-123',
+        }),
+      ).not.toThrow();
+    });
+  });
+
   // `@IsOptional()` solo saltea null y undefined, así que sin el transform una
   // variable declarada y vacía rompe el arranque. Y `.env.example` las deja
   // exactamente así, con lo cual copiarlo a `.env` dejaba el backend sin
   // arrancar. Mismo problema que encontró la review de ENG-101 en JOBS_SECRET.
   describe('variables opcionales declaradas pero vacías', () => {
-    it.each(['LEGAL_ENFORCEMENT', 'MERCADOPAGO_SANDBOX', 'JOBS_SECRET'])(
-      '%s="" cuenta como ausente y no rompe el arranque',
-      (name) => {
-        expect(() => validate({ ...validConfig, [name]: '' })).not.toThrow();
-        const result = validate({
-          ...validConfig,
-          [name]: '',
-        }) as unknown as Record<string, unknown>;
-        expect(result[name]).toBeUndefined();
-      },
-    );
+    it.each([
+      'LEGAL_ENFORCEMENT',
+      'MERCADOPAGO_SANDBOX',
+      'JOBS_SECRET',
+      'PAYMENTS_SPLIT_STARTS_AT',
+    ])('%s="" cuenta como ausente y no rompe el arranque', (name) => {
+      expect(() => validate({ ...validConfig, [name]: '' })).not.toThrow();
+      const result = validate({
+        ...validConfig,
+        [name]: '',
+      }) as unknown as Record<string, unknown>;
+      expect(result[name]).toBeUndefined();
+    });
   });
 });

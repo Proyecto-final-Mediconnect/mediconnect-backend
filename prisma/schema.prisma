@@ -144,6 +144,8 @@ enum notification_type {
   TURNO_NO_REALIZADO
   /// ENG-257: al profesional, su cuenta de MercadoPago quedó revocada o con error.
   CUENTA_MERCADOPAGO
+  /// ENG-255: al profesional sin cuenta de MercadoPago vinculada, cuándo se prende el split.
+  ACTIVACION_COBRO_SPLIT
 }
 
 /// Por qué un turno pasó a `A_REPROGRAMAR` sin que el profesional lo cancelara

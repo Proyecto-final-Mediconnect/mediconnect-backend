@@ -37,6 +37,13 @@ const SHORT_DATE = new Intl.DateTimeFormat('es-AR', {
   month: 'long',
 });
 
+/** `15 de enero`, en hora de Argentina. */
+const DAY_MONTH = new Intl.DateTimeFormat('es-AR', {
+  timeZone: AR_TIMEZONE,
+  day: 'numeric',
+  month: 'long',
+});
+
 /**
  * Arma el texto de un aviso in-app a partir de su tipo y su `payload` (ENG-69).
  *
@@ -196,6 +203,14 @@ export function renderInAppNotification(
         body: `Revisamos tu reseña${sobre}.`,
       };
     }
+    case 'ACTIVACION_COBRO_SPLIT': {
+      // ENG-255 (ADR-019 §9): el mismo texto sale por mail.
+      const startsAt = formatDayMonth(text(p.startsAt));
+      return {
+        title: 'Vinculá tu cuenta de MercadoPago',
+        body: `${startsAt ? `Desde el ${startsAt}` : 'Pronto'} los pagos de los turnos van directo a la cuenta de MercadoPago de cada profesional, y vas a necesitar la tuya vinculada para recibir reservas. Si no la vinculás, tu perfil deja de aparecer en el catálogo. La vinculás desde Mis cobros.`,
+      };
+    }
     default:
       return { title: 'Aviso', body: 'Tenés un aviso nuevo.' };
   }
@@ -213,6 +228,14 @@ function formatWhen(iso?: string): string | undefined {
   const instant = new Date(iso);
   if (Number.isNaN(instant.getTime())) return undefined;
   return `${SHORT_DATE.format(instant)} a las ${toLocalDateTime(instant).startTime}`;
+}
+
+/** `15 de enero` en hora de Argentina, o nada. */
+function formatDayMonth(iso?: string): string | undefined {
+  if (!iso) return undefined;
+  const instant = new Date(iso);
+  if (Number.isNaN(instant.getTime())) return undefined;
+  return DAY_MONTH.format(instant);
 }
 
 /** `$ 9.500` en pesos; otra moneda va con su código. Nada si no es un número. */

@@ -7,6 +7,7 @@ import { PushTokensController } from './push-tokens.controller';
 import { PatientNoticesService } from './patient-notices.service';
 import { ProfessionalAccountNoticesService } from './professional-account-notices.service';
 import { PushService } from './push.service';
+import { SplitActivationNoticesService } from './split-activation-notices.service';
 
 /**
  * EP-08 — Comunicación.
@@ -26,6 +27,7 @@ import { PushService } from './push.service';
     PatientNoticesService,
     ProfessionalAccountNoticesService,
     PushService,
+    SplitActivationNoticesService,
   ],
   exports: [
     AppointmentNotificationsService,
@@ -33,6 +35,7 @@ import { PushService } from './push.service';
     PatientNoticesService,
     ProfessionalAccountNoticesService,
     PushService,
+    SplitActivationNoticesService,
   ],
 })
 export class NotificationsModule {}

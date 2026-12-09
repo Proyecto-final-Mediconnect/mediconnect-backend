@@ -1,6 +1,10 @@
 import { Controller, Get, Header } from '@nestjs/common';
 import { CommissionService } from '../commission/commission.service';
-import { PUBLIC_CONFIG, type PublicConfig } from './public-config';
+import {
+  PUBLIC_CONFIG,
+  paymentsSplitConfig,
+  type PublicConfig,
+} from './public-config';
 
 /**
  * `GET /config` — las reglas de negocio que muestran la web y la app (ENG-229).
@@ -25,6 +29,7 @@ export class PublicConfigController {
         followUpPercent: settings.followUpPercent.toNumber(),
         paidBy: 'PROFESIONAL',
       },
+      paymentsSplit: paymentsSplitConfig(),
     };
   }
 }

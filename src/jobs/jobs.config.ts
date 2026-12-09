@@ -24,6 +24,8 @@ export const JOBS = {
   'retry-pending-refunds': { everyMinutes: 15 },
   /** ENG-209 (ADR-019): renueva los tokens de MercadoPago que vencen en 30 días. */
   'refresh-mercadopago-tokens': { everyMinutes: 1440 },
+  /** ENG-255: avisa a quien no vinculó su cuenta cuándo se prende el split. */
+  'notify-split-activation': { everyMinutes: 1440 },
 } as const satisfies Record<string, { everyMinutes: number }>;
 
 export type JobName = keyof typeof JOBS;
