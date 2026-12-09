@@ -4,10 +4,12 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
+import { resolvePeriod } from '../common/time/period';
 import { ProfessionalAccountNoticesService } from '../notifications/professional-account-notices.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   DEFAULT_STATS_MONTHS,
+  lastMonths,
   ProfessionalStatsService,
   type ProfessionalStats,
 } from '../professionals/professional-stats.service';
@@ -64,8 +66,9 @@ export interface AdminProfessionalRow {
   /** ISO-8601: cuándo se registró. */
   registeredAt: string;
   /**
-   * La actividad de los últimos `DEFAULT_STATS_MONTHS` meses, como en "Mi
-   * actividad", y la calificación de todas sus reseñas publicadas.
+   * La actividad de los últimos `DEFAULT_STATS_MONTHS` meses calendario,
+   * con el mismo período que el detalle, "Mi actividad" y el panel de
+   * plataforma: consultas, incidencias y reseñas del período.
    */
   activity: {
     completed: number;
@@ -403,8 +406,14 @@ export class AdminService {
   ): Promise<Map<string, AdminProfessionalRow['activity']>> {
     const result = new Map<string, AdminProfessionalRow['activity']>();
     if (ids.length === 0) return result;
-    const from = new Date(now);
-    from.setUTCMonth(from.getUTCMonth() - DEFAULT_STATS_MONTHS);
+    // El mismo período que el detalle (`ProfessionalStatsService`): los meses
+    // calendario enteros, no 3 meses corridos desde hoy. Con períodos
+    // distintos el listado y el detalle mostraban números distintos.
+    const { start, end } = resolvePeriod(
+      undefined,
+      undefined,
+      lastMonths(DEFAULT_STATS_MONTHS, now),
+    );
 
     const [completed, incidents, reviews] = await Promise.all([
       this.prisma.appointment.groupBy({
@@ -412,7 +421,7 @@ export class AdminService {
         where: {
           professional_id: { in: ids },
           status: 'COMPLETADO',
-          scheduled_at: { gte: from, lte: now },
+          scheduled_at: { gte: start, lt: end },
         },
         _count: { _all: true },
       }),
@@ -422,12 +431,17 @@ export class AdminService {
           join public.appointments a on a.id = l.resource_id
          where l.resource_type = 'appointments'
            and l.action = any(${INCIDENT_ACTIONS}::text[])
-           and l.created_at >= ${from}
+           and l.created_at >= ${start}
+           and l.created_at < ${end}
            and a.professional_id = any(${ids}::uuid[])
          group by a.professional_id`,
       this.prisma.review.groupBy({
         by: ['professional_id'],
-        where: { professional_id: { in: ids }, status: 'APROBADA' },
+        where: {
+          professional_id: { in: ids },
+          status: 'APROBADA',
+          created_at: { gte: start, lt: end },
+        },
         _avg: { rating: true },
         _count: { _all: true },
       }),
