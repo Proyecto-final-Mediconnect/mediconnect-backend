@@ -134,6 +134,14 @@ const EXCLUDED_PAYMENT_TYPES = ['ticket', 'atm'];
 const STATEMENT_DESCRIPTOR = 'MEDICONNECT';
 
 /**
+ * Un solo pago, sin cuotas. Con el split cobra la cuenta del profesional: si
+ * tiene activadas las "cuotas sin interés", MercadoPago le descuenta el costo
+ * de financiación y el neto deja de coincidir con el desglose (precio −
+ * comisión − cargo de MercadoPago) que muestran "Mis cobros" y la conciliación.
+ */
+const MAX_INSTALLMENTS = 1;
+
+/**
  * Fecha en el formato que pide MercadoPago para `expiration_date_to`
  * (`yyyy-MM-dd'T'HH:mm:ss.SSSZ`, p. ej. `2026-10-14T12:00:00.000-03:00`).
  *
@@ -291,6 +299,7 @@ export class MercadoPagoService {
         statement_descriptor: STATEMENT_DESCRIPTOR,
         payment_methods: {
           excluded_payment_types: EXCLUDED_PAYMENT_TYPES.map((id) => ({ id })),
+          installments: MAX_INSTALLMENTS,
         },
         ...(params.marketplaceFee !== undefined && {
           marketplace_fee: params.marketplaceFee,

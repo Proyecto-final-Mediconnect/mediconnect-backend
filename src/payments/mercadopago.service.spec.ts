@@ -194,6 +194,12 @@ describe('MercadoPagoService', () => {
       });
     });
 
+    it('test_should_allow_single_installment_given_new_preference', async () => {
+      await createPreference();
+
+      expect(bodyOf()).toMatchObject({ payment_methods: { installments: 1 } });
+    });
+
     it('test_should_send_mediconnect_statement_descriptor_given_new_preference', async () => {
       await createPreference();
 
