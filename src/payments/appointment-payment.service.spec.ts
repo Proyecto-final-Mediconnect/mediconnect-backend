@@ -274,9 +274,17 @@ describe('AppointmentPaymentService', () => {
           notificationUrl: `https://api.test/payments/webhook?pro=${PROFESSIONAL}`,
         }),
       );
-      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      const { create, update } = prisma.payment.upsert.mock.calls[0][0];
       expect(create).toEqual(
-        expect.objectContaining({ model: 'SPLIT', collector_id: '987654' }),
+        expect.objectContaining({
+          model: 'SPLIT',
+          collector_id: '987654',
+          // ENG-254: lo que se le pidió a MercadoPago, para conciliar.
+          marketplace_fee: 2000,
+        }),
+      );
+      expect(update).toEqual(
+        expect.objectContaining({ marketplace_fee: 2000 }),
       );
     });
 
@@ -302,6 +310,7 @@ describe('AppointmentPaymentService', () => {
       expect(params.marketplaceFee).toBeUndefined();
       const { create } = prisma.payment.upsert.mock.calls[0][0];
       expect(create.model).toBe('CENTRALIZADO');
+      expect(create.marketplace_fee).toBeNull();
     });
 
     it('test_should_charge_with_split_given_pilot_professional_and_flag_off', async () => {

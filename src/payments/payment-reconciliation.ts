@@ -35,6 +35,12 @@ export interface RecordedPayment {
   net_amount: Prisma.Decimal | null;
   money_release_date: Date | null;
   debt_recovered_amount: Prisma.Decimal | null;
+  /**
+   * Con split, lo que se le pidió a MercadoPago que retenga para la plataforma
+   * al crear la preferencia. `null` sin split o en los pagos anteriores a la
+   * columna.
+   */
+  marketplace_fee: Prisma.Decimal | null;
 }
 
 export type ReportedPayment = Pick<
@@ -98,9 +104,15 @@ function sameMoney(a: Prisma.Decimal.Value, b: Prisma.Decimal.Value): boolean {
  * - Estado, monto y cuenta que cobró: cualquier diferencia se registra.
  * - Costo de MercadoPago y fecha de liberación: si no los teníamos, se
  *   completan (y el neto con ellos) sin generar diferencia; si los teníamos y
- *   cambiaron, es una diferencia.
- * - Con split, lo que se quedó la plataforma (`marketplace_fee`) contra la
- *   comisión registrada más la deuda recuperada en el cobro.
+ *   cambiaron, es una diferencia. La fecha de liberación se compara por día
+ *   (hora de Argentina): un cambio de horario dentro del día no es diferencia.
+ * - Con split y el pago aprobado de los dos lados, lo que se quedó la
+ *   plataforma (`application_fee`) contra el `marketplace_fee` con el que se
+ *   creó la preferencia. No contra comisión + deuda recuperada: el webhook
+ *   reemplaza la deuda planificada por la que de verdad se recuperó, pero
+ *   MercadoPago retuvo la planificada. Un pago pendiente o rechazado no trae
+ *   `application_fee`, y uno sin el valor guardado (anterior a la columna) no
+ *   tiene contra qué comparar: en los dos casos no se mira.
  *
  * Nunca propone cambiar el monto cobrado: una diferencia ahí la resuelve una
  * persona.
@@ -155,7 +167,8 @@ export function comparePayment(
     if (recorded.money_release_date == null) {
       fill.money_release_date = reportedRelease;
     } else if (
-      recorded.money_release_date.getTime() !== reportedRelease.getTime()
+      argentinaDay(recorded.money_release_date) !==
+      argentinaDay(reportedRelease)
     ) {
       discrepancies.push({
         field: 'money_release_date',
@@ -183,17 +196,19 @@ export function comparePayment(
     }
   }
 
-  if (recorded.model === 'SPLIT' && recorded.commission_amount != null) {
-    const expectedFee = recorded.commission_amount.plus(
-      recorded.debt_recovered_amount ?? 0,
-    );
+  if (
+    recorded.model === 'SPLIT' &&
+    recorded.status === 'APROBADO' &&
+    reported.status === 'approved' &&
+    recorded.marketplace_fee != null
+  ) {
     if (
       reported.marketplaceFee == null ||
-      !sameMoney(expectedFee, reported.marketplaceFee)
+      !sameMoney(recorded.marketplace_fee, reported.marketplaceFee)
     ) {
       discrepancies.push({
         field: 'marketplace_fee',
-        expected: money(expectedFee),
+        expected: money(recorded.marketplace_fee),
         actual:
           reported.marketplaceFee == null
             ? null
@@ -273,6 +288,13 @@ export function planIssueChanges(
 }
 
 const ARGENTINA_OFFSET_MS = 3 * 3_600_000;
+
+/** El día (`AAAA-MM-DD`) de una fecha en hora de Argentina (UTC−3). */
+export function argentinaDay(date: Date): string {
+  return new Date(date.getTime() - ARGENTINA_OFFSET_MS)
+    .toISOString()
+    .slice(0, 10);
+}
 
 /**
  * El día anterior en hora de Argentina (UTC−3, sin horario de verano), como

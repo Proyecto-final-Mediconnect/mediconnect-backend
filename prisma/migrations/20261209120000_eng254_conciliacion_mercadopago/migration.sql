@@ -7,7 +7,15 @@
 -- costo de MercadoPago, fecha de liberación, cuenta que cobró y, con split, el
 -- `marketplace_fee`. Cada diferencia queda acá hasta que desaparece.
 --
--- Aditiva y vacía: no toca ninguna tabla existente.
+-- Aditiva: una tabla nueva y vacía, y una columna nullable en `payments`.
+
+-- Con split, el `marketplace_fee` con el que se creó la preferencia (comisión +
+-- deuda planificada). La conciliación compara contra esto: el webhook reemplaza
+-- `debt_recovered_amount` por lo que de verdad se recuperó, pero MercadoPago
+-- retuvo lo planificado. Los pagos anteriores quedan en `null` y la
+-- conciliación no les compara el `marketplace_fee`.
+alter table public.payments
+  add column if not exists marketplace_fee decimal(10, 2);
 
 create table if not exists public.payment_reconciliation_issues (
   id uuid not null default gen_random_uuid(),

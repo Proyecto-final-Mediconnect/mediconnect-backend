@@ -616,6 +616,11 @@ model Payment {
   money_release_date        DateTime?      @db.Timestamptz(6)
   /// Deuda del profesional recuperada en este cobro (ADR-019 §5).
   debt_recovered_amount     Decimal?       @db.Decimal(10, 2)
+  /// ENG-254: con split, el `marketplace_fee` con el que se creó la preferencia
+  /// (comisión + deuda planificada). La conciliación lo compara con lo que
+  /// retuvo MercadoPago; `debt_recovered_amount` no sirve para eso porque el
+  /// webhook lo reemplaza por lo que de verdad se recuperó. `null` sin split.
+  marketplace_fee           Decimal?       @db.Decimal(10, 2)
 
   appointment           Appointment                  @relation(fields: [appointment_id], references: [id])
   webhook_events        PaymentWebhookEvent[]

@@ -1,5 +1,6 @@
 import { Prisma } from '../../generated/prisma/client';
 import {
+  argentinaDay,
   comparePayment,
   planIssueChanges,
   previousArgentinaDay,
@@ -20,6 +21,7 @@ function recorded(overrides: Partial<RecordedPayment> = {}): RecordedPayment {
     net_amount: new Prisma.Decimal('12519.45'),
     money_release_date: new Date('2026-12-22T15:00:00.000Z'),
     debt_recovered_amount: null,
+    marketplace_fee: null,
     ...overrides,
   };
 }
@@ -144,6 +146,31 @@ describe('comparePayment (ENG-254)', () => {
     ]);
   });
 
+  it('test_should_not_record_release_date_given_same_day_other_time', () => {
+    // MercadoPago informa la liberación a otra hora del mismo día argentino.
+    const { discrepancies, fill } = comparePayment(
+      recorded({ money_release_date: new Date('2026-12-22T03:00:00.000Z') }),
+      reported({ moneyReleaseDate: '2026-12-22T23:59:59.000-03:00' }),
+    );
+    expect(discrepancies).toEqual([]);
+    expect(fill).toEqual({});
+  });
+
+  it('test_should_record_release_date_given_next_argentina_day', () => {
+    // 23:59 del 21 contra 00:00 del 22, ambos en hora de Argentina.
+    const { discrepancies } = comparePayment(
+      recorded({ money_release_date: new Date('2026-12-22T02:59:00.000Z') }),
+      reported({ moneyReleaseDate: '2026-12-22T00:00:00.000-03:00' }),
+    );
+    expect(discrepancies).toEqual([
+      {
+        field: 'money_release_date',
+        expected: '2026-12-22T02:59:00.000Z',
+        actual: '2026-12-22T03:00:00.000Z',
+      },
+    ]);
+  });
+
   it('completa la cuenta que cobró y registra si es otra', () => {
     expect(
       comparePayment(recorded({ collector_id: null }), reported()).fill,
@@ -155,12 +182,27 @@ describe('comparePayment (ENG-254)', () => {
   });
 
   describe('con split', () => {
-    it('el marketplace_fee coincide con la comisión más la deuda recuperada', () => {
+    const split = (overrides: Partial<RecordedPayment> = {}) =>
+      recorded({
+        model: 'SPLIT',
+        marketplace_fee: new Prisma.Decimal('2000.00'),
+        ...overrides,
+      });
+
+    it('el marketplace_fee coincide con el de la preferencia', () => {
       const { discrepancies } = comparePayment(
-        recorded({
-          model: 'SPLIT',
-          debt_recovered_amount: new Prisma.Decimal('500.00'),
-        }),
+        split(),
+        reported({ marketplaceFee: 2000 }),
+      );
+      expect(discrepancies).toEqual([]);
+    });
+
+    it('test_should_not_record_marketplace_fee_given_recovery_below_planned', () => {
+      // La preferencia retuvo comisión 1500 + deuda planificada 500, pero al
+      // acreditar se recuperaron 200: el webhook guarda 200 y MercadoPago
+      // igual informa los 2000 que se le pidieron.
+      const { discrepancies } = comparePayment(
+        split({ debt_recovered_amount: new Prisma.Decimal('200.00') }),
         reported({ marketplaceFee: 2000 }),
       );
       expect(discrepancies).toEqual([]);
@@ -168,21 +210,53 @@ describe('comparePayment (ENG-254)', () => {
 
     it('un marketplace_fee distinto o ausente es una diferencia', () => {
       expect(
-        comparePayment(
-          recorded({ model: 'SPLIT' }),
-          reported({ marketplaceFee: 1200 }),
-        ).discrepancies,
+        comparePayment(split(), reported({ marketplaceFee: 1200 }))
+          .discrepancies,
       ).toEqual([
-        { field: 'marketplace_fee', expected: '1500.00', actual: '1200.00' },
+        { field: 'marketplace_fee', expected: '2000.00', actual: '1200.00' },
       ]);
       expect(
-        comparePayment(
-          recorded({ model: 'SPLIT' }),
-          reported({ marketplaceFee: null }),
-        ).discrepancies,
+        comparePayment(split(), reported({ marketplaceFee: null }))
+          .discrepancies,
       ).toEqual([
-        { field: 'marketplace_fee', expected: '1500.00', actual: null },
+        { field: 'marketplace_fee', expected: '2000.00', actual: null },
       ]);
+    });
+
+    it.each([
+      ['PENDIENTE', 'pending'],
+      ['PENDIENTE', 'in_process'],
+      ['RECHAZADO', 'rejected'],
+      ['REEMBOLSADO', 'refunded'],
+    ] as const)(
+      'test_should_not_record_marketplace_fee_given_split_%s_%s',
+      (ours, theirs) => {
+        // MercadoPago no informa `application_fee` si el pago no se aprobó.
+        expect(
+          comparePayment(
+            split({ status: ours }),
+            reported({ status: theirs, marketplaceFee: null }),
+          ).discrepancies,
+        ).toEqual([]);
+      },
+    );
+
+    it('test_should_record_only_status_given_split_approved_here_pending_there', () => {
+      expect(
+        comparePayment(
+          split(),
+          reported({ status: 'pending', marketplaceFee: null }),
+        ).discrepancies,
+      ).toEqual([{ field: 'status', expected: 'APROBADO', actual: 'pending' }]);
+    });
+
+    it('test_should_skip_marketplace_fee_given_payment_before_column', () => {
+      expect(
+        comparePayment(
+          split({ marketplace_fee: null }),
+          reported({ marketplaceFee: 1234 }),
+        ).discrepancies,
+      ).toEqual([]);
     });
 
     it('en un centralizado no se mira el marketplace_fee', () => {
@@ -252,5 +326,16 @@ describe('previousArgentinaDay (ENG-254)', () => {
       from: new Date('2026-12-08T03:00:00.000Z'),
       to: new Date('2026-12-09T03:00:00.000Z'),
     });
+  });
+});
+
+describe('argentinaDay (ENG-254)', () => {
+  it('usa el día de Argentina, no el de UTC', () => {
+    expect(argentinaDay(new Date('2026-12-22T02:59:59.999Z'))).toBe(
+      '2026-12-21',
+    );
+    expect(argentinaDay(new Date('2026-12-22T03:00:00.000Z'))).toBe(
+      '2026-12-22',
+    );
   });
 });
