@@ -45,15 +45,15 @@ function passwordResetRedirectUrl(): string {
   return `${webOrigin()}/restablecer-contrasena`;
 }
 
-/** Adónde vuelve el link del mail de verificación del registro: al ingreso de
- *  la web. Sin esto Supabase usa la "Site URL" del proyecto, y si quedó en
- *  localhost el link verifica la cuenta pero termina en una página que no
- *  carga. Tiene que estar en las Redirect URLs del proyecto. */
 /** "Clínica médica" y "clinica medica" son la misma especialidad (ENG-252). */
 function normalizeName(texto: string): string {
   return texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
 }
 
+/** Adónde vuelve el link del mail de verificación del registro: al ingreso de
+ *  la web. Sin esto Supabase usa la "Site URL" del proyecto, y si quedó en
+ *  localhost el link verifica la cuenta pero termina en una página que no
+ *  carga. Tiene que estar en las Redirect URLs del proyecto. */
 function signupRedirectUrl(): string {
   return `${webOrigin()}/ingresar`;
 }

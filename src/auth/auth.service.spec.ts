@@ -372,6 +372,25 @@ describe('AuthService', () => {
       );
     });
 
+    it('test_should_prefer_catalog_id_given_specialty_id_and_text_together', async () => {
+      findUniqueSpecialty.mockResolvedValue(CLINICA);
+
+      // El texto también existe en el catálogo: si se usara, vincularía Cardiología.
+      await service.registerProfessional(
+        { ...conId, specialty: 'Cardiología' },
+        ctx,
+      );
+
+      expect(findManySpecialties).not.toHaveBeenCalled();
+      expect(linkSpecialty).toHaveBeenCalledWith({
+        data: [{ professional_id: 'pro-1', specialty_id: CLINICA.id }],
+        skipDuplicates: true,
+      });
+      expect(signUp.mock.calls[0][0].options.data.specialty).toBe(
+        'Clínica Médica',
+      );
+    });
+
     it('test_should_reject_register_given_unknown_specialty_id', async () => {
       await expect(
         service.registerProfessional(conId, ctx),
