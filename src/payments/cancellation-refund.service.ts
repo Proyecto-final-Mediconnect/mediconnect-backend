@@ -122,6 +122,9 @@ const CANCELLATION_REASON = 'CANCELACION_PACIENTE';
 const NO_ACCOUNT_REASON =
   'El profesional no tiene la cuenta de MercadoPago vinculada: devolverlo a mano.';
 
+/** Motivo del aviso cuando MercadoPago contesta `rejected` o `cancelled`. */
+const MP_REJECTED_REASON = 'MercadoPago lo rechazó: devolverlo a mano.';
+
 /**
  * Por qué se devuelve el 100 % de un turno pagado que no se dio por causa del
  * profesional (ADR-018). Va en `refunds.reason`; ninguno empieza con `PAGO_`,
@@ -506,6 +509,9 @@ export class CancellationRefundService {
           data: { status: 'REEMBOLSADO' },
         });
       }
+      if (status === 'RECHAZADO') {
+        await this.alertRejected(refund.id, MP_REJECTED_REASON, now);
+      }
     } catch (err) {
       if (err instanceof NoPaymentAccountError) {
         // ENG-256: soporte le devuelve al paciente y al profesional le queda
@@ -676,11 +682,14 @@ export class CancellationRefundService {
       if (status === 'PROCESADO')
         await this.markPaymentIfFullyRefunded(row.payment, now);
       if (status === 'RECHAZADO')
-        this.alertRejected(row.id, 'MercadoPago lo rechazó');
+        await this.alertRejected(row.id, MP_REJECTED_REASON, now);
       return status;
     } catch (err) {
       // ENG-256: sin cuenta no hay con qué devolver; esperar 48 h no lo arregla.
-      if (err instanceof NoPaymentAccountError) {
+      // Salvo que MercadoPago ya lo tenga pedido (`in_process`): lo puede
+      // aprobar igual, y rechazarlo acá haría que soporte devuelva dos veces.
+      // Ese sigue PENDIENTE con el intento anotado y lo cierra la ventana.
+      if (err instanceof NoPaymentAccountError && !row.mercadopago_refund_id) {
         await this.giveUp(row.id, NO_ACCOUNT_REASON, now);
         return 'RECHAZADO';
       }
@@ -777,20 +786,23 @@ export class CancellationRefundService {
   /**
    * Se deja de insistir: RECHAZADO con el motivo, visible para el paciente en su
    * turno ("Hubo un problema con el reembolso. Escribinos…") y con aviso al
-   * equipo por Sentry. Nunca tira.
+   * equipo. Solo desde PENDIENTE: el primer intento y `retryPending` pueden
+   * llegar los dos, y avisa solo el que lo cambió. Nunca tira.
    */
   private async giveUp(
     refundId: string,
     motivo: string,
     now: Date,
   ): Promise<void> {
+    // Si la base falla no se sabe si cambió: se avisa igual.
+    let changed = true;
     try {
       const current = await this.prisma.refund.findUnique({
         where: { id: refundId },
         select: { reason: true },
       });
-      await this.prisma.refund.update({
-        where: { id: refundId },
+      const { count } = await this.prisma.refund.updateMany({
+        where: { id: refundId, status: 'PENDIENTE' },
         data: {
           status: 'RECHAZADO',
           processed_at: now,
@@ -798,23 +810,31 @@ export class CancellationRefundService {
           reason: current?.reason ? `${current.reason} | ${motivo}` : motivo,
         },
       });
+      changed = count === 1;
     } catch (err) {
       this.logger.error(
         `No se pudo marcar RECHAZADO el refund ${refundId}: ${String(err)}`,
       );
     }
-    this.alertRejected(refundId, motivo);
-    // ENG-256: el administrador lo ve en la campanita, no solo en Sentry.
-    await this.inApp.notifyAdminsManualRefund(refundId, motivo, now);
+    if (changed) await this.alertRejected(refundId, motivo, now);
   }
 
-  private alertRejected(refundId: string, motivo: string): void {
+  /**
+   * Un reembolso que quedó RECHAZADO y hay que devolver a mano: Sentry y, desde
+   * ENG-256, la campanita de cada administrador. Nunca tira.
+   */
+  private async alertRejected(
+    refundId: string,
+    motivo: string,
+    now: Date,
+  ): Promise<void> {
     this.logger.error(`REFUND_REJECTED: refund ${refundId}: ${motivo}`);
     Sentry.captureMessage('Reembolso rechazado: requiere gestión manual', {
       level: 'error',
       tags: { feature: 'eng205', refundId },
       extra: { motivo },
     });
+    await this.inApp.notifyAdminsManualRefund(refundId, motivo, now);
   }
 
   /**

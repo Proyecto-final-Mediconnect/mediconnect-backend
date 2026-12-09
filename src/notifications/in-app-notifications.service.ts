@@ -88,13 +88,6 @@ export class InAppNotificationsService {
   ) {}
 
   /**
-   * Deja el aviso en la bandeja del profesional del turno.
-   *
-   * **Nunca tira.** Lo llaman el webhook y la cancelación después de que el
-   * cambio de estado ya pasó: si el aviso falla, el turno sigue confirmado (o
-   * cancelado) y eso es lo importante.
-   */
-  /**
    * Avisa a cada administrador que hay un reembolso para devolver a mano
    * (ENG-256): con el turno, el paciente, el monto y el motivo.
    *
@@ -164,6 +157,13 @@ export class InAppNotificationsService {
     }
   }
 
+  /**
+   * Deja el aviso en la bandeja del profesional del turno.
+   *
+   * **Nunca tira.** Lo llaman el webhook y la cancelación después de que el
+   * cambio de estado ya pasó: si el aviso falla, el turno sigue confirmado (o
+   * cancelado) y eso es lo importante.
+   */
   async notifyProfessional(
     appointmentId: string,
     type: ProfessionalAppointmentNotice,

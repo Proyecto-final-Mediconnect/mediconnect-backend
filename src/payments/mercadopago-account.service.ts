@@ -187,7 +187,10 @@ export class MercadoPagoAccountService {
     );
   }
 
-  async getStatus(professionalId: string): Promise<PaymentAccountView> {
+  async getStatus(
+    professionalId: string,
+    now: Date = new Date(),
+  ): Promise<PaymentAccountView> {
     await this.assertProfessional(professionalId);
     const row = await this.prisma.professionalPaymentAccount.findUnique({
       where: { professional_id: professionalId },
@@ -209,6 +212,7 @@ export class MercadoPagoAccountService {
       where: {
         professional_id: professionalId,
         status: { in: ['CONFIRMADO', 'A_REPROGRAMAR'] },
+        scheduled_at: { gte: now },
         payment: { model: 'SPLIT', status: 'APROBADO' },
       },
     });

@@ -318,13 +318,15 @@ describe('MercadoPagoAccountService', () => {
     it('test_should_warn_on_unlink_given_future_split_appointments', async () => {
       prisma.appointment.count.mockResolvedValue(2);
 
-      await expect(service.getStatus(PRO)).resolves.toMatchObject({
+      await expect(service.getStatus(PRO, NOW)).resolves.toMatchObject({
         upcomingSplitAppointments: 2,
       });
+      // Solo los que todavía no pasaron: un turno viejo sin cerrar no cuenta.
       expect(prisma.appointment.count).toHaveBeenCalledWith({
         where: {
           professional_id: PRO,
           status: { in: ['CONFIRMADO', 'A_REPROGRAMAR'] },
+          scheduled_at: { gte: NOW },
           payment: { model: 'SPLIT', status: 'APROBADO' },
         },
       });
@@ -431,6 +433,28 @@ describe('MercadoPagoAccountService', () => {
       await linked(86_400);
       await service.unlink(PRO);
 
+      await expect(service.tokenForPayment('pay-1')).rejects.toBeInstanceOf(
+        NoPaymentAccountError,
+      );
+    });
+
+    it('test_should_throw_no_account_given_split_payment_and_revoked_account', async () => {
+      await linked(86_400);
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false,
+        status: 400,
+        text: () => Promise.resolve('{"error":"invalid_grant"}'),
+      });
+      await service.refreshExpiring(NOW);
+      expect(row?.status).toBe('REVOCADA');
+
+      await expect(service.tokenForPayment('pay-1')).rejects.toBeInstanceOf(
+        NoPaymentAccountError,
+      );
+    });
+
+    it('test_should_throw_no_account_given_split_payment_and_never_linked', async () => {
+      // Sin fila de cuenta: el profesional nunca vinculó.
       await expect(service.tokenForPayment('pay-1')).rejects.toBeInstanceOf(
         NoPaymentAccountError,
       );
