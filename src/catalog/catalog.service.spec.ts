@@ -68,6 +68,51 @@ describe('CatalogService', () => {
   });
 
   describe('listProfessionals — recorte de lo público', () => {
+    it('test_should_hide_professionals_given_overdue_open_debt', async () => {
+      // ENG-210 (ADR-019 §5): en el listado y en el total.
+      await service.listProfessionals(query());
+
+      const debtFilter = {
+        debts: {
+          none: { status: 'ABIERTA', delist_at: { lte: expect.any(Date) } },
+        },
+      };
+      expect((findMany.mock.calls[0][0] as FindManyArgs).where).toMatchObject(
+        debtFilter,
+      );
+      expect((count.mock.calls[0][0] as FindManyArgs).where).toMatchObject(
+        debtFilter,
+      );
+    });
+
+    it('test_should_hide_professionals_without_payment_account_given_split_enabled', async () => {
+      // ENG-210: con split, quien no vinculó MercadoPago no puede cobrar.
+      process.env.PAYMENTS_SPLIT_ENABLED = 'true';
+      try {
+        await service.listProfessionals(query());
+      } finally {
+        delete process.env.PAYMENTS_SPLIT_ENABLED;
+      }
+
+      const accountFilter = {
+        payment_account: { is: { status: { in: ['VINCULADA', 'ERROR'] } } },
+      };
+      expect((findMany.mock.calls[0][0] as FindManyArgs).where).toMatchObject(
+        accountFilter,
+      );
+      expect((count.mock.calls[0][0] as FindManyArgs).where).toMatchObject(
+        accountFilter,
+      );
+    });
+
+    it('test_should_not_filter_by_payment_account_given_split_disabled', async () => {
+      await service.listProfessionals(query());
+
+      expect(
+        (findMany.mock.calls[0][0] as FindManyArgs).where,
+      ).not.toHaveProperty('payment_account');
+    });
+
     it('expone únicamente profesionales VALIDADO', async () => {
       await service.listProfessionals(query());
 

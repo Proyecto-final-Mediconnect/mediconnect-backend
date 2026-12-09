@@ -2,12 +2,14 @@ import { Injectable, Logger } from '@nestjs/common';
 import * as Sentry from '@sentry/nestjs';
 import { Prisma } from '../../generated/prisma/client';
 import { PatientNoticesService } from '../notifications/patient-notices.service';
+import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   refundPercentFor,
   resolvePolicy,
 } from '../professionals/cancellation-policy';
-import { MercadoPagoService } from './mercadopago.service';
+import { MercadoPagoAccountService } from './mercadopago-account.service';
+import { MercadoPagoService, tokenArg } from './mercadopago.service';
 
 /** Estado del reembolso de una cancelación, tal como lo ve el paciente. */
 export type RefundOutcome =
@@ -53,6 +55,9 @@ export interface CancellationRefund {
   /** `null` si no hubo nada que devolver: el turno no estaba pago o la
    *  política da 0 %. */
   status: RefundOutcome | null;
+  /** `payment_method_id` de MercadoPago (`account_money`, `visa`…), para decirle
+   *  al paciente dónde ve la devolución. Solo cuando hubo un pago. */
+  paymentMethod?: string | null;
 }
 
 /** Fila del turno que hace falta para calcular el reembolso. */
@@ -67,6 +72,7 @@ interface RefundableAppointment {
     amount: Prisma.Decimal;
     status: string;
     mercadopago_payment_id: string | null;
+    method: string | null;
     /** La devolución entera que anotó el webhook (ENG-180), si la hay. */
     refunds: { amount: Prisma.Decimal; status: RefundOutcome }[];
   } | null;
@@ -88,6 +94,7 @@ const REFUNDABLE_SELECT = {
       amount: true,
       status: true,
       mercadopago_payment_id: true,
+      method: true,
       // Viaja en la misma consulta del turno: evita un viaje más por cancelación.
       refunds: {
         where: { reason: { startsWith: `${INACTIVE_APPOINTMENT_REASON}:` } },
@@ -159,6 +166,8 @@ export class CancellationRefundService {
     private readonly prisma: PrismaService,
     private readonly mercadoPago: MercadoPagoService,
     private readonly notices: PatientNoticesService,
+    private readonly debts: ProfessionalDebtsService,
+    private readonly accounts: MercadoPagoAccountService,
   ) {}
 
   /**
@@ -306,6 +315,7 @@ export class CancellationRefundService {
           mpPaymentId,
           amount.toNumber(),
           `unapplied-${mpPaymentId}`,
+          ...tokenArg(await this.accounts.tokenForPayment(paymentId)),
         );
         status =
           mp.status === 'approved'
@@ -379,10 +389,16 @@ export class CancellationRefundService {
 
     const { percent, amount } = this.compute(appointment, now, full?.percent);
     const payment = appointment?.payment;
+    const paymentMethod = payment?.method ?? null;
 
     // Sin pago aprobado `compute` da monto 0; con la política en 0 % también.
     if (!payment || amount.isZero()) {
-      return { percent, amount: amount.toNumber(), status: null };
+      return {
+        percent,
+        amount: amount.toNumber(),
+        status: null,
+        paymentMethod,
+      };
     }
 
     // Desde acá el monto ya está calculado: si registrar el reembolso falla se
@@ -412,13 +428,19 @@ export class CancellationRefundService {
             percent,
             amount: existing.amount.toNumber(),
             status: existing.status,
+            paymentMethod,
           };
         }
       }
       this.logger.error(
         `REFUND_LOST: no se pudo registrar el reembolso del turno ${appointmentId} (pago ${payment.id}, ${amount.toString()}): ${String(err)}`,
       );
-      return { percent, amount: amount.toNumber(), status: 'PENDIENTE' };
+      return {
+        percent,
+        amount: amount.toNumber(),
+        status: 'PENDIENTE',
+        paymentMethod,
+      };
     }
 
     // Pago aprobado sin id de MercadoPago: no hay a quién pedirle la
@@ -430,7 +452,12 @@ export class CancellationRefundService {
         'El pago no tiene ID de MercadoPago: devolverlo a mano.',
         now,
       );
-      return { percent, amount: amount.toNumber(), status: 'RECHAZADO' };
+      return {
+        percent,
+        amount: amount.toNumber(),
+        status: 'RECHAZADO',
+        paymentMethod,
+      };
     }
 
     let status: RefundOutcome = 'PENDIENTE';
@@ -441,6 +468,7 @@ export class CancellationRefundService {
         payment.mercadopago_payment_id,
         amount.toNumber(),
         `refund-${refund.id}`,
+        ...tokenArg(await this.accounts.tokenForPayment(payment.id)),
       );
       status =
         mp.status === 'approved'
@@ -483,7 +511,7 @@ export class CancellationRefundService {
       );
     }
 
-    return { percent, amount: amount.toNumber(), status };
+    return { percent, amount: amount.toNumber(), status, paymentMethod };
   }
 
   /**
@@ -538,7 +566,13 @@ export class CancellationRefundService {
       summary.revisados += 1;
       const outcome = await this.retryOne(row, now);
       if (outcome === 'PROCESADO') summary.procesados += 1;
-      if (outcome === 'RECHAZADO') summary.rechazados += 1;
+      if (outcome === 'RECHAZADO') {
+        summary.rechazados += 1;
+        // ENG-210 (ADR-019 §5): si el pago era SPLIT, el dinero estaba en la
+        // cuenta del profesional. Soporte le paga al paciente y la parte del
+        // profesional queda como deuda. Nunca tira; en CENTRALIZADO no hace nada.
+        await this.debts.registerFromRefund(row.id, now);
+      }
       // ENG-208: el paciente se entera de cómo terminó. Nunca tira.
       if (outcome !== 'PENDIENTE') {
         await this.notices.refundUpdated(
@@ -580,19 +614,23 @@ export class CancellationRefundService {
       row.created_at.getTime() + REFUND_RETRY_WINDOW_HOURS * 3_600_000;
 
     try {
+      // ENG-210: un pago con split se reembolsa con el token del profesional.
+      const token = await this.accounts.tokenForPayment(row.payment.id);
       let mp: { id: string; status: string } | null = null;
       if (row.mercadopago_refund_id) {
         mp = await this.mercadoPago.getRefund(
           mpPaymentId,
           row.mercadopago_refund_id,
+          ...tokenArg(token),
         );
       } else {
-        mp = await this.findExistingRefund(mpPaymentId, row);
+        mp = await this.findExistingRefund(mpPaymentId, row, token);
         if (!mp && now.getTime() < windowEnd) {
           mp = await this.mercadoPago.refundPayment(
             mpPaymentId,
             row.amount.toNumber(),
             idempotencyKeyFor(row, mpPaymentId),
+            ...tokenArg(token),
           );
         }
       }
@@ -648,8 +686,12 @@ export class CancellationRefundService {
   private async findExistingRefund(
     mpPaymentId: string,
     row: { id: string; amount: Prisma.Decimal },
+    token: string | undefined,
   ): Promise<{ id: string; status: string } | null> {
-    const remote = await this.mercadoPago.listRefunds(mpPaymentId);
+    const remote = await this.mercadoPago.listRefunds(
+      mpPaymentId,
+      ...tokenArg(token),
+    );
     const candidates = remote.filter((r) =>
       new Prisma.Decimal(r.amount).equals(row.amount),
     );
@@ -778,6 +820,7 @@ export class CancellationRefundService {
       percent: 100,
       amount: refund.amount.toNumber(),
       status: refund.status,
+      paymentMethod: payment?.method ?? null,
     };
   }
 

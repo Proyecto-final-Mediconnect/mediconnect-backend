@@ -23,10 +23,21 @@ function pago(
   amount: string,
   refunds: { amount: string; status: string }[] = [],
   paciente = { first_name: 'Julián', last_name: 'Sosa' },
+  desglose: {
+    commission_percent?: string | null;
+    mercadopago_fee?: string | null;
+    debt_recovered_amount?: string | null;
+    money_release_date?: Date | null;
+  } = {},
 ) {
   return {
     amount,
     confirmed_at: new Date('2026-11-10T13:00:00.000Z'),
+    commission_percent: null,
+    mercadopago_fee: null,
+    debt_recovered_amount: null,
+    money_release_date: null,
+    ...desglose,
     refunds,
     appointment: {
       id,
@@ -66,9 +77,127 @@ describe('EarningsService', () => {
     expect(vista.totals).toEqual({
       cobrado: 45500.5,
       reembolsado: 9000,
+      comision: 0,
+      costoMercadoPago: 0,
+      deudaRecuperada: 0,
       neto: 36500.5,
       pendiente: 0,
+      aLiberar: 0,
+      liberado: 0,
       turnos: 3,
+    });
+  });
+
+  describe('conciliación (ENG-213)', () => {
+    const SPLIT = {
+      commission_percent: '10.00',
+      mercadopago_fee: '1080.00',
+      money_release_date: new Date('2026-11-25T13:00:00.000Z'),
+    };
+
+    it('test_should_break_down_commission_fee_and_net_given_payment_with_commission', async () => {
+      prisma.payment.findMany.mockResolvedValue([
+        pago('t1', '18000.00', [], undefined, SPLIT),
+      ]);
+
+      const [fila] = (await service.list(PRO, {}, NOW)).rows;
+
+      expect(fila).toMatchObject({
+        commissionPercent: 10,
+        commission: 1800,
+        mercadopagoFee: 1080,
+        debtRecovered: 0,
+        net: 15120,
+        releaseAt: '2026-11-25T13:00:00.000Z',
+        release: 'A_LIBERAR',
+      });
+    });
+
+    it('test_should_split_refund_proportionally_given_partial_refund', async () => {
+      // ADR-019 §4: con 50 % devuelto, comisión y costo bajan a la mitad.
+      prisma.payment.findMany.mockResolvedValue([
+        pago(
+          't1',
+          '18000.00',
+          [{ amount: '9000.00', status: 'PROCESADO' }],
+          undefined,
+          SPLIT,
+        ),
+      ]);
+
+      const [fila] = (await service.list(PRO, {}, NOW)).rows;
+
+      expect(fila).toMatchObject({
+        refunded: 9000,
+        commission: 900,
+        mercadopagoFee: 540,
+        net: 7560,
+      });
+    });
+
+    it('test_should_zero_commission_and_net_given_full_refund', async () => {
+      prisma.payment.findMany.mockResolvedValue([
+        pago(
+          't1',
+          '18000.00',
+          [{ amount: '18000.00', status: 'PROCESADO' }],
+          undefined,
+          SPLIT,
+        ),
+      ]);
+
+      const [fila] = (await service.list(PRO, {}, NOW)).rows;
+
+      expect(fila).toMatchObject({ commission: 0, mercadopagoFee: 0, net: 0 });
+    });
+
+    it('test_should_subtract_recovered_debt_given_payment_with_recovery', async () => {
+      prisma.payment.findMany.mockResolvedValue([
+        pago('t1', '18000.00', [], undefined, {
+          ...SPLIT,
+          debt_recovered_amount: '2000.00',
+        }),
+      ]);
+
+      const [fila] = (await service.list(PRO, {}, NOW)).rows;
+
+      expect(fila).toMatchObject({ debtRecovered: 2000, net: 13120 });
+    });
+
+    it('test_should_match_totals_with_rows_given_mixed_payments', async () => {
+      prisma.payment.findMany.mockResolvedValue([
+        pago('t1', '18000.00', [], undefined, SPLIT),
+        pago('t2', '12000.00', [], undefined, {
+          commission_percent: '15.00',
+          mercadopago_fee: '720.00',
+          money_release_date: new Date('2026-11-15T13:00:00.000Z'),
+        }),
+        pago('t3', '9500.50'),
+      ]);
+
+      const { rows, totals } = await service.list(PRO, {}, NOW);
+
+      expect(rows.map((r) => r.release)).toEqual([
+        'A_LIBERAR',
+        'LIBERADO',
+        'SIN_DATO',
+      ]);
+      expect(totals).toMatchObject({
+        cobrado: 39500.5,
+        comision: 3600,
+        costoMercadoPago: 1800,
+        neto: 34100.5,
+        aLiberar: 15120,
+        liberado: 9480,
+      });
+      // El neto cuadra: cobrado − reembolsado − comisión − costo − deuda.
+      expect(totals.neto).toBe(
+        totals.cobrado -
+          totals.reembolsado -
+          totals.comision -
+          totals.costoMercadoPago -
+          totals.deudaRecuperada,
+      );
     });
   });
 
@@ -253,8 +382,12 @@ describe('EarningsService', () => {
         'Paciente',
         'Cobrado',
         'Reembolsado',
+        'Comisión',
+        'Cargo de MercadoPago',
+        'Deuda descontada',
         'Neto',
         'Estado',
+        'Liberación',
       ]);
       const maria = filas[encabezado + 1];
       // Hora de Argentina: la celda guarda la hora local, no la UTC.
@@ -264,6 +397,9 @@ describe('EarningsService', () => {
         'María José Núñez',
         18000,
         9000,
+        undefined,
+        undefined,
+        0,
         9000,
         'Reembolsado 50 %',
       ]);
@@ -271,12 +407,23 @@ describe('EarningsService', () => {
         'Julián Sosa',
         9500.5,
         0,
+        undefined,
+        undefined,
+        0,
         9500.5,
         'Cobrado',
       ]);
       const total = filas[filas.length - 1];
       expect(total[1]).toBe('Total');
-      expect(total.slice(3, 7)).toEqual(['2 turnos', 27500.5, 9000, 18500.5]);
+      expect(total.slice(3, 10)).toEqual([
+        '2 turnos',
+        27500.5,
+        9000,
+        0,
+        0,
+        0,
+        18500.5,
+      ]);
     });
 
     it('describe los filtros en una línea', () => {

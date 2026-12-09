@@ -6,6 +6,9 @@ import {
 } from '@nestjs/common';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { Prisma } from '../../generated/prisma/client';
+import { CommissionService } from '../commission/commission.service';
+import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { AppointmentPaymentService } from './appointment-payment.service';
@@ -66,6 +69,14 @@ describe('AppointmentPaymentService', () => {
     professional: { findUnique: jest.Mock };
   };
   let env: Record<string, string | undefined>;
+  let commission: { resolveForCheckout: jest.Mock };
+  let debts: { planRecovery: jest.Mock };
+  let accounts: {
+    isSplitEnabled: jest.Mock;
+    isSplitPilot: jest.Mock;
+    getCharger: jest.Mock;
+    tokenForPayment: jest.Mock;
+  };
 
   function build(row: Row | null, error: unknown = null) {
     const supabase = {
@@ -118,15 +129,31 @@ describe('AppointmentPaymentService', () => {
       },
     };
 
+    debts = {
+      planRecovery: jest.fn().mockResolvedValue(new Prisma.Decimal(0)),
+    };
+    commission = {
+      resolveForCheckout: jest.fn().mockResolvedValue(new Prisma.Decimal(10)),
+    };
+
     const config = {
       get: jest.fn((key: string) => env[key]),
     } as unknown as ConfigService;
+    accounts = {
+      isSplitEnabled: jest.fn().mockReturnValue(false),
+      isSplitPilot: jest.fn().mockReturnValue(false),
+      getCharger: jest.fn().mockResolvedValue(null),
+      tokenForPayment: jest.fn().mockResolvedValue(undefined),
+    };
 
     service = new AppointmentPaymentService(
       prisma as unknown as PrismaService,
       supabase,
       mercadopago as unknown as MercadoPagoService,
       config,
+      commission as unknown as CommissionService,
+      debts as unknown as ProfessionalDebtsService,
+      accounts as never,
     );
   }
 
@@ -172,6 +199,41 @@ describe('AppointmentPaymentService', () => {
       );
     });
 
+    it('test_should_save_frozen_commission_given_checkout', async () => {
+      // ENG-210: el pago guarda el porcentaje y el monto de la comisión, que se
+      // revisa antes de crear la preferencia.
+      build(appointmentRow({ price: '15000.00' }));
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      expect(commission.resolveForCheckout).toHaveBeenCalledWith(
+        expect.objectContaining({ id: APPOINTMENT, patient_id: PATIENT }),
+      );
+      expect(
+        commission.resolveForCheckout.mock.invocationCallOrder[0],
+      ).toBeLessThan(mercadopago.createPreference.mock.invocationCallOrder[0]);
+      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create.commission_percent.toString()).toBe('10');
+      expect(create.commission_amount.toString()).toBe('1500');
+    });
+
+    it('test_should_plan_debt_recovery_given_professional_with_open_debt', async () => {
+      // ADR-019 §5: lo que se descuenta de este cobro, con tope; se aplica al
+      // acreditar.
+      build(appointmentRow({ price: '15000.00' }));
+      debts.planRecovery.mockResolvedValue(new Prisma.Decimal(7500));
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      expect(debts.planRecovery).toHaveBeenCalledWith(
+        expect.any(String),
+        15000,
+      );
+      const { create, update } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create.debt_recovered_amount.toString()).toBe('7500');
+      expect(update.debt_recovered_amount.toString()).toBe('7500');
+    });
+
     it('la fila nace en PENDIENTE', async () => {
       const link = await service.createCheckout(
         'jwt',
@@ -191,6 +253,121 @@ describe('AppointmentPaymentService', () => {
           notificationUrl: 'https://api.test/payments/webhook',
         }),
       );
+    });
+  });
+
+  describe('split (ENG-210)', () => {
+    const CHARGER = { accessToken: 'TOKEN-PRO', mpUserId: '987654' };
+
+    it('test_should_charge_with_professional_token_and_marketplace_fee_given_split_enabled', async () => {
+      accounts.isSplitEnabled.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(CHARGER);
+      debts.planRecovery.mockResolvedValue(new Prisma.Decimal(500));
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      // Comisión 10 % de 15000 + 500 de deuda que se recupera.
+      expect(mercadopago.createPreference).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accessToken: 'TOKEN-PRO',
+          marketplaceFee: 2000,
+          notificationUrl: `https://api.test/payments/webhook?pro=${PROFESSIONAL}`,
+        }),
+      );
+      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create).toEqual(
+        expect.objectContaining({ model: 'SPLIT', collector_id: '987654' }),
+      );
+    });
+
+    it('test_should_reject_checkout_given_split_enabled_and_no_linked_account', async () => {
+      accounts.isSplitEnabled.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(null);
+
+      await expect(
+        service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(mercadopago.createPreference).not.toHaveBeenCalled();
+      expect(prisma.payment.upsert).not.toHaveBeenCalled();
+    });
+
+    it('test_should_charge_centralized_given_split_disabled', async () => {
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      expect(accounts.getCharger).not.toHaveBeenCalled();
+      const [params] = mercadopago.createPreference.mock.calls[0] as [
+        Record<string, unknown>,
+      ];
+      expect(params.accessToken).toBeUndefined();
+      expect(params.marketplaceFee).toBeUndefined();
+      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create.model).toBe('CENTRALIZADO');
+    });
+
+    it('test_should_charge_with_split_given_pilot_professional_and_flag_off', async () => {
+      accounts.isSplitPilot.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(CHARGER);
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      expect(accounts.isSplitPilot).toHaveBeenCalledWith(PROFESSIONAL);
+      expect(mercadopago.createPreference).toHaveBeenCalledWith(
+        expect.objectContaining({
+          accessToken: 'TOKEN-PRO',
+          marketplaceFee: 1500,
+        }),
+      );
+      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create.model).toBe('SPLIT');
+    });
+
+    it('test_should_expire_centralized_preference_given_split_turned_on', async () => {
+      accounts.isSplitEnabled.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(CHARGER);
+      prisma.payment.findUnique.mockResolvedValue({
+        id: 'pay-1',
+        status: 'PENDIENTE',
+        model: 'CENTRALIZADO',
+        mercadopago_preference_id: 'pref-centralizada',
+      });
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      // Se vence con el token de la plataforma (sin token del profesional).
+      expect(mercadopago.expirePreference).toHaveBeenCalledWith(
+        'pref-centralizada',
+        NOW,
+      );
+      expect(mercadopago.createPreference).toHaveBeenCalledWith(
+        expect.objectContaining({ accessToken: 'TOKEN-PRO' }),
+      );
+    });
+
+    it('test_should_reject_checkout_given_split_preference_and_no_professional_token', async () => {
+      accounts.isSplitPilot.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(null);
+      prisma.payment.findUnique.mockResolvedValue({
+        id: 'pay-1',
+        status: 'PENDIENTE',
+        model: 'SPLIT',
+        mercadopago_preference_id: 'pref-split',
+      });
+
+      await expect(
+        service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(mercadopago.expirePreference).not.toHaveBeenCalled();
+      expect(mercadopago.createPreference).not.toHaveBeenCalled();
+    });
+
+    it('test_should_charge_centralized_given_pilot_professional_without_account', async () => {
+      accounts.isSplitPilot.mockReturnValue(true);
+      accounts.getCharger.mockResolvedValue(null);
+
+      await service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+
+      const { create } = prisma.payment.upsert.mock.calls[0][0];
+      expect(create.model).toBe('CENTRALIZADO');
     });
   });
 
@@ -265,6 +442,35 @@ describe('AppointmentPaymentService', () => {
           idempotencyKey: `${APPOINTMENT}:pref-vieja`,
         }),
       );
+      // La vieja se vence antes: no puede quedar cobrable al lado de la nueva.
+      expect(mercadopago.expirePreference).toHaveBeenCalledWith(
+        'pref-vieja',
+        NOW,
+      );
+      expect(
+        mercadopago.expirePreference.mock.invocationCallOrder[0],
+      ).toBeLessThan(mercadopago.createPreference.mock.invocationCallOrder[0]);
+    });
+
+    it('test_should_not_create_preference_given_old_one_cannot_be_expired', async () => {
+      prisma.payment.findUnique.mockResolvedValue({
+        id: 'pay-1',
+        status: 'PENDIENTE',
+        mercadopago_preference_id: 'pref-vieja',
+      });
+      mercadopago.getPreference.mockResolvedValue({
+        id: 'pref-vieja',
+        initPoint: 'x',
+        sandboxInitPoint: 'x',
+        externalReference: APPOINTMENT,
+        expiresAt: new Date(NOW.getTime() + 30 * 1000),
+      });
+      mercadopago.expirePreference.mockRejectedValue(new Error('timeout'));
+
+      await expect(
+        service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW),
+      ).rejects.toThrow('timeout');
+      expect(mercadopago.createPreference).not.toHaveBeenCalled();
     });
 
     it('si MercadoPago ya no conoce la guardada (404) crea otra', async () => {
@@ -314,7 +520,10 @@ describe('AppointmentPaymentService', () => {
             appointment_id: APPOINTMENT,
             status: { notIn: ['APROBADO', 'REEMBOLSADO'] },
           },
-          update: { mercadopago_preference_id: 'pref-1', status: 'PENDIENTE' },
+          update: expect.objectContaining({
+            mercadopago_preference_id: 'pref-1',
+            status: 'PENDIENTE',
+          }),
         }),
       );
     });

@@ -1,11 +1,13 @@
 import { plainToInstance, Transform } from 'class-transformer';
 import {
   IsIn,
+  IsISO8601,
   IsOptional,
   IsString,
   IsUrl,
   Matches,
   MinLength,
+  ValidateIf,
   validateSync,
 } from 'class-validator';
 
@@ -26,6 +28,16 @@ const EmptyAsUndefined = (): PropertyDecorator =>
   Transform(({ value }: { value: unknown }) =>
     value === '' ? undefined : value,
   );
+
+/**
+ * En producción algunas variables dejan de ser opcionales (ENG-230): un valor
+ * por default que en local es cómodo —la web en `localhost`, la barrera legal
+ * apagada, el modo de MercadoPago deducido del token— en producción es una falla
+ * silenciosa. Ahí se exige que estén declaradas, y el arranque falla diciendo
+ * cuál falta.
+ */
+const isProduction = (env: EnvironmentVariables): boolean =>
+  env.NODE_ENV === 'production';
 
 class EnvironmentVariables {
   @IsString()
@@ -49,6 +61,25 @@ class EnvironmentVariables {
   @IsOptional()
   @IsIn(['development', 'test', 'production'])
   NODE_ENV?: string;
+
+  // URL de la web (ENG-230). La usan CORS, los links de los mails (recuperar la
+  // contraseña, confirmar el email, avisos de turnos) y la vuelta del checkout de
+  // MercadoPago. Obligatoria en producción: sin ella todo eso apuntaba a
+  // `localhost:5173` sin ningún error. Fuera de producción, si falta, se usa
+  // `localhost:5173` (ver `config/web-origin.ts`). Una sola URL, sin lista.
+  @EmptyAsUndefined()
+  @ValidateIf(
+    (env: EnvironmentVariables) =>
+      isProduction(env) || env.WEB_ORIGIN !== undefined,
+  )
+  @IsUrl(
+    { require_tld: false, require_protocol: true },
+    {
+      message:
+        'WEB_ORIGIN tiene que ser la URL de la web (una sola, con https://). Es obligatoria en producción.',
+    },
+  )
+  WEB_ORIGIN?: string;
 
   // Monitoreo de errores (ENG-83). Opcional a propósito: sin DSN el SDK queda
   // inactivo, y así local y CI corren sin configuración extra ni eventos de
@@ -178,9 +209,19 @@ class EnvironmentVariables {
   // Hace falta con credenciales de un usuario de prueba, que son `APP_USR-`
   // igual que las productivas: ahí el prefijo no distingue nada. Ver
   // `MercadoPagoService.isSandbox`.
+  //
+  // En producción, si hay token, es obligatoria (ENG-230): cobrar de verdad o de
+  // mentira no puede depender de una inferencia.
   @EmptyAsUndefined()
-  @IsOptional()
-  @IsIn(['true', 'false'])
+  @ValidateIf(
+    (env: EnvironmentVariables) =>
+      env.MERCADOPAGO_SANDBOX !== undefined ||
+      (isProduction(env) && env.MERCADOPAGO_ACCESS_TOKEN !== undefined),
+  )
+  @IsIn(['true', 'false'], {
+    message:
+      'MERCADOPAGO_SANDBOX tiene que ser true (sandbox) o false (cobros reales). Con MERCADOPAGO_ACCESS_TOKEN cargado, es obligatoria en producción.',
+  })
   MERCADOPAGO_SANDBOX?: string;
 
   // Exige la aceptación de los textos legales en toda ruta autenticada y en el
@@ -188,10 +229,78 @@ class EnvironmentVariables {
   // antes que la web, y entre los dos deploys exigirla rompería el registro y
   // dejaría 403 a todos los usuarios existentes. Se prende cuando la web y el
   // build mobile ya están publicados — ver `docs/security/legal-enforcement.md`.
+  //
+  // En producción es obligatoria (ENG-230): exigir o no la aceptación de los
+  // términos es una decisión, y tiene que estar escrita en Render en vez de
+  // quedar apagada porque nadie cargó la variable.
+  @EmptyAsUndefined()
+  @ValidateIf(
+    (env: EnvironmentVariables) =>
+      isProduction(env) || env.LEGAL_ENFORCEMENT !== undefined,
+  )
+  @IsIn(['true', 'false'], {
+    message:
+      'LEGAL_ENFORCEMENT tiene que ser true o false. Es obligatoria en producción.',
+  })
+  LEGAL_ENFORCEMENT?: string;
+
+  // ENG-209 (ADR-019): app de la plataforma en MercadoPago, para que cada
+  // profesional vincule su cuenta por OAuth. Opcionales: sin las tres, la
+  // vinculación contesta 503 y el resto anda igual. La Redirect URL tiene que ser
+  // EXACTAMENTE la configurada en la app de MercadoPago y apuntar a
+  // `/payments/mercadopago/oauth/callback` de este backend.
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsString()
+  MERCADOPAGO_CLIENT_ID?: string;
+
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsString()
+  MERCADOPAGO_CLIENT_SECRET?: string;
+
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsUrl({ require_tld: false, require_protocol: true, protocols: ['https'] })
+  MERCADOPAGO_OAUTH_REDIRECT_URI?: string;
+
+  /**
+   * ENG-210: cobrar con split (token del profesional + `marketplace_fee`).
+   * Apagado por default; con `true`, quien no vinculó su cuenta sale del catálogo.
+   */
   @EmptyAsUndefined()
   @IsOptional()
   @IsIn(['true', 'false'])
-  LEGAL_ENFORCEMENT?: string;
+  PAYMENTS_SPLIT_ENABLED?: 'true' | 'false';
+
+  /**
+   * ENG-210: prueba piloto. IDs de profesionales separados por coma que cobran
+   * con split aunque `PAYMENTS_SPLIT_ENABLED` esté apagado. No filtra el catálogo.
+   */
+  @EmptyAsUndefined()
+  @IsOptional()
+  @Matches(/^[0-9a-f,\s-]+$/i, {
+    message:
+      'PAYMENTS_SPLIT_PILOT_PROFESSIONALS: IDs de profesionales separados por coma',
+  })
+  PAYMENTS_SPLIT_PILOT_PROFESSIONALS?: string;
+
+  /**
+   * ENG-255: fecha en que se va a prender el split (ISO 8601, p. ej.
+   * `2027-01-15` o `2027-01-15T00:00:00-03:00`). Solo anuncia: la web muestra
+   * el aviso y el job `notify-split-activation` les escribe a los que no
+   * vincularon su cuenta. No prende nada; eso sigue siendo `PAYMENTS_SPLIT_ENABLED`.
+   */
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsISO8601(
+    { strict: true },
+    {
+      message:
+        'PAYMENTS_SPLIT_STARTS_AT debe ser una fecha ISO 8601 (p. ej. 2027-01-15).',
+    },
+  )
+  PAYMENTS_SPLIT_STARTS_AT?: string;
 
   // Claves maestras del cifrado del contenido clínico (ENG-216, ADR-020):
   // `k1:<base64 de 32 bytes>`, y para rotar `k1:<...>,k2:<...>` (la última es la

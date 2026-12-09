@@ -3,6 +3,7 @@ import { MANUAL_CLOSE_HOURS_AFTER } from '../appointments/manual-close';
 import { UNPAID_HOLD_MS } from '../appointments/unpaid-hold';
 import { PLATFORM_CURRENCY } from '../common/currency';
 import { LEGAL_VERSION } from '../legal/legal';
+import { isSplitEnabled, splitStartsAt } from '../payments/split-rules';
 import { CODE_TTL_MS, SESSION_TTL_MS } from '../medipass/medipass.config';
 import {
   MAX_FULL_REFUND_HOURS,
@@ -54,6 +55,26 @@ export interface PublicConfig {
     /** Cuántos minutos dura un acceso de emergencia. */
     sessionMinutes: number;
   };
+  /**
+   * ENG-210 / ENG-212 — Comisión de la plataforma (ADR-019 §2), en %. La paga
+   * el profesional: el paciente paga el precio publicado. Sale de
+   * `platform_settings`, no de una constante.
+   */
+  commission: {
+    firstConsultationPercent: number;
+    followUpPercent: number;
+    /** Quién paga la comisión: el paciente paga siempre el precio publicado. */
+    paidBy: 'PROFESIONAL';
+  };
+  /**
+   * ENG-255 (ADR-019 §9) — El cobro con split. Con `enabled`, el profesional sin
+   * cuenta de MercadoPago vinculada no aparece en el catálogo; `startsAt` es la
+   * fecha anunciada para prenderlo (ISO), o `null` si no hay ninguna.
+   */
+  paymentsSplit: {
+    enabled: boolean;
+    startsAt: string | null;
+  };
   cancellationPolicy: {
     /** Tope de horas de anticipación configurables. */
     maxHours: number;
@@ -66,7 +87,26 @@ export interface PublicConfig {
 
 const MINUTE_MS = 60_000;
 
-export const PUBLIC_CONFIG: Readonly<PublicConfig> = Object.freeze({
+/**
+ * ENG-255: el split, tal como lo leen el catálogo y la reserva
+ * (`isSplitEnabled`), más la fecha anunciada. Sale del entorno al pedirlo.
+ */
+export function paymentsSplitConfig(
+  env: NodeJS.ProcessEnv = process.env,
+): PublicConfig['paymentsSplit'] {
+  return {
+    enabled: isSplitEnabled(env),
+    startsAt: splitStartsAt(env.PAYMENTS_SPLIT_STARTS_AT),
+  };
+}
+
+/**
+ * Lo que sale de constantes del código. La comisión y el split se suman al
+ * pedirla.
+ */
+export const PUBLIC_CONFIG: Readonly<
+  Omit<PublicConfig, 'commission' | 'paymentsSplit'>
+> = Object.freeze({
   currency: PLATFORM_CURRENCY,
   legalVersion: LEGAL_VERSION,
   booking: {

@@ -3,6 +3,7 @@ import { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import { PayloadTooLargeFilter } from './common/filters/payload-too-large.filter';
 import { securityHeaders } from './common/http/security-headers';
+import { webOrigin } from './config/web-origin';
 
 /**
  * Cableado HTTP de la app (proxy, headers, CORS, pipes y filtros). Vive acá y
@@ -24,7 +25,7 @@ export function configureApp(app: NestExpressApplication): void {
   app.use(securityHeaders());
   app.use(cookieParser());
   app.enableCors({
-    origin: process.env.WEB_ORIGIN ?? 'http://localhost:5173',
+    origin: webOrigin(),
     credentials: true, // permite enviar/recibir la cookie de sesión httpOnly
   });
   app.useGlobalPipes(

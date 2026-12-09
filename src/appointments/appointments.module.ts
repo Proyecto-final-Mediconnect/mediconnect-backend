@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { CommissionModule } from '../commission/commission.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { ProfessionalsModule } from '../professionals/professionals.module';
@@ -16,6 +17,7 @@ import { UnpaidReleaseService } from './unpaid-release.service';
   // no hay ciclo. VideoModule, por DailyService: al finalizar a mano se borra la
   // sala (VideoModule no importa este módulo).
   imports: [
+    CommissionModule,
     PaymentsModule,
     NotificationsModule,
     ProfessionalsModule,

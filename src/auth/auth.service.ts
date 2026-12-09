@@ -16,6 +16,7 @@ import { LoginDto } from './dto/login.dto';
 import { RegisterPatientDto } from './dto/register-patient.dto';
 import { RegisterProfessionalDto } from './dto/register-professional.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { webOrigin } from '../config/web-origin';
 
 /** Respuesta genérica: idéntica exista o no la cuenta (no revela si el email
  *  ya está registrado — criterio de seguridad de ENG-42). */
@@ -36,14 +37,6 @@ const INVALID_RECOVERY_LINK_MESSAGE =
 export const RECOVERY_LINK_CONSUMED_CODE = 'RECOVERY_LINK_CONSUMED';
 
 const NEW_LINK_HINT = 'Por seguridad, este enlace ya no sirve: pedí uno nuevo.';
-
-/** La web, sin la barra final. */
-function webOrigin(): string {
-  return (process.env.WEB_ORIGIN ?? 'http://localhost:5173').replace(
-    /\/+$/,
-    '',
-  );
-}
 
 /** Adónde lleva el enlace del mail de recuperación. El template de Supabase
  *  arma `{{ .RedirectTo }}?token_hash=…&type=recovery` sobre esta URL, que

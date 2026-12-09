@@ -2,12 +2,13 @@ import { createHmac } from 'node:crypto';
 import * as Sentry from '@sentry/nestjs';
 import { Prisma } from '../../generated/prisma/client';
 import { buildManifest } from './mercadopago-signature';
-import { HttpStatus } from '@nestjs/common';
+import { HttpStatus, ServiceUnavailableException } from '@nestjs/common';
 import {
   MercadoPagoApiError,
   type MercadoPagoPayment,
 } from './mercadopago.service';
 import {
+  breakdownOf,
   IncomingWebhook,
   PaymentWebhookService,
 } from './payment-webhook.service';
@@ -50,6 +51,9 @@ function mpPayment(
     externalReference: APPOINTMENT_ID,
     paymentMethodId: 'visa',
     approvedAt: '2026-10-01T14:59:00Z',
+    mercadopagoFee: null,
+    moneyReleaseDate: null,
+    collectorId: null,
     ...overrides,
   };
 }
@@ -62,21 +66,79 @@ const PAYMENT_ROW = {
   status: 'PENDIENTE',
 };
 
+describe('breakdownOf (ENG-210)', () => {
+  const MP = {
+    mercadopagoFee: 980.55,
+    moneyReleaseDate: '2026-10-15T12:00:00.000-03:00',
+    collectorId: '555',
+  };
+
+  it('test_should_store_fee_release_and_net_given_payment_with_commission', () => {
+    const data = breakdownOf(
+      {
+        amount: new Prisma.Decimal('15000.00'),
+        commission_percent: new Prisma.Decimal(10),
+      },
+      MP,
+    );
+
+    expect(data.mercadopago_fee).toBe(980.55);
+    expect(data.money_release_date).toEqual(
+      new Date('2026-10-15T15:00:00.000Z'),
+    );
+    expect(data.collector_id).toBe('555');
+    expect(data.commission_amount).toEqual(new Prisma.Decimal('1500'));
+    // 15000 − 1500 − 980,55
+    expect(data.net_amount).toEqual(new Prisma.Decimal('12519.45'));
+  });
+
+  it('test_should_not_compute_net_given_legacy_payment_without_commission', () => {
+    const data = breakdownOf(
+      { amount: new Prisma.Decimal('15000.00'), commission_percent: null },
+      MP,
+    );
+
+    expect(data.mercadopago_fee).toBe(980.55);
+    expect(data).not.toHaveProperty('net_amount');
+    expect(data).not.toHaveProperty('commission_amount');
+  });
+
+  it('test_should_leave_net_null_given_mp_without_fee_details', () => {
+    const data = breakdownOf(
+      {
+        amount: new Prisma.Decimal('15000.00'),
+        commission_percent: new Prisma.Decimal(5),
+      },
+      { mercadopagoFee: null, moneyReleaseDate: null, collectorId: null },
+    );
+
+    expect(data.commission_amount).toEqual(new Prisma.Decimal('750'));
+    expect(data.net_amount).toBeNull();
+    expect(data.money_release_date).toBeNull();
+  });
+});
+
 describe('PaymentWebhookService', () => {
   let prisma: {
-    payment: { findUnique: jest.Mock; updateMany: jest.Mock };
+    payment: {
+      findUnique: jest.Mock;
+      updateMany: jest.Mock;
+      update: jest.Mock;
+    };
     refund: { create: jest.Mock; findFirst: jest.Mock };
-    appointment: { updateMany: jest.Mock };
+    appointment: { updateMany: jest.Mock; findUniqueOrThrow: jest.Mock };
     paymentWebhookEvent: { create: jest.Mock; update: jest.Mock };
     $transaction: jest.Mock;
   };
   let mercadopago: { getPayment: jest.Mock };
+  let accounts: { getAccessToken: jest.Mock; tokenForPayment: jest.Mock };
   let notifications: { sendConfirmation: jest.Mock };
   let inApp: {
     notifyProfessional: jest.Mock;
     notifyPatientPaymentApproved: jest.Mock;
   };
   let refunds: { refundUnappliedPayment: jest.Mock };
+  let debts: { applyRecovery: jest.Mock };
   let service: PaymentWebhookService;
 
   beforeEach(() => {
@@ -84,12 +146,18 @@ describe('PaymentWebhookService', () => {
       payment: {
         findUnique: jest.fn().mockResolvedValue(PAYMENT_ROW),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        update: jest.fn().mockResolvedValue({}),
       },
       refund: {
         create: jest.fn().mockResolvedValue({ id: 'ref-1' }),
         findFirst: jest.fn().mockResolvedValue(null),
       },
-      appointment: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      appointment: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: jest
+          .fn()
+          .mockResolvedValue({ professional_id: 'pro-1' }),
+      },
       paymentWebhookEvent: {
         create: jest.fn().mockResolvedValue({ id: 'evt-1' }),
         update: jest.fn().mockResolvedValue({}),
@@ -100,6 +168,10 @@ describe('PaymentWebhookService', () => {
       fn(prisma),
     );
     mercadopago = { getPayment: jest.fn().mockResolvedValue(mpPayment()) };
+    accounts = {
+      getAccessToken: jest.fn().mockResolvedValue(undefined),
+      tokenForPayment: jest.fn().mockResolvedValue(undefined),
+    };
     notifications = {
       sendConfirmation: jest.fn().mockResolvedValue(undefined),
     };
@@ -110,12 +182,17 @@ describe('PaymentWebhookService', () => {
     refunds = {
       refundUnappliedPayment: jest.fn().mockResolvedValue('PROCESADO'),
     };
+    debts = {
+      applyRecovery: jest.fn().mockResolvedValue(new Prisma.Decimal(0)),
+    };
     service = new PaymentWebhookService(
       prisma as never,
       mercadopago as never,
       notifications as never,
       inApp as never,
       refunds as never,
+      debts as never,
+      accounts as never,
     );
   });
 
@@ -153,6 +230,34 @@ describe('PaymentWebhookService', () => {
     });
   });
 
+  describe('split (ENG-210)', () => {
+    const PRO = '22222222-2222-4222-8222-222222222222';
+
+    it('test_should_fetch_payment_with_professional_token_given_split_webhook', async () => {
+      accounts.getAccessToken.mockResolvedValue('TOKEN-PRO');
+
+      await expect(
+        service.handle(signed({ professionalId: PRO }), SECRET, NOW),
+      ).resolves.toBe('turno-confirmado');
+
+      expect(accounts.getAccessToken).toHaveBeenCalledWith(PRO, NOW);
+      expect(mercadopago.getPayment).toHaveBeenCalledWith(
+        MP_PAYMENT_ID,
+        'TOKEN-PRO',
+      );
+    });
+
+    it('test_should_ask_for_retry_given_split_webhook_without_valid_token', async () => {
+      // 5xx: MercadoPago reintenta. Con 200 se perdería el aviso de un pago real.
+      await expect(
+        service.handle(signed({ professionalId: PRO }), SECRET, NOW),
+      ).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+      expect(mercadopago.getPayment).not.toHaveBeenCalled();
+      expect(prisma.payment.updateMany).not.toHaveBeenCalled();
+    });
+  });
+
   it('firma inválida: no consulta a MercadoPago ni escribe en la base', async () => {
     const outcome = await service.handle(
       signed({ signatureHeader: `ts=${TS},v1=${'0'.repeat(64)}` }),
@@ -186,6 +291,66 @@ describe('PaymentWebhookService', () => {
       'ya-procesado',
     );
     expect(prisma.appointment.updateMany).not.toHaveBeenCalled();
+  });
+
+  describe('recupero de deuda del profesional (ENG-210, ADR-019 §5)', () => {
+    const withRecovery = {
+      ...PAYMENT_ROW,
+      commission_percent: new Prisma.Decimal(10),
+      debt_recovered_amount: new Prisma.Decimal(7500),
+    };
+
+    it('test_should_apply_planned_recovery_and_reduce_net_given_confirmed_payment', async () => {
+      prisma.payment.findUnique.mockResolvedValue(withRecovery);
+      mercadopago.getPayment.mockResolvedValue(
+        mpPayment({ mercadopagoFee: 900 }),
+      );
+      debts.applyRecovery.mockResolvedValue(new Prisma.Decimal(5000));
+
+      await expect(service.handle(signed(), SECRET, NOW)).resolves.toBe(
+        'turno-confirmado',
+      );
+
+      expect(debts.applyRecovery).toHaveBeenCalledWith(prisma, {
+        professionalId: 'pro-1',
+        paymentId: 'pay-1',
+        max: new Prisma.Decimal(7500),
+        now: NOW,
+      });
+      // Lo aplicado reemplaza a lo planificado, y el neto lo descuenta:
+      // 15000 − 1500 − 900 − 5000.
+      expect(prisma.payment.update).toHaveBeenCalledWith({
+        where: { id: 'pay-1' },
+        data: {
+          debt_recovered_amount: new Prisma.Decimal(5000),
+          net_amount: new Prisma.Decimal(7600),
+        },
+      });
+    });
+
+    it('test_should_not_recover_given_payment_on_inactive_appointment', async () => {
+      prisma.payment.findUnique.mockResolvedValue(withRecovery);
+      prisma.appointment.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(service.handle(signed(), SECRET, NOW)).resolves.toBe(
+        'turno-no-confirmable',
+      );
+
+      // Se devuelve entero: no salda nada, y lo planificado queda en 0.
+      expect(debts.applyRecovery).not.toHaveBeenCalled();
+      expect(prisma.payment.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ debt_recovered_amount: 0 }),
+        }),
+      );
+    });
+
+    it('test_should_not_touch_debts_given_no_planned_recovery', async () => {
+      await service.handle(signed(), SECRET, NOW);
+
+      expect(debts.applyRecovery).not.toHaveBeenCalled();
+      expect(prisma.payment.update).not.toHaveBeenCalled();
+    });
   });
 
   it('pago aprobado de un turno ya cancelado: no lo revive', async () => {

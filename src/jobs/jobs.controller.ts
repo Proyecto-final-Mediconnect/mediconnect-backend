@@ -19,9 +19,17 @@ import {
 } from '../payments/cancellation-refund.service';
 import { MediPassService } from '../medipass/medipass.service';
 import {
+  MercadoPagoAccountService,
+  type TokenRefreshSummary,
+} from '../payments/mercadopago-account.service';
+import {
   AppointmentNotificationsService,
   type SendSummary,
 } from '../notifications/appointment-notifications.service';
+import {
+  SplitActivationNoticesService,
+  type SplitActivationSummary,
+} from '../notifications/split-activation-notices.service';
 import { JobSecretGuard } from './job-secret.guard';
 import {
   type JobStatus,
@@ -52,6 +60,8 @@ export class JobsController {
     private readonly runner: JobRunnerService,
     private readonly professionalCancellation: ProfessionalCancellationService,
     private readonly refunds: CancellationRefundService,
+    private readonly paymentAccounts: MercadoPagoAccountService,
+    private readonly splitActivation: SplitActivationNoticesService,
   ) {}
 
   /**
@@ -132,6 +142,33 @@ export class JobsController {
   retryPendingRefunds(): Promise<RefundRetrySummary | SkippedRun> {
     return this.runner.run('retry-pending-refunds', () =>
       this.refunds.retryPending(),
+    );
+  }
+
+  /**
+   * ENG-209 (ADR-019, punto 3): renueva los tokens de MercadoPago de los
+   * profesionales que vencen en los próximos 30 días. Los que MercadoPago ya no
+   * acepta pasan a `REVOCADA`.
+   */
+  @Post('refresh-mercadopago-tokens')
+  @HttpCode(HttpStatus.OK)
+  refreshMercadoPagoTokens(): Promise<TokenRefreshSummary | SkippedRun> {
+    return this.runner.run('refresh-mercadopago-tokens', () =>
+      this.paymentAccounts.refreshExpiring(),
+    );
+  }
+
+  /**
+   * ENG-255 (ADR-019 §9): avisa por la campanita y por mail a los profesionales
+   * validados sin cuenta de MercadoPago vinculada desde cuándo la van a
+   * necesitar (`PAYMENTS_SPLIT_STARTS_AT`). Sin esa fecha no hace nada.
+   * Idempotente: un aviso por profesional y por fecha.
+   */
+  @Post('notify-split-activation')
+  @HttpCode(HttpStatus.OK)
+  notifySplitActivation(): Promise<SplitActivationSummary | SkippedRun> {
+    return this.runner.run('notify-split-activation', () =>
+      this.splitActivation.notifyUnlinkedProfessionals(),
     );
   }
 

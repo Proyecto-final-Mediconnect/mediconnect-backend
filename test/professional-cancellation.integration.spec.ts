@@ -10,6 +10,7 @@ import type { AppointmentPaymentService } from '../src/payments/appointment-paym
 import { CancellationRefundService } from '../src/payments/cancellation-refund.service';
 import type { MercadoPagoService } from '../src/payments/mercadopago.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import type { ProfessionalDebtsService } from '../src/professional-debts/professional-debts.service';
 import type { SupabaseService } from '../src/supabase/supabase.service';
 
 jest.mock('@sentry/nestjs', () => ({
@@ -176,6 +177,8 @@ describe('El profesional cancela un turno (integration, ENG-204)', () => {
       prisma as unknown as PrismaService,
       { refundPayment } as unknown as MercadoPagoService,
       { refundUpdated: jest.fn() } as unknown as PatientNoticesService,
+      { registerFromRefund: jest.fn() } as unknown as ProfessionalDebtsService,
+      { tokenForPayment: () => Promise.resolve(undefined) } as never,
     );
     service = new ProfessionalCancellationService(
       prisma as unknown as PrismaService,
@@ -346,6 +349,8 @@ describe('El profesional cancela un turno (integration, ENG-204)', () => {
       prisma as unknown as PrismaService,
       { refundPayment } as unknown as MercadoPagoService,
       { refundUpdated: jest.fn() } as unknown as PatientNoticesService,
+      { registerFromRefund: jest.fn() } as unknown as ProfessionalDebtsService,
+      { tokenForPayment: () => Promise.resolve(undefined) } as never,
     );
 
     await Promise.all([

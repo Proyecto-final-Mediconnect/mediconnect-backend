@@ -1,15 +1,23 @@
-import { Injectable, Logger } from '@nestjs/common';
+import {
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import * as Sentry from '@sentry/nestjs';
 import { Prisma, type Payment } from '../../generated/prisma/client';
+import { paymentBreakdown } from '../commission/commission';
 import { AppointmentNotificationsService } from '../notifications/appointment-notifications.service';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
+import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CancellationRefundService } from './cancellation-refund.service';
 import { verifyWebhookSignature } from './mercadopago-signature';
+import { MercadoPagoAccountService } from './mercadopago-account.service';
 import {
   MercadoPagoApiError,
   MercadoPagoPayment,
   MercadoPagoService,
+  tokenArg,
 } from './mercadopago.service';
 import {
   APPROVED_STATUS,
@@ -24,6 +32,11 @@ export interface IncomingWebhook {
   /** `payment`, `merchant_order`, ... Llega como `type` o, en IPN, `topic`. */
   topic: string | undefined;
   payload: unknown;
+  /**
+   * ENG-210: `?pro=` de la URL de notificación de un pago con split. El pago es
+   * del profesional, así que se le pregunta a MercadoPago con su token.
+   */
+  professionalId?: string;
 }
 
 /**
@@ -84,6 +97,8 @@ export class PaymentWebhookService {
     private readonly notifications: AppointmentNotificationsService,
     private readonly inApp: InAppNotificationsService,
     private readonly refunds: CancellationRefundService,
+    private readonly debts: ProfessionalDebtsService,
+    private readonly accounts: MercadoPagoAccountService,
   ) {}
 
   async handle(
@@ -138,9 +153,32 @@ export class PaymentWebhookService {
 
     // Si la API de MercadoPago falla, esto tira y el controller contesta 5xx:
     // es el único caso en el que queremos que MercadoPago reintente.
+    // Pago con split: con el token de la plataforma MercadoPago no lo encuentra.
+    // Si el profesional no tiene token (desvinculó entre el pago y el aviso, o
+    // falló la renovación), se tira para que el controller conteste 5xx y
+    // MercadoPago reintente: contestar 200 perdería el aviso de un pago real y
+    // el turno se liberaría sin reembolso. Queda en Sentry para soporte.
+    let token: string | undefined;
+    if (incoming.professionalId) {
+      token =
+        (await this.accounts.getAccessToken(incoming.professionalId, now)) ??
+        undefined;
+      if (!token) {
+        const message = `Webhook de un pago con split (payment_id=${mpPaymentId}) de un profesional sin token vigente (${incoming.professionalId}): se pide reintento.`;
+        this.logger.error(message);
+        Sentry.captureMessage(message, 'error');
+        throw new ServiceUnavailableException(
+          'El profesional del pago no tiene un token vigente.',
+        );
+      }
+    }
+
     let mpPayment: MercadoPagoPayment;
     try {
-      mpPayment = await this.mercadopago.getPayment(mpPaymentId);
+      mpPayment = await this.mercadopago.getPayment(
+        mpPaymentId,
+        ...tokenArg(token),
+      );
     } catch (error) {
       // 404: el pago no existe para nuestro token (credenciales de prueba
       // contra un pago real, o una notificación de otra cuenta). No es
@@ -289,6 +327,9 @@ export class PaymentWebhookService {
       return 'monto-no-coincide';
     }
 
+    const breakdown = breakdownOf(payment, mpPayment);
+    const plannedRecovery = payment.debt_recovered_amount;
+
     const outcome = await this.prisma.$transaction(async (tx) => {
       // RECHAZADO también es origen válido: un intento rechazado seguido de uno
       // aprobado sobre la misma preferencia.
@@ -301,6 +342,10 @@ export class PaymentWebhookService {
           confirmed_at: mpPayment.approvedAt
             ? new Date(mpPayment.approvedAt)
             : now,
+          ...breakdown,
+          // Lo planificado al crear el link se reemplaza por lo que se aplica
+          // de verdad, abajo, si el turno se confirma.
+          ...(plannedRecovery != null ? { debt_recovered_amount: 0 } : {}),
         },
       });
       if (paid.count === 0) {
@@ -349,6 +394,30 @@ export class PaymentWebhookService {
           },
         });
         return 'turno-no-confirmable' as const;
+      }
+
+      // ENG-210 (ADR-019 §5): se descuenta la deuda del profesional, hasta lo
+      // planificado al crear el link. Solo con el turno confirmado: un pago que
+      // se devuelve no salda nada.
+      if (plannedRecovery?.gt(0)) {
+        const { professional_id } = await tx.appointment.findUniqueOrThrow({
+          where: { id: payment.appointment_id },
+          select: { professional_id: true },
+        });
+        const recovered = await this.debts.applyRecovery(tx, {
+          professionalId: professional_id,
+          paymentId: payment.id,
+          max: plannedRecovery,
+          now,
+        });
+        const net = breakdown.net_amount as Prisma.Decimal | null | undefined;
+        await tx.payment.update({
+          where: { id: payment.id },
+          data: {
+            debt_recovered_amount: recovered,
+            ...(net ? { net_amount: net.minus(recovered) } : {}),
+          },
+        });
       }
       return 'turno-confirmado' as const;
     });
@@ -437,4 +506,36 @@ export class PaymentWebhookService {
     }
     return outcome;
   }
+}
+
+/**
+ * ENG-210 — Lo que informa MercadoPago al acreditar, para la conciliación
+ * (ADR-019 §7): costo del medio de pago, fecha de liberación, cuenta que cobró
+ * y el neto del profesional. Un pago anterior a la comisión (sin porcentaje) no
+ * tiene neto: queda marcado como tal.
+ */
+export function breakdownOf(
+  payment: Pick<Payment, 'amount' | 'commission_percent'>,
+  mpPayment: Pick<
+    MercadoPagoPayment,
+    'mercadopagoFee' | 'moneyReleaseDate' | 'collectorId'
+  >,
+): Prisma.PaymentUpdateManyMutationInput {
+  const data: Prisma.PaymentUpdateManyMutationInput = {
+    mercadopago_fee: mpPayment.mercadopagoFee,
+    money_release_date: mpPayment.moneyReleaseDate
+      ? new Date(mpPayment.moneyReleaseDate)
+      : null,
+    collector_id: mpPayment.collectorId,
+  };
+  if (payment.commission_percent != null) {
+    const breakdown = paymentBreakdown({
+      gross: payment.amount,
+      commissionPercent: payment.commission_percent,
+      mercadopagoFee: mpPayment.mercadopagoFee,
+    });
+    data.commission_amount = breakdown.commission;
+    data.net_amount = breakdown.net;
+  }
+  return data;
 }

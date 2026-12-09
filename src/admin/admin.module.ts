@@ -1,9 +1,11 @@
 import { Module } from '@nestjs/common';
+import { ProfessionalDebtsModule } from '../professional-debts/professional-debts.module';
 import { AuthModule } from '../auth/auth.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PaymentsModule } from '../payments/payments.module';
 import { ProfessionalsModule } from '../professionals/professionals.module';
 import { AdminController } from './admin.controller';
+import { AdminEarningsService } from './admin-earnings.service';
 import { AdminService } from './admin.service';
 import { PlatformStatsService } from './platform-stats.service';
 import { ProfessionalSuspensionService } from './professional-suspension.service';
@@ -16,11 +18,13 @@ import { ProfessionalSuspensionService } from './professional-suspension.service
     AuthModule,
     NotificationsModule,
     PaymentsModule,
+    ProfessionalDebtsModule,
     ProfessionalsModule,
   ],
   controllers: [AdminController],
   providers: [
     AdminService,
+    AdminEarningsService,
     ProfessionalSuspensionService,
     PlatformStatsService,
   ],

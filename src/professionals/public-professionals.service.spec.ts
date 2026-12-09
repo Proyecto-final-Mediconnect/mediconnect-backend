@@ -105,9 +105,23 @@ describe('PublicProfessionalsService', () => {
 
     expect(findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { profile_id: ID, status: 'VALIDADO' },
+        where: expect.objectContaining({ profile_id: ID, status: 'VALIDADO' }),
       }),
     );
+  });
+
+  it('test_should_exclude_professional_given_overdue_open_debt', async () => {
+    // ENG-210 (ADR-019 §5): con una deuda vencida sale del catálogo.
+    findFirst.mockResolvedValue(validatedRow);
+
+    await service.getPublicProfile(ID);
+
+    const { where } = findFirst.mock.calls[0][0] as {
+      where: { debts: unknown };
+    };
+    expect(where.debts).toEqual({
+      none: { status: 'ABIERTA', delist_at: { lte: expect.any(Date) } },
+    });
   });
 
   it('normaliza el precio Decimal a number y respeta null', async () => {

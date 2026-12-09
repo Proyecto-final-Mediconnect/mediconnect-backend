@@ -8,15 +8,22 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import type { Prisma } from '../../generated/prisma/client';
+import { paymentBreakdown } from '../commission/commission';
+import { CommissionService } from '../commission/commission.service';
+import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { holdExpiresAt } from '../appointments/unpaid-hold';
+import { MercadoPagoAccountService } from './mercadopago-account.service';
 import type { CheckoutOrigin } from './dto/create-checkout.dto';
 import {
   MercadoPagoApiError,
   MercadoPagoService,
   Preference,
+  tokenArg,
 } from './mercadopago.service';
+import { DEV_WEB_ORIGIN } from '../config/web-origin';
 
 /**
  * Cobro del turno con MercadoPago Checkout Pro (ENG-63).
@@ -145,6 +152,9 @@ export class AppointmentPaymentService {
     private readonly supabase: SupabaseService,
     private readonly mercadopago: MercadoPagoService,
     private readonly config: ConfigService,
+    private readonly commission: CommissionService,
+    private readonly debts: ProfessionalDebtsService,
+    private readonly accounts: MercadoPagoAccountService,
   ) {}
 
   /**
@@ -210,9 +220,48 @@ export class AppointmentPaymentService {
     const { amount, currency, professionalName } =
       await this.readChargeDetails(appointment);
 
+    // ENG-210: la comisión que se cobra en este pago (ADR-019 §2). Se revisa
+    // antes de crear la preferencia, que con el split la lleva como
+    // `marketplace_fee`, por si el paciente ya pagó otro turno con el mismo
+    // profesional desde que reservó.
+    const commissionPercent =
+      await this.commission.resolveForCheckout(appointment);
+    // ADR-019 §5: lo que se le descuenta de este cobro por deudas abiertas, con
+    // tope. Con el split se suma al `marketplace_fee`; se aplica al acreditar.
+    const debtRecovery = await this.debts.planRecovery(
+      appointment.professional_id,
+      amount,
+    );
+
+    // ENG-210 (ADR-019 §1): con el split, la preferencia se crea con el token
+    // del profesional y `marketplace_fee` = comisión + deuda que se recupera.
+    // Sin una cuenta vinculada que sirva, no se cobra: el pago no tendría adónde ir.
+    // En la prueba piloto (flag apagado), sin cuenta se cobra centralizado.
+    const splitRequired = this.accounts.isSplitEnabled();
+    const split =
+      splitRequired || this.accounts.isSplitPilot(appointment.professional_id)
+        ? await this.accounts.getCharger(appointment.professional_id, now)
+        : null;
+    if (splitRequired && !split) {
+      throw new ConflictException(
+        'Este profesional todavía no puede recibir pagos. Probá más tarde.',
+      );
+    }
+    const marketplaceFee = split
+      ? paymentBreakdown({ gross: amount, commissionPercent })
+          .commission.plus(debtRecovery)
+          .toDecimalPlaces(2)
+          .toNumber()
+      : undefined;
+
     const existing = await this.prisma.payment.findUnique({
       where: { appointment_id: appointment.id },
-      select: { id: true, status: true, mercadopago_preference_id: true },
+      select: {
+        id: true,
+        status: true,
+        model: true,
+        mercadopago_preference_id: true,
+      },
     });
 
     if (
@@ -224,11 +273,20 @@ export class AppointmentPaymentService {
       throw new ConflictException('Ese turno ya tiene un pago registrado.');
     }
 
-    const reusable = await this.reusablePreference(
-      existing?.mercadopago_preference_id ?? null,
-      appointment.id,
-      now,
-    );
+    // Una preferencia de otro modelo (se prendió el split entre dos intentos) o
+    // con otra comisión no se reutiliza: cobraría con el reparto viejo.
+    const sameModel =
+      (existing?.model ?? 'CENTRALIZADO') ===
+      (split ? 'SPLIT' : 'CENTRALIZADO');
+    const reusable = sameModel
+      ? await this.reusablePreference(
+          existing?.mercadopago_preference_id ?? null,
+          appointment.id,
+          now,
+          split?.accessToken,
+          marketplaceFee ?? null,
+        )
+      : null;
 
     // Se empezó a pagar desde la otra punta: la misma preferencia, pero que
     // vuelva adonde está el paciente ahora. Si tiene el checkout abierto en las
@@ -236,7 +294,24 @@ export class AppointmentPaymentService {
     // pestaña web podría terminar en `mediconnect://`); el estado igual sale
     // del webhook, no del retorno.
     if (reusable && reusable.backUrlSuccess !== backUrls.success) {
-      await this.mercadopago.updateBackUrls(reusable.id, backUrls);
+      await this.mercadopago.updateBackUrls(
+        reusable.id,
+        backUrls,
+        ...tokenArg(split?.accessToken),
+      );
+    }
+
+    // La preferencia anterior que no se reutiliza se vence antes de crear otra.
+    // Si quedara viva, el paciente podría pagarla desde otra pestaña con el
+    // reparto viejo, mientras la fila (modelo, comisión, deuda) ya es la de la
+    // nueva: la plata iría a una cuenta y el reembolso se pediría a otra.
+    if (!reusable && existing?.mercadopago_preference_id) {
+      await this.expireReplaced(
+        existing.mercadopago_preference_id,
+        existing.model,
+        split?.accessToken,
+        now,
+      );
     }
 
     const preference =
@@ -244,7 +319,11 @@ export class AppointmentPaymentService {
       (await this.mercadopago.createPreference({
         // EL contrato con ENG-64. No tocar sin cambiar el webhook.
         externalReference: appointment.id,
-        notificationUrl,
+        // Con el split, el webhook tiene que saber con qué token preguntar el
+        // pago: el del profesional. Va en la URL; la firma igual se verifica.
+        notificationUrl: split
+          ? withProfessional(notificationUrl, appointment.professional_id)
+          : notificationUrl,
         item: {
           title: `Consulta con ${professionalName}`,
           quantity: 1,
@@ -263,6 +342,8 @@ export class AppointmentPaymentService {
         // la misma fila y comparten clave, pero una vez vencida la anterior la
         // clave cambia y MercadoPago no devuelve la preferencia muerta.
         idempotencyKey: `${appointment.id}:${existing?.mercadopago_preference_id ?? 'inicial'}`,
+        accessToken: split?.accessToken,
+        marketplaceFee,
       }));
 
     const payment = await this.savePayment(
@@ -270,6 +351,9 @@ export class AppointmentPaymentService {
       amount,
       currency,
       preference.id,
+      commissionPercent,
+      debtRecovery,
+      split?.mpUserId ?? null,
     );
 
     const sandbox = this.mercadopago.isSandbox();
@@ -302,7 +386,7 @@ export class AppointmentPaymentService {
     try {
       const payment = await this.prisma.payment.findUnique({
         where: { appointment_id: appointmentId },
-        select: { status: true, mercadopago_preference_id: true },
+        select: { id: true, status: true, mercadopago_preference_id: true },
       });
 
       if (
@@ -316,6 +400,7 @@ export class AppointmentPaymentService {
       await this.mercadopago.expirePreference(
         payment.mercadopago_preference_id,
         now,
+        ...tokenArg(await this.accounts.tokenForPayment(payment.id)),
       );
     } catch (err) {
       this.logger.error(
@@ -402,10 +487,43 @@ export class AppointmentPaymentService {
    * rotar credenciales) también es "crear otra". Cualquier otro error se
    * propaga: si MercadoPago no contesta un GET, tampoco va a contestar el POST.
    */
+  /**
+   * Vence la preferencia que se reemplaza. Una de split solo se puede vencer
+   * con el token del profesional: si ahora no lo hay, no se crea otra (habría
+   * dos cobrables a la vez). Un 404 es que MercadoPago ya no la conoce.
+   */
+  private async expireReplaced(
+    preferenceId: string,
+    model: string | null,
+    splitToken: string | undefined,
+    now: Date,
+  ): Promise<void> {
+    const token = model === 'SPLIT' ? splitToken : undefined;
+    if (model === 'SPLIT' && !token) {
+      throw new ConflictException(
+        'No pudimos preparar el pago de este turno. Probá de nuevo en unos minutos.',
+      );
+    }
+    try {
+      await this.mercadopago.expirePreference(
+        preferenceId,
+        now,
+        ...tokenArg(token),
+      );
+    } catch (err) {
+      if (err instanceof MercadoPagoApiError && err.providerStatus === 404) {
+        return;
+      }
+      throw err;
+    }
+  }
+
   private async reusablePreference(
     preferenceId: string | null,
     appointmentId: string,
     now: Date,
+    accessToken: string | undefined,
+    marketplaceFee: number | null,
   ): Promise<Preference | null> {
     if (!preferenceId) {
       return null;
@@ -413,7 +531,10 @@ export class AppointmentPaymentService {
 
     let preference: Preference;
     try {
-      preference = await this.mercadopago.getPreference(preferenceId);
+      preference = await this.mercadopago.getPreference(
+        preferenceId,
+        ...tokenArg(accessToken),
+      );
     } catch (err) {
       if (err instanceof MercadoPagoApiError && err.providerStatus === 404) {
         return null;
@@ -425,7 +546,9 @@ export class AppointmentPaymentService {
       preference.expiresAt !== null &&
       preference.expiresAt.getTime() - now.getTime() >= REUSE_MIN_REMAINING_MS;
 
-    return vigente && preference.externalReference === appointmentId
+    return vigente &&
+      preference.externalReference === appointmentId &&
+      (preference.marketplaceFee ?? null) === marketplaceFee
       ? preference
       : null;
   }
@@ -450,7 +573,16 @@ export class AppointmentPaymentService {
     amount: number,
     currency: string,
     preferenceId: string,
+    commissionPercent: Prisma.Decimal,
+    debtRecovery: Prisma.Decimal,
+    /** ENG-210: `user_id` de MercadoPago del profesional si cobra con split. */
+    splitCollectorId: string | null,
   ): Promise<{ status: string; amount: unknown; currency: string }> {
+    const model = splitCollectorId ? 'SPLIT' : 'CENTRALIZADO';
+    const { commission } = paymentBreakdown({
+      gross: amount,
+      commissionPercent,
+    });
     try {
       return await this.prisma.payment.upsert({
         where: {
@@ -463,10 +595,20 @@ export class AppointmentPaymentService {
           currency,
           status: 'PENDIENTE',
           mercadopago_preference_id: preferenceId,
+          commission_percent: commissionPercent,
+          commission_amount: commission,
+          debt_recovered_amount: debtRecovery,
+          model,
+          collector_id: splitCollectorId,
         },
         update: {
           mercadopago_preference_id: preferenceId,
           status: 'PENDIENTE',
+          commission_percent: commissionPercent,
+          commission_amount: commission,
+          debt_recovered_amount: debtRecovery,
+          model,
+          collector_id: splitCollectorId,
         },
         select: { status: true, amount: true, currency: true },
       });
@@ -617,7 +759,7 @@ export class AppointmentPaymentService {
       // Una lista separada por comas puede parsear como un host raro: se
       // rechaza antes de que `URL` la acepte.
       if (configured?.includes(',')) throw new Error('lista');
-      web = new URL(configured ?? 'http://localhost:5173').origin;
+      web = new URL(configured ?? DEV_WEB_ORIGIN).origin;
     } catch {
       this.logger.error(
         `Cobro deshabilitado: WEB_ORIGIN no es una URL única (${configured}).`,
@@ -632,4 +774,14 @@ export class AppointmentPaymentService {
       pending: `${base}?resultado=pendiente`,
     };
   }
+}
+
+/** ENG-210: la URL del webhook con el profesional que cobra (`?pro=`). */
+function withProfessional(
+  notificationUrl: string,
+  professionalId: string,
+): string {
+  const url = new URL(notificationUrl);
+  url.searchParams.set('pro', professionalId);
+  return url.toString();
 }

@@ -51,6 +51,8 @@ export interface Preference {
   /** Adónde vuelve el navegador al aprobarse el pago. Sirve para saber si una
    *  preferencia que se va a reutilizar vuelve a la web o a la app (ENG-172). */
   backUrlSuccess: string | null;
+  /** ENG-210: la parte de la plataforma en un pago con split. `null` sin split. */
+  marketplaceFee: number | null;
 }
 
 /**
@@ -77,6 +79,15 @@ export interface MercadoPagoPayment {
   paymentMethodId: string | null;
   /** Momento de la aprobación, ISO-8601. `null` mientras no esté aprobado. */
   approvedAt: string | null;
+  /**
+   * Costo del medio de pago (`fee_details` de tipo `mercadopago_fee`), para el
+   * desglose de ENG-210. `null` si MercadoPago no lo informó.
+   */
+  mercadopagoFee: number | null;
+  /** Cuándo se libera el dinero, ISO-8601. `null` si no lo informó. */
+  moneyReleaseDate: string | null;
+  /** `user_id` de la cuenta que cobró. */
+  collectorId: string | null;
 }
 
 /** Reembolso tal como lo reporta MercadoPago (ENG-65). */
@@ -103,6 +114,7 @@ interface PreferenceResponse {
   expires?: boolean;
   expiration_date_to?: string | null;
   back_urls?: { success?: string };
+  marketplace_fee?: number | null;
 }
 
 /**
@@ -127,6 +139,20 @@ export function toMercadoPagoDate(date: Date): string {
   return local.toISOString().replace('Z', '-03:00');
 }
 
+/**
+ * Suma de los cargos de MercadoPago del pago. `fee_details` también trae la
+ * comisión de la plataforma (`application_fee`) cuando hay split: esa no cuenta
+ * acá, se calcula con el porcentaje congelado.
+ */
+export function mercadopagoFeeOf(
+  feeDetails: { type: string; amount: number }[] | null | undefined,
+): number | null {
+  if (!feeDetails) return null;
+  const fees = feeDetails.filter((f) => f.type === 'mercadopago_fee');
+  if (fees.length === 0) return null;
+  return Math.round(fees.reduce((sum, f) => sum + f.amount, 0) * 100) / 100;
+}
+
 /** Respuesta de `GET /v1/payments/:id`. Solo se tipa lo que se usa. */
 interface PaymentResponse {
   id: number | string;
@@ -137,6 +163,9 @@ interface PaymentResponse {
   external_reference?: string | null;
   payment_method_id?: string | null;
   date_approved?: string | null;
+  fee_details?: { type: string; amount: number }[] | null;
+  money_release_date?: string | null;
+  collector_id?: number | string | null;
 }
 
 @Injectable()
@@ -216,6 +245,10 @@ export class MercadoPagoService {
      *  la defensa principal contra preferencias duplicadas es reutilizar la
      *  guardada (ver `AppointmentPaymentService`). */
     idempotencyKey?: string;
+    /** ENG-210 (split, ADR-019): el token del profesional que cobra. */
+    accessToken?: string;
+    /** ENG-210 (split): lo que se queda la plataforma (comisión + deuda). */
+    marketplaceFee?: number;
   }): Promise<Preference> {
     this.assertConfigured();
 
@@ -251,8 +284,12 @@ export class MercadoPagoService {
         payment_methods: {
           excluded_payment_types: EXCLUDED_PAYMENT_TYPES.map((id) => ({ id })),
         },
+        ...(params.marketplaceFee !== undefined && {
+          marketplace_fee: params.marketplaceFee,
+        }),
       },
       params.idempotencyKey,
+      params.accessToken,
     );
 
     return this.toPreference(body, params.externalReference);
@@ -264,12 +301,18 @@ export class MercadoPagoService {
    * Una preferencia nueva por cada click deja vivas las anteriores, y cualquiera
    * de ellas se puede pagar desde una pestaña que quedó abierta.
    */
-  async getPreference(preferenceId: string): Promise<Preference> {
+  async getPreference(
+    preferenceId: string,
+    accessToken?: string,
+  ): Promise<Preference> {
     this.assertConfigured();
 
     const body = await this.request<PreferenceResponse>(
       'GET',
       `/checkout/preferences/${encodeURIComponent(preferenceId)}`,
+      undefined,
+      undefined,
+      accessToken,
     );
 
     return this.toPreference(body, body.external_reference ?? '');
@@ -286,6 +329,7 @@ export class MercadoPagoService {
   async updateBackUrls(
     preferenceId: string,
     backUrls: { success: string; failure: string; pending: string },
+    accessToken?: string,
   ): Promise<void> {
     this.assertConfigured();
 
@@ -293,6 +337,8 @@ export class MercadoPagoService {
       'PUT',
       `/checkout/preferences/${encodeURIComponent(preferenceId)}`,
       { back_urls: backUrls },
+      undefined,
+      accessToken,
     );
   }
 
@@ -301,13 +347,19 @@ export class MercadoPagoService {
    * ella. Se usa al cancelar el turno, para que el link que el paciente dejó
    * abierto no cobre un turno que ya no existe.
    */
-  async expirePreference(preferenceId: string, now: Date): Promise<void> {
+  async expirePreference(
+    preferenceId: string,
+    now: Date,
+    accessToken?: string,
+  ): Promise<void> {
     this.assertConfigured();
 
     await this.request(
       'PUT',
       `/checkout/preferences/${encodeURIComponent(preferenceId)}`,
       { expires: true, expiration_date_to: toMercadoPagoDate(now) },
+      undefined,
+      accessToken,
     );
   }
 
@@ -325,6 +377,7 @@ export class MercadoPagoService {
           ? new Date(body.expiration_date_to)
           : null,
       backUrlSuccess: body.back_urls?.success || null,
+      marketplaceFee: body.marketplace_fee || null,
     };
   }
 
@@ -335,12 +388,18 @@ export class MercadoPagoService {
    * que sea confiable**: el body no entra en la firma. Así que el flujo es
    * siempre verificar la firma, quedarse con el id, y volver a preguntar acá.
    */
-  async getPayment(paymentId: string): Promise<MercadoPagoPayment> {
+  async getPayment(
+    paymentId: string,
+    accessToken?: string,
+  ): Promise<MercadoPagoPayment> {
     this.assertConfigured();
 
     const body = await this.request<PaymentResponse>(
       'GET',
       `/v1/payments/${encodeURIComponent(paymentId)}`,
+      undefined,
+      undefined,
+      accessToken,
     );
 
     return {
@@ -352,6 +411,9 @@ export class MercadoPagoService {
       externalReference: body.external_reference ?? null,
       paymentMethodId: body.payment_method_id ?? null,
       approvedAt: body.date_approved ?? null,
+      mercadopagoFee: mercadopagoFeeOf(body.fee_details),
+      moneyReleaseDate: body.money_release_date ?? null,
+      collectorId: body.collector_id == null ? null : String(body.collector_id),
     };
   }
 
@@ -368,6 +430,7 @@ export class MercadoPagoService {
     paymentId: string,
     amount: number,
     idempotencyKey: string,
+    accessToken?: string,
   ): Promise<MercadoPagoRefund> {
     this.assertConfigured();
 
@@ -376,6 +439,7 @@ export class MercadoPagoService {
       `/v1/payments/${encodeURIComponent(paymentId)}/refunds`,
       { amount },
       idempotencyKey,
+      accessToken,
     );
 
     return { id: String(body.id), status: body.status, amount: body.amount };
@@ -389,11 +453,15 @@ export class MercadoPagoService {
   async getRefund(
     paymentId: string,
     refundId: string,
+    accessToken?: string,
   ): Promise<MercadoPagoRefund> {
     this.assertConfigured();
     const body = await this.request<RefundResponse>(
       'GET',
       `/v1/payments/${encodeURIComponent(paymentId)}/refunds/${encodeURIComponent(refundId)}`,
+      undefined,
+      undefined,
+      accessToken,
     );
     return { id: String(body.id), status: body.status, amount: body.amount };
   }
@@ -404,11 +472,17 @@ export class MercadoPagoService {
    * MercadoPago ya lo hizo: así un reintento nunca devuelve dos veces, aunque la
    * clave de idempotencia ya haya vencido.
    */
-  async listRefunds(paymentId: string): Promise<MercadoPagoRefund[]> {
+  async listRefunds(
+    paymentId: string,
+    accessToken?: string,
+  ): Promise<MercadoPagoRefund[]> {
     this.assertConfigured();
     const body = await this.request<RefundResponse[]>(
       'GET',
       `/v1/payments/${encodeURIComponent(paymentId)}/refunds`,
+      undefined,
+      undefined,
+      accessToken,
     );
     return (body ?? []).map((r) => ({
       id: String(r.id),
@@ -430,10 +504,12 @@ export class MercadoPagoService {
     path: string,
     body?: unknown,
     idempotencyKey?: string,
+    /** ENG-210: el token del profesional en un pago con split (ADR-019). */
+    tokenOverride?: string,
   ): Promise<T> {
-    const accessToken = this.config.getOrThrow<string>(
-      'MERCADOPAGO_ACCESS_TOKEN',
-    );
+    const accessToken =
+      tokenOverride ??
+      this.config.getOrThrow<string>('MERCADOPAGO_ACCESS_TOKEN');
     const baseUrl =
       this.config.get<string>('MERCADOPAGO_API_URL') ?? MERCADOPAGO_API_URL;
 
@@ -516,4 +592,12 @@ export class MercadoPagoApiError extends HttpException {
     super(message, exposedStatus);
     this.name = 'MercadoPagoApiError';
   }
+}
+
+/**
+ * ENG-210: el token del profesional como argumento extra, solo si hay uno. Un
+ * pago centralizado sigue llamando igual que antes, con el token de la plataforma.
+ */
+export function tokenArg(token: string | undefined | null): [] | [string] {
+  return token ? [token] : [];
 }

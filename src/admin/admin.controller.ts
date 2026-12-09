@@ -2,19 +2,27 @@ import {
   Body,
   Controller,
   Get,
+  Post,
   Param,
   ParseUUIDPipe,
   Patch,
   Query,
   Req,
+  Res,
+  StreamableFile,
   UseGuards,
 } from '@nestjs/common';
-import type { Request } from 'express';
+import type { Request, Response } from 'express';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { requireAuth } from '../common/http/require-auth';
+import { XLSX_CONTENT_TYPE } from '../common/excel/excel';
 import { PeriodQueryDto } from '../common/time/period.dto';
+import {
+  AdminEarningsService,
+  type AdminEarningsView,
+} from './admin-earnings.service';
 import {
   AdminService,
   type AdminProfessionalDetail,
@@ -34,6 +42,8 @@ import {
   ProfessionalSuspensionService,
   type SuspensionImpact,
 } from './professional-suspension.service';
+import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
+import { SettleDebtDto } from './dto/settle-debt.dto';
 
 /**
  * Administración de la plataforma (ENG-220): todo lo de `/admin` es solo para
@@ -48,6 +58,8 @@ export class AdminController {
     private readonly admin: AdminService,
     private readonly suspension: ProfessionalSuspensionService,
     private readonly platform: PlatformStatsService,
+    private readonly debts: ProfessionalDebtsService,
+    private readonly earnings: AdminEarningsService,
   ) {}
 
   /**
@@ -66,6 +78,29 @@ export class AdminController {
   @Get('stats')
   stats(@Query() query: PeriodQueryDto): Promise<PlatformStats> {
     return this.platform.get(query);
+  }
+
+  /**
+   * `GET /admin/earnings?from=&to=` (ENG-251): recaudación por profesional del
+   * período, con la misma cuenta que "Mis cobros" de cada uno.
+   */
+  @Get('earnings')
+  earningsByProfessional(
+    @Query() query: PeriodQueryDto,
+  ): Promise<AdminEarningsView> {
+    return this.earnings.list(query);
+  }
+
+  /** La misma tabla en Excel, con los totales al pie. */
+  @Get('earnings/export')
+  async exportEarnings(
+    @Query() query: PeriodQueryDto,
+    @Res({ passthrough: true }) res: Response,
+  ): Promise<StreamableFile> {
+    const { filename, xlsx } = await this.earnings.exportXlsx(query);
+    res.setHeader('Content-Type', XLSX_CONTENT_TYPE);
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    return new StreamableFile(xlsx);
   }
 
   /**
@@ -145,5 +180,27 @@ export class AdminController {
     @Body() dto: DecideLicenseDto,
   ) {
     return this.admin.decideLicense(requireAuth(req).userId, id, dto);
+  }
+
+  /**
+   * `GET /admin/debts` (ENG-210, ADR-019 §5): deudas abiertas de los
+   * profesionales, las que están por vencer primero.
+   */
+  @Get('debts')
+  listDebts() {
+    return this.debts.listOpen();
+  }
+
+  /**
+   * `POST /admin/debts/:id/settlement`: el profesional saldó la deuda por
+   * fuera. Salda el saldo entero y vuelve al catálogo si estaba afuera.
+   */
+  @Post('debts/:id/settlement')
+  settleDebt(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: SettleDebtDto,
+  ) {
+    return this.debts.settleManually(requireAuth(req).userId, id, dto.note);
   }
 }

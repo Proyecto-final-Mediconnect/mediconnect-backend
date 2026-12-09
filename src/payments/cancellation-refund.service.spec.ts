@@ -7,6 +7,7 @@ jest.mock('@sentry/nestjs', () => ({
 }));
 import { Prisma } from '../../generated/prisma/client';
 import { PatientNoticesService } from '../notifications/patient-notices.service';
+import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CancellationRefundService } from './cancellation-refund.service';
 import { MercadoPagoService } from './mercadopago.service';
@@ -49,6 +50,7 @@ function appointment(
             amount: new Prisma.Decimal('15000.00'),
             status: 'APROBADO',
             mercadopago_payment_id: 'mp-123',
+            method: 'account_money',
             refunds: [],
             ...overrides.payment,
           },
@@ -76,6 +78,8 @@ describe('CancellationRefundService', () => {
   };
   let loggerError: jest.SpyInstance;
   let notices: { refundUpdated: jest.Mock };
+  let debts: { registerFromRefund: jest.Mock };
+  let accounts: { tokenForPayment: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -98,10 +102,14 @@ describe('CancellationRefundService', () => {
       getRefund: jest.fn(),
     };
     notices = { refundUpdated: jest.fn().mockResolvedValue(undefined) };
+    debts = { registerFromRefund: jest.fn().mockResolvedValue(null) };
+    accounts = { tokenForPayment: jest.fn().mockResolvedValue(undefined) };
     service = new CancellationRefundService(
       prisma as unknown as PrismaService,
       mercadoPago as unknown as MercadoPagoService,
       notices as unknown as PatientNoticesService,
+      debts as unknown as ProfessionalDebtsService,
+      accounts as never,
     );
     loggerError = jest
       .spyOn(Logger.prototype, 'error')
@@ -112,10 +120,30 @@ describe('CancellationRefundService', () => {
   afterEach(() => jest.restoreAllMocks());
 
   describe('refundCancellation', () => {
+    it('test_should_refund_with_professional_token_given_split_payment', async () => {
+      // ENG-210: un pago con split es del profesional; con el token de la
+      // plataforma MercadoPago no lo encuentra.
+      accounts.tokenForPayment.mockResolvedValue('TOKEN-PRO');
+
+      await service.refundCancellation(APPOINTMENT_ID, NOW);
+
+      expect(mercadoPago.refundPayment).toHaveBeenCalledWith(
+        'mp-123',
+        15000,
+        'refund-ref-1',
+        'TOKEN-PRO',
+      );
+    });
+
     it('con mucha antelación devuelve todo y marca el pago REEMBOLSADO', async () => {
       await expect(
         service.refundCancellation(APPOINTMENT_ID, NOW),
-      ).resolves.toEqual({ percent: 100, amount: 15000, status: 'PROCESADO' });
+      ).resolves.toEqual({
+        percent: 100,
+        amount: 15000,
+        status: 'PROCESADO',
+        paymentMethod: 'account_money',
+      });
 
       expect(mercadoPago.refundPayment).toHaveBeenCalledWith(
         'mp-123',
@@ -155,7 +183,12 @@ describe('CancellationRefundService', () => {
 
       await expect(
         service.refundCancellation(APPOINTMENT_ID, NOW),
-      ).resolves.toEqual({ percent: 100, amount: 15000, status: 'PENDIENTE' });
+      ).resolves.toEqual({
+        percent: 100,
+        amount: 15000,
+        status: 'PENDIENTE',
+        paymentMethod: 'account_money',
+      });
       // La devolución del webhook viaja con el turno: sin consulta aparte.
       expect(prisma.appointment.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -185,7 +218,12 @@ describe('CancellationRefundService', () => {
 
       await expect(
         service.refundCancellation(APPOINTMENT_ID, NOW),
-      ).resolves.toEqual({ percent: 50, amount: 7500, status: 'PROCESADO' });
+      ).resolves.toEqual({
+        percent: 50,
+        amount: 7500,
+        status: 'PROCESADO',
+        paymentMethod: 'account_money',
+      });
       expect(mercadoPago.refundPayment).toHaveBeenCalledWith(
         'mp-123',
         7500,
@@ -225,7 +263,12 @@ describe('CancellationRefundService', () => {
 
       await expect(
         service.refundCancellation(APPOINTMENT_ID, NOW),
-      ).resolves.toEqual({ percent: 0, amount: 0, status: null });
+      ).resolves.toEqual({
+        percent: 0,
+        amount: 0,
+        status: null,
+        paymentMethod: 'account_money',
+      });
       expect(prisma.refund.create).not.toHaveBeenCalled();
       expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
     });
@@ -246,7 +289,12 @@ describe('CancellationRefundService', () => {
 
       await expect(
         service.refundCancellation(APPOINTMENT_ID, NOW),
-      ).resolves.toEqual({ percent: 100, amount: 15000, status: 'PENDIENTE' });
+      ).resolves.toEqual({
+        percent: 100,
+        amount: 15000,
+        status: 'PENDIENTE',
+        paymentMethod: 'account_money',
+      });
       // La fila se creó antes de llamar: el reembolso queda con rastro, y con
       // el intento y el error para que el job lo retome (ENG-205).
       expect(prisma.refund.create).toHaveBeenCalled();
@@ -279,7 +327,12 @@ describe('CancellationRefundService', () => {
 
       await expect(
         service.refundCancellation(APPOINTMENT_ID, NOW),
-      ).resolves.toEqual({ percent: 100, amount: 15000, status: 'PENDIENTE' });
+      ).resolves.toEqual({
+        percent: 100,
+        amount: 15000,
+        status: 'PENDIENTE',
+        paymentMethod: 'account_money',
+      });
       expect(loggerError).toHaveBeenCalledWith(
         expect.stringContaining('REFUND_LOST'),
       );
@@ -305,7 +358,12 @@ describe('CancellationRefundService', () => {
 
       await expect(
         service.refundCancellation(APPOINTMENT_ID, NOW),
-      ).resolves.toEqual({ percent: 100, amount: 15000, status: 'RECHAZADO' });
+      ).resolves.toEqual({
+        percent: 100,
+        amount: 15000,
+        status: 'RECHAZADO',
+        paymentMethod: 'account_money',
+      });
       expect(prisma.refund.create).toHaveBeenCalled();
       expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
       expect(prisma.refund.update).toHaveBeenCalledWith({
@@ -474,6 +532,9 @@ describe('CancellationRefundService', () => {
         expect.objectContaining({ status: 'RECHAZADO' }),
         NOW,
       );
+      // ENG-210 (ADR-019 §5): si el pago era SPLIT, queda la deuda del
+      // profesional. El servicio decide; en CENTRALIZADO no hace nada.
+      expect(debts.registerFromRefund).toHaveBeenCalledWith('ref-9', NOW);
     });
 
     it('si MercadoPago falla, guarda el error y sigue pendiente', async () => {
@@ -529,6 +590,7 @@ describe('CancellationRefundService', () => {
         percent: 100,
         amount: 15000,
         status: 'PROCESADO',
+        paymentMethod: 'account_money',
       });
       expect(prisma.refund.create).toHaveBeenCalledWith({
         data: {
@@ -571,7 +633,12 @@ describe('CancellationRefundService', () => {
         'CANCELACION_PROFESIONAL',
       );
 
-      expect(result).toEqual({ percent: 100, amount: 0, status: null });
+      expect(result).toEqual({
+        percent: 100,
+        amount: 0,
+        status: null,
+        paymentMethod: 'account_money',
+      });
       expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
     });
 
@@ -594,6 +661,7 @@ describe('CancellationRefundService', () => {
         percent: 100,
         amount: 15000,
         status: 'PROCESADO',
+        paymentMethod: 'account_money',
       });
       expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
       expect(loggerError).not.toHaveBeenCalled();
