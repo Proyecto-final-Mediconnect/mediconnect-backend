@@ -8,6 +8,7 @@ import { MANUAL_CLOSE_HOURS_AFTER } from './../src/appointments/manual-close';
 import { UNPAID_HOLD_MS } from './../src/appointments/unpaid-hold';
 import { LEGAL_VERSION } from './../src/legal/legal';
 import { CODE_TTL_MS, SESSION_TTL_MS } from './../src/medipass/medipass.config';
+import { paymentsSplitConfig } from './../src/public-config/public-config';
 import { PrismaService } from './../src/prisma/prisma.service';
 import { PLATFORM_SETTINGS_ROW } from './platform-settings.mock';
 import {
@@ -78,6 +79,8 @@ describe('GET /config (e2e)', () => {
         followUpPercent: 5,
         paidBy: 'PROFESIONAL',
       },
+      // ENG-255: sale del entorno de la corrida.
+      paymentsSplit: paymentsSplitConfig(),
     });
   });
 

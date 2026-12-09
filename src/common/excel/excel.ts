@@ -89,7 +89,7 @@ export async function buildXlsx<T>(report: ExcelReport<T>): Promise<Buffer> {
       fitToHeight: 0,
     },
   });
-  hoja.columns = report.columns.map((c) => ({ width: c.width }));
+  hoja.columns = report.columns.map((c) => ({ width: anchoDeColumna(c) }));
   const ultimaColumna = report.columns.length;
 
   const titulo = hoja.addRow([report.title]);
@@ -118,10 +118,14 @@ export async function buildXlsx<T>(report: ExcelReport<T>): Promise<Buffer> {
       pattern: 'solid',
       fgColor: { argb: COLOR.marca },
     };
+    const horizontal = alineacion(report.columns[i - 1].format);
     celda.alignment = {
       vertical: 'middle',
-      horizontal: alineacion(report.columns[i - 1].format),
-      indent: 1,
+      horizontal,
+      // El botón del filtro ocupa el borde derecho del encabezado: un título
+      // alineado a la derecha (los montos) necesita más sangría para no quedar
+      // tapado.
+      indent: horizontal === 'right' ? FILTRO_INDENT : 1,
     };
   });
   const filaEncabezado = encabezado.number;
@@ -182,6 +186,20 @@ export async function buildXlsx<T>(report: ExcelReport<T>): Promise<Buffer> {
   };
 
   return Buffer.from(await libro.xlsx.writeBuffer());
+}
+
+/** Sangría del encabezado alineado a la derecha, para esquivar el botón del filtro. */
+const FILTRO_INDENT = 3;
+
+/**
+ * El ancho pedido, o el que necesita el encabezado en negrita más el botón del
+ * filtro, lo que sea mayor: si no, Excel corta el título ("Cargo de MercadoPa").
+ */
+export function anchoDeColumna(columna: {
+  header: string;
+  width: number;
+}): number {
+  return Math.max(columna.width, Math.ceil(columna.header.length * 1.2) + 6);
 }
 
 function alineacion(format?: ExcelFormat): 'left' | 'right' | 'center' {
