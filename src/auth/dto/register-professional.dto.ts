@@ -5,9 +5,11 @@ import {
   IsIn,
   IsOptional,
   IsString,
+  IsUUID,
   Length,
   Matches,
   MinLength,
+  ValidateIf,
 } from 'class-validator';
 import { LEGAL_NOT_ACCEPTED_MESSAGE, LEGAL_VERSION } from '../../legal/legal';
 import {
@@ -47,11 +49,26 @@ export class RegisterProfessionalDto {
   @Length(2, 60, { message: 'El apellido debe tener entre 2 y 60 caracteres' })
   lastName!: string;
 
-  @IsString()
+  /**
+   * La especialidad sale del catálogo curado (`GET /specialties`) y queda
+   * vinculada al crear la cuenta (ENG-252). Antes era texto libre que solo se
+   * guardaba en el metadata de Supabase y se perdía.
+   */
+  @IsOptional()
+  @IsUUID('all', { message: 'Elegí una especialidad del listado' })
+  specialtyId?: string;
+
+  /**
+   * Texto libre de la web anterior a ENG-252. Se acepta para no romper el
+   * registro mientras conviven las dos versiones: es obligatorio solo si no
+   * viene `specialtyId`, y si coincide con el catálogo también se vincula.
+   */
+  @ValidateIf((dto: RegisterProfessionalDto) => !dto.specialtyId)
+  @IsString({ message: 'Elegí una especialidad del listado' })
   @Length(2, 80, {
     message: 'La especialidad debe tener entre 2 y 80 caracteres',
   })
-  specialty!: string;
+  specialty?: string;
 
   @IsString()
   @Matches(/^[A-Za-z0-9./-]{3,20}$/, {
