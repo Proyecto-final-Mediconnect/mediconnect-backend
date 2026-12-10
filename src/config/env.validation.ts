@@ -312,6 +312,19 @@ class EnvironmentVariables {
   @IsOptional()
   @IsString()
   DATA_ENCRYPTION_KEYS?: string;
+
+  // Cuenta SISA con permiso para el WS020 (ENG-244, ADR-021). Opcionales: sin
+  // ellas la matrícula no se consulta en el REFEPS y la cola muestra "No se
+  // pudo consultar". Son secretos: no van a logs.
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsString()
+  SISA_USER?: string;
+
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsString()
+  SISA_PASSWORD?: string;
 }
 
 /** Falla rápido al bootear si falta o está mal formada una env var requerida,
