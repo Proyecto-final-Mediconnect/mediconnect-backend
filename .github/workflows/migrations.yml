@@ -28,6 +28,7 @@ on:
       - 'prisma/**'
       - 'prisma.config.ts'
       - 'package.json'
+      - 'src/supabase/database.types.ts'
       - '.github/workflows/migrations.yml'
   push:
     branches:
@@ -37,6 +38,7 @@ on:
       - 'prisma/**'
       - 'prisma.config.ts'
       - 'package.json'
+      - 'src/supabase/database.types.ts'
       - '.github/workflows/migrations.yml'
 
 # Solo lectura del repo: ningún job de este workflow escribe nada.
@@ -186,6 +188,37 @@ jobs:
       # El deploy corre `db:setup` = `migrate deploy && db:seed`, así que el seed
       # es parte del camino que hay que probar. Además es el que primero choca
       # con una migración que aplicó pero dejó los datos en un estado raro.
+      # ENG-248: los tipos de Supabase (`src/supabase/database.types.ts`) se
+      # generan de esta misma base, recién migrada. Si una migración cambia una
+      # tabla y nadie regeneró el archivo, falla acá y no en runtime.
+      - name: Instalar el CLI de Supabase
+        uses: supabase/setup-cli@v3
+        with:
+          version: 3.5.0
+
+      - name: Generar los tipos de Supabase
+        run: |
+          supabase gen types typescript --schema public \
+            --db-url "postgresql://mediconnect:mediconnect@localhost:5432/mediconnect_migrations" \
+            > "$RUNNER_TEMP/database.types.ts"
+          pnpm exec prettier --stdin-filepath src/supabase/database.types.ts \
+            < "$RUNNER_TEMP/database.types.ts" > "$RUNNER_TEMP/database.types.fmt.ts"
+
+      - name: Subir los tipos generados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: database-types
+          path: ${{ runner.temp }}/database.types.fmt.ts
+          if-no-files-found: ignore
+
+      - name: Verificar que los tipos de Supabase estén al día
+        run: |
+          if ! diff -u src/supabase/database.types.ts "$RUNNER_TEMP/database.types.fmt.ts"; then
+            echo "::error::src/supabase/database.types.ts quedó desactualizado. Corré 'pnpm supabase:types' (ver el README) o bajá el artefacto database-types de esta corrida."
+            exit 1
+          fi
+
       - name: Correr el seed sobre las migraciones
         run: pnpm run db:seed
 
