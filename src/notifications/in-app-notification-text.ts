@@ -189,6 +189,12 @@ export function renderInAppNotification(
         body: `${startsAt ? `Desde el ${startsAt}` : 'Pronto'} los pagos de los turnos van directo a la cuenta de MercadoPago de cada profesional, y vas a necesitar la tuya vinculada para recibir reservas. Si no la vinculás, tu perfil deja de aparecer en el catálogo. La vinculás desde Mis cobros.`,
       };
     }
+    case 'RESUMEN_IA_LISTO':
+      // ENG-214: el borrador no está en la HC hasta que el profesional lo acepta.
+      return {
+        title: 'Resumen listo para revisar',
+        body: `El resumen de la consulta${patient ? ` con ${patient}` : ''}${when ? ` del ${when}` : ''} está listo. Revisalo antes de guardarlo en la historia clínica.`,
+      };
     default:
       return { title: 'Aviso', body: 'Tenés un aviso nuevo.' };
   }

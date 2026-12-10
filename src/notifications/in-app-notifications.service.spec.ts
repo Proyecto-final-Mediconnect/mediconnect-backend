@@ -326,6 +326,26 @@ describe('InAppNotificationsService', () => {
         body: 'Julián Pérez te escribió.',
       });
     });
+
+    it('test_should_include_consultation_given_ready_ai_summary_notice', async () => {
+      prisma.notification.findMany.mockResolvedValue([
+        {
+          id: 'n-3',
+          type: 'RESUMEN_IA_LISTO',
+          payload: { consultationId: 'c-1', appointmentId: APPOINTMENT_ID },
+          appointment_id: APPOINTMENT_ID,
+          created_at: NOW,
+          read_at: null,
+        },
+      ]);
+
+      const { notifications } = await service.listMine(USER_ID);
+
+      expect(notifications[0]).toMatchObject({
+        consultationId: 'c-1',
+        title: 'Resumen listo para revisar',
+      });
+    });
   });
 
   describe('notifyMediPassAccess (ENG-177)', () => {

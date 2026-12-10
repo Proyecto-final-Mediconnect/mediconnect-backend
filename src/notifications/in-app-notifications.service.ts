@@ -47,6 +47,8 @@ export interface InAppNotificationView extends InAppNotificationText {
   appointmentId: string | null;
   /** Conversación de un aviso `NUEVO_MENSAJE` (ENG-70), para que la campanita lleve al chat. */
   conversationId: string | null;
+  /** Consulta de un aviso `RESUMEN_IA_LISTO` (ENG-214): lleva a revisar el resumen. Solo en esos avisos. */
+  consultationId?: string;
   createdAt: string;
   readAt: string | null;
 }
@@ -498,6 +500,7 @@ export class InAppNotificationsService {
         type: row.type,
         appointmentId: row.appointment_id,
         conversationId: conversationIdOf(row.payload),
+        ...consultationOf(row.type, row.payload),
         createdAt: row.created_at.toISOString(),
         readAt: row.read_at?.toISOString() ?? null,
         ...renderInAppNotification(row.type, row.payload),
@@ -540,6 +543,18 @@ function conversationIdOf(payload: unknown): string | null {
   }
   const value = (payload as Record<string, unknown>).conversationId;
   return typeof value === 'string' ? value : null;
+}
+
+function consultationOf(
+  type: string,
+  payload: unknown,
+): { consultationId?: string } {
+  if (type !== 'RESUMEN_IA_LISTO') return {};
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return {};
+  }
+  const value = (payload as Record<string, unknown>).consultationId;
+  return typeof value === 'string' ? { consultationId: value } : {};
 }
 
 const PROFESSIONAL_NOTICE_SELECT = {

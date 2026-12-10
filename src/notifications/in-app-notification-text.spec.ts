@@ -217,3 +217,23 @@ describe('aviso de activación del cobro con split (ENG-255)', () => {
     );
   });
 });
+
+describe('aviso de resumen con IA listo (ENG-214)', () => {
+  it('test_should_render_ready_summary_with_patient_and_date', () => {
+    const { title, body } = renderInAppNotification('RESUMEN_IA_LISTO', {
+      patient: 'Rosa Paz',
+      scheduledAt: '2026-12-10T13:30:00.000Z',
+    });
+    expect(title).toBe('Resumen listo para revisar');
+    expect(body).toMatch(
+      /^El resumen de la consulta con Rosa Paz del jueves, 10 de diciembre a las 10:30 está listo\./,
+    );
+    expect(body).toContain('antes de guardarlo en la historia clínica');
+  });
+
+  it('test_should_render_ready_summary_given_missing_payload', () => {
+    expect(renderInAppNotification('RESUMEN_IA_LISTO', {}).body).toMatch(
+      /^El resumen de la consulta está listo\./,
+    );
+  });
+});
