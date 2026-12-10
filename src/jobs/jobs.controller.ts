@@ -1,4 +1,8 @@
 import {
+  LicenseRecheckService,
+  type LicenseRecheckSummary,
+} from '../admin/license-registry/license-recheck.service';
+import {
   Controller,
   Get,
   HttpCode,
@@ -62,6 +66,7 @@ export class JobsController {
     private readonly refunds: CancellationRefundService,
     private readonly paymentAccounts: MercadoPagoAccountService,
     private readonly splitActivation: SplitActivationNoticesService,
+    private readonly licenseRecheck: LicenseRecheckService,
   ) {}
 
   /**
@@ -169,6 +174,20 @@ export class JobsController {
   notifySplitActivation(): Promise<SplitActivationSummary | SkippedRun> {
     return this.runner.run('notify-split-activation', () =>
       this.splitActivation.notifyUnlinkedProfessionals(),
+    );
+  }
+
+  /**
+   * ENG-245 (ADR-021): vuelve a consultar en el REFEPS a los profesionales
+   * validados, de a pocos y con pausa por la cuota de SISA. Marca "a revisar"
+   * la matrícula que dejó de estar habilitada; nunca suspende. Sin credenciales
+   * SISA no hace nada.
+   */
+  @Post('recheck-validated-licenses')
+  @HttpCode(HttpStatus.OK)
+  recheckValidatedLicenses(): Promise<LicenseRecheckSummary | SkippedRun> {
+    return this.runner.run('recheck-validated-licenses', () =>
+      this.licenseRecheck.recheckDue(),
     );
   }
 

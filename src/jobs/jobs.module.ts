@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { LicenseRegistryModule } from '../admin/license-registry/license-registry.module';
 import { AppointmentsModule } from '../appointments/appointments.module';
 import { MediPassModule } from '../medipass/medipass.module';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -11,6 +12,7 @@ import { JobsController } from './jobs.controller';
 @Module({
   imports: [
     AppointmentsModule,
+    LicenseRegistryModule,
     NotificationsModule,
     MediPassModule,
     PaymentsModule,
