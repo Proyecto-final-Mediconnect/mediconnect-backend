@@ -42,6 +42,7 @@ function setup(summary: Record<string, unknown> | null = summaryRow()) {
     findFirst: jest.fn().mockResolvedValue({
       appointment: { patient_id: PATIENT },
       summary,
+      _count: { audio_chunks: 0 },
     }),
   };
   const consultationSummary = {
@@ -131,6 +132,19 @@ describe('AiSummariesService (ENG-79, ENG-153)', () => {
 
       expect(view.state).toBe('SIN_GRABACION');
       expect(t.auditLog.create).not.toHaveBeenCalled();
+    });
+
+    it('test_should_report_in_progress_given_recorded_consultation_not_queued_yet', async () => {
+      const t = setup(null);
+      t.consultation.findFirst.mockResolvedValue({
+        appointment: { patient_id: PATIENT },
+        summary: null,
+        _count: { audio_chunks: 3 },
+      });
+
+      const view = await t.service.get(PRO, CONSULTATION);
+
+      expect(view.state).toBe('EN_CURSO');
     });
 
     it('test_should_report_in_progress_without_content_given_queued_summary', async () => {

@@ -116,11 +116,17 @@ export class AiSummariesService {
     professionalId: string,
     consultationId: string,
   ): Promise<AiSummaryView> {
-    const { patientId, summary } = await this.read(
+    const { patientId, summary, hasAudio } = await this.read(
       professionalId,
       consultationId,
     );
-    if (!summary) return emptyView(consultationId);
+    // Recién terminada, la consulta con audio todavía no está en la cola (la
+    // encola el job de cada minuto): para el profesional ya está en curso.
+    if (!summary) {
+      return hasAudio
+        ? { ...emptyView(consultationId), state: 'EN_CURSO' }
+        : emptyView(consultationId);
+    }
 
     const view = baseView(consultationId, summary);
     if (view.state !== 'LISTO') return view;
@@ -361,7 +367,11 @@ export class AiSummariesService {
   private async read(
     professionalId: string,
     consultationId: string,
-  ): Promise<{ patientId: string; summary: SummaryRow | null }> {
+  ): Promise<{
+    patientId: string;
+    summary: SummaryRow | null;
+    hasAudio: boolean;
+  }> {
     const consultation = await this.prisma.consultation.findFirst({
       where: {
         id: consultationId,
@@ -370,12 +380,14 @@ export class AiSummariesService {
       select: {
         appointment: { select: { patient_id: true } },
         summary: { select: SUMMARY_SELECT },
+        _count: { select: { audio_chunks: true } },
       },
     });
     if (!consultation) throw new NotFoundException(NOT_FOUND);
     return {
       patientId: consultation.appointment.patient_id,
       summary: consultation.summary,
+      hasAudio: consultation._count.audio_chunks > 0,
     };
   }
 }
