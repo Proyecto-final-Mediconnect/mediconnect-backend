@@ -198,9 +198,11 @@ jobs:
 
       - name: Generar los tipos de Supabase
         run: |
+          # El CLI puede escribir avisos antes del código: se queda desde el
+          # primer `export`.
           supabase gen types typescript --schema public \
-            --db-url "postgresql://mediconnect:mediconnect@localhost:5432/mediconnect_migrations" \
-            > "$RUNNER_TEMP/database.types.ts"
+            --remote="postgresql://mediconnect:mediconnect@localhost:5432/mediconnect_migrations?sslmode=disable" \
+            | sed -n '/^export /,$p' > "$RUNNER_TEMP/database.types.ts"
           pnpm exec prettier --stdin-filepath src/supabase/database.types.ts \
             < "$RUNNER_TEMP/database.types.ts" > "$RUNNER_TEMP/database.types.fmt.ts"
 
