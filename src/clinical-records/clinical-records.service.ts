@@ -669,10 +669,7 @@ export class ClinicalRecordsService {
       );
     }
 
-    const rows = await this.openRows(
-      patientId,
-      (data ?? []) as unknown as (ChainEntryRow & { id: string })[],
-    );
+    const rows = await this.openRows(patientId, data ?? []);
     const authors = await this.resolveAuthors(
       rows.map((row) => row.professional_id),
     );

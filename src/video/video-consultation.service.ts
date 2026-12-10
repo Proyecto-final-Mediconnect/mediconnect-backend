@@ -161,7 +161,7 @@ export class VideoConsultationService {
       throw new NotFoundException('Ese turno no existe.');
     }
 
-    return data as unknown as AppointmentRow;
+    return data;
   }
 
   /**

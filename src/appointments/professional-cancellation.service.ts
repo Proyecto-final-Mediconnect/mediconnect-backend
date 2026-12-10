@@ -552,7 +552,7 @@ export class ProfessionalCancellationService {
       );
     }
     if (!data) throw new NotFoundException('Ese turno no existe.');
-    return data as unknown as CancellableRow;
+    return data;
   }
 
   private writeError(err: unknown, what: string, id: string): Error {

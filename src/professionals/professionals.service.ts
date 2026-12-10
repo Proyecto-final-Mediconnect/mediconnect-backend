@@ -11,6 +11,7 @@ import {
   EducationItemDto,
   UpdateProfessionalProfileDto,
 } from './dto/update-professional-profile.dto';
+import type { Tables, TablesUpdate } from '../supabase/database.types';
 
 /** Bucket de Supabase Storage donde viven las fotos de perfil de profesionales.
  *  Su creación y políticas RLS se versionan en
@@ -34,10 +35,7 @@ const PHOTO_EXT_BY_MIME: Record<string, string> = {
 };
 
 /** Especialidad del catálogo (id + nombre). */
-export interface SpecialtyRow {
-  id: string;
-  name: string;
-}
+export type SpecialtyRow = Pick<Tables<'specialties'>, 'id' | 'name'>;
 
 /** Forma cruda de la fila de `professionals` con sus especialidades anidadas. */
 interface ProfessionalRow {
@@ -78,10 +76,9 @@ export interface ProfessionalProfile {
   education: EducationView[];
 }
 
+// Un solo literal (sin `+`): supabase-js infiere el tipo de la fila del texto.
 const PROFILE_SELECT =
-  'profile_id, first_name, last_name, license_number, bio, photo_url, ' +
-  'consultation_price, currency, status, updated_at, ' +
-  'professional_specialties(specialty:specialties(id, name))';
+  'profile_id, first_name, last_name, license_number, bio, photo_url, consultation_price, currency, status, updated_at, professional_specialties(specialty:specialties(id, name))';
 
 /** Cliente de Supabase scopeado al JWT del profesional (RLS evalúa `auth.uid()`
  *  como su `profiles.id`). Se crea UNO por request y se pasa a los helpers. */
@@ -131,7 +128,7 @@ export class ProfessionalsService {
       );
     }
 
-    return (data as unknown as SpecialtyRow[] | null) ?? [];
+    return data ?? [];
   }
 
   /** Perfil del profesional autenticado. RLS garantiza que solo pueda leer el
@@ -176,7 +173,7 @@ export class ProfessionalsService {
     // 1) Campos escalares del perfil (solo los que vengan definidos).
     //    Ojo con la diferencia entre `undefined` y `null`: omitir el campo es "no
     //    lo toques", mandarlo en null es "borralo" (ej. dejar de publicar precio).
-    const patch: Record<string, string | number | null> = {};
+    const patch: TablesUpdate<'professionals'> = {};
     if (dto.bio !== undefined) patch.bio = dto.bio;
     if (dto.consultationPrice !== undefined) {
       patch.consultation_price = dto.consultationPrice;
@@ -292,7 +289,7 @@ export class ProfessionalsService {
       throw new InternalServerErrorException(onReadError);
     }
 
-    const row = data as unknown as ProfessionalRow | null;
+    const row: ProfessionalRow | null = data;
     if (!row) {
       throw new NotFoundException('No se encontró tu perfil profesional.');
     }
@@ -341,7 +338,7 @@ export class ProfessionalsService {
       );
     }
 
-    const found = (data as unknown as { id: string }[] | null) ?? [];
+    const found = data ?? [];
     if (found.length !== ids.length) {
       throw new BadRequestException(
         'Alguna especialidad no existe en el catálogo.',

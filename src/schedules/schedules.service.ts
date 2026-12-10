@@ -32,6 +32,7 @@ import {
   validateWindow,
   WEEKDAY_NAMES,
 } from './schedule.rules';
+import type { Tables } from '../supabase/database.types';
 
 /** Cliente Supabase scopeado al JWT del profesional (RLS evalúa `auth.uid()`).
  *  Se crea UNO por request y se pasa a los helpers. */
@@ -41,22 +42,16 @@ const RULE_SELECT = 'id, weekday, start_time, end_time, slot_duration_minutes';
 const BLOCK_SELECT = 'id, block_date, start_time, end_time, reason';
 
 /** Fila cruda de `schedule_rules`. */
-interface ScheduleRuleRow {
-  id: string;
-  weekday: number;
-  start_time: string;
-  end_time: string;
-  slot_duration_minutes: number;
-}
+type ScheduleRuleRow = Pick<
+  Tables<'schedule_rules'>,
+  'id' | 'weekday' | 'start_time' | 'end_time' | 'slot_duration_minutes'
+>;
 
 /** Fila cruda de `schedule_blocks`. */
-interface ScheduleBlockRow {
-  id: string;
-  block_date: string;
-  start_time: string | null;
-  end_time: string | null;
-  reason: string | null;
-}
+type ScheduleBlockRow = Pick<
+  Tables<'schedule_blocks'>,
+  'id' | 'block_date' | 'start_time' | 'end_time' | 'reason'
+>;
 
 /** Franja de atención expuesta por la API (camelCase, horas en `HH:MM`). */
 export interface ScheduleRule {
@@ -546,9 +541,8 @@ export class SchedulesService {
       throw new InternalServerErrorException(onReadError);
     }
 
-    const ruleRows = (rulesResult.data ?? []) as unknown as ScheduleRuleRow[];
-    const blockRows = (blocksResult.data ??
-      []) as unknown as ScheduleBlockRow[];
+    const ruleRows: ScheduleRuleRow[] = rulesResult.data ?? [];
+    const blockRows: ScheduleBlockRow[] = blocksResult.data ?? [];
 
     return {
       rules: ruleRows.map((row) => this.toRule(row)),

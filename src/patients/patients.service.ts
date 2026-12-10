@@ -13,6 +13,15 @@ import type {
 import { SupabaseService } from '../supabase/supabase.service';
 import { UpdatePatientProfileDto } from './dto/update-patient-profile.dto';
 import { UpdateVitalInfoDto } from './dto/update-vital-info.dto';
+import type { Json } from '../supabase/database.types';
+
+/**
+ * Las columnas `jsonb` esperan JSON plano, no instancias de los DTO: es lo
+ * mismo que viaja por la red, sin los campos `undefined`.
+ */
+function asJson(value: object | null | undefined): Json | null {
+  return value == null ? null : (JSON.parse(JSON.stringify(value)) as Json);
+}
 
 /** Edad máxima plausible; acota fechas de nacimiento absurdas (typos de siglo). */
 const MAX_AGE_YEARS = 120;
@@ -96,7 +105,7 @@ export class PatientsService {
       );
     }
 
-    const row = data as unknown as PatientRow | null;
+    const row: PatientRow | null = data;
     return row ? this.toProfile(row) : this.emptyProfile(userId);
   }
 
@@ -170,10 +179,10 @@ export class PatientsService {
       .update({
         sex: dto.sex ?? null,
         blood_type: dto.bloodType ?? null,
-        allergies: dto.allergies ?? null,
-        medications: dto.medications ?? null,
-        conditions: dto.conditions ?? null,
-        emergency_contact: dto.emergencyContact ?? null,
+        allergies: asJson(dto.allergies),
+        medications: asJson(dto.medications),
+        conditions: asJson(dto.conditions),
+        emergency_contact: asJson(dto.emergencyContact),
         updated_at: new Date().toISOString(),
       })
       .eq('profile_id', userId)
