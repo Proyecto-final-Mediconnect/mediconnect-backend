@@ -60,6 +60,8 @@ export interface LicenseCheckQuery {
 export abstract class LicenseRegistry {
   /** Nombre corto de la fuente, para la auditoría (`refeps`, `ninguna`). */
   abstract readonly source: string;
+  /** Si de verdad consulta algo. Sin credenciales, no: el job no corre (ENG-245). */
+  abstract readonly enabled: boolean;
   /** Nunca lanza: cualquier falla es `NO_DISPONIBLE`. */
   abstract check(query: LicenseCheckQuery): Promise<LicenseCheckResult>;
 }
@@ -73,6 +75,7 @@ export function unavailable(
 /** Sin credenciales SISA: todo sigue como antes, con la validación manual. */
 export class UnavailableLicenseRegistry extends LicenseRegistry {
   readonly source = 'ninguna';
+  readonly enabled = false;
 
   check(): Promise<LicenseCheckResult> {
     return Promise.resolve(unavailable('SIN_CREDENCIALES'));

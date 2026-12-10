@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { LicenseCheckService } from './license-check.service';
+import { LicenseRecheckService } from './license-recheck.service';
 import {
   LicenseRegistry,
   UnavailableLicenseRegistry,
@@ -28,7 +29,8 @@ import { RefepsLicenseRegistry } from './refeps-license-registry';
       },
     },
     LicenseCheckService,
+    LicenseRecheckService,
   ],
-  exports: [LicenseCheckService],
+  exports: [LicenseCheckService, LicenseRecheckService],
 })
 export class LicenseRegistryModule {}

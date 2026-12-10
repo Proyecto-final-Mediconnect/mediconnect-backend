@@ -26,6 +26,8 @@ export const JOBS = {
   'refresh-mercadopago-tokens': { everyMinutes: 1440 },
   /** ENG-255: avisa a quien no vinculó su cuenta cuándo se prende el split. */
   'notify-split-activation': { everyMinutes: 1440 },
+  /** ENG-245 (ADR-021): de a pocos, cada validado una vez por semana. */
+  'recheck-validated-licenses': { everyMinutes: 60 },
 } as const satisfies Record<string, { everyMinutes: number }>;
 
 export type JobName = keyof typeof JOBS;

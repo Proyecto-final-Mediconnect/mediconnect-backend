@@ -26,6 +26,7 @@ export const REFEPS_TIMEOUT_MS = 10_000;
 
 export class RefepsLicenseRegistry extends LicenseRegistry {
   readonly source = 'refeps';
+  readonly enabled = true;
   private readonly logger = new Logger(RefepsLicenseRegistry.name);
   /** Reemplazable en los tests. */
   fetchFn: typeof fetch = (...args) => fetch(...args);
