@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AiSummariesModule } from '../ai-summaries/ai-summaries.module';
 import { AppointmentsModule } from '../appointments/appointments.module';
 import { MediPassModule } from '../medipass/medipass.module';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -10,6 +11,7 @@ import { JobsController } from './jobs.controller';
 /** Endpoints que dispara el scheduler externo (ver `JobsController`). */
 @Module({
   imports: [
+    AiSummariesModule,
     AppointmentsModule,
     NotificationsModule,
     MediPassModule,

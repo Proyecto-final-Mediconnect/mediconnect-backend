@@ -9,6 +9,10 @@
     "lib": ["ES2023"],
     "types": ["node"],
     "strict": true,
+    // ENG-214: el pipeline usa piezas del backend (PrismaService), que usan
+    // decoradores de Nest. tsx también lee esto al ejecutar.
+    "experimentalDecorators": true,
+    "emitDecoratorMetadata": true,
     "noEmit": true,
     "skipLibCheck": true,
     "isolatedModules": true,

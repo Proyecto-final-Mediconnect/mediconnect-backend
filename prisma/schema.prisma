@@ -144,6 +144,23 @@ enum notification_type {
   TURNO_NO_REALIZADO
   /// ENG-255: al profesional sin cuenta de MercadoPago vinculada, cuándo se prende el split.
   ACTIVACION_COBRO_SPLIT
+  /// ENG-214: el resumen de IA de una consulta está listo para revisar.
+  RESUMEN_IA_LISTO
+}
+
+/// Estado del pipeline de IA de una consulta (ENG-214, ADR-020 punto 10). La
+/// revisión del profesional va aparte, en `summary_status`.
+enum summary_pipeline_status {
+  EN_COLA
+  PROCESANDO
+  LISTO
+  ERROR
+}
+
+/// De quién es la pista de audio (ADR-020 punto 2: una pista por participante).
+enum audio_track {
+  PROFESIONAL
+  PACIENTE
 }
 
 /// Por qué un turno pasó a `A_REPROGRAMAR` sin que el profesional lo cancelara
@@ -560,9 +577,10 @@ model Consultation {
   professional_notes     String?
   created_at             DateTime  @default(now()) @db.Timestamptz(6)
 
-  appointment             Appointment           @relation(fields: [appointment_id], references: [id])
+  appointment             Appointment              @relation(fields: [appointment_id], references: [id])
   video_session           VideoSession?
   summary                 ConsultationSummary?
+  audio_chunks            ConsultationAudioChunk[]
   clinical_record_entries ClinicalRecordEntry[]
 
   @@map("consultations")
@@ -718,23 +736,62 @@ model ClinicalRecordEntry {
 
 /// Transcripción (Whisper) + resumen estructurado (Gemini) pendiente de validación
 /// profesional (ADR-012). Solo al validarse se incorpora como entrada de HC.
+/// Resumen de IA de una consulta y, a la vez, su trabajo en la cola del
+/// pipeline (ENG-214, ADR-020). `transcript` y `summary_content` van cifrados con
+/// la DEK del paciente. Solo los lee el backend (RLS sin políticas).
 model ConsultationSummary {
-  id                    String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  consultation_id       String         @unique @db.Uuid
-  transcription_text    String?
-  summary_content       Json?          @db.JsonB
-  status                summary_status @default(PENDIENTE_VALIDACION)
-  validated_by          String?        @db.Uuid
-  incorporated_entry_id String?        @unique @db.Uuid
-  generated_at          DateTime?      @db.Timestamptz(6)
-  validated_at          DateTime?      @db.Timestamptz(6)
-  created_at            DateTime       @default(now()) @db.Timestamptz(6)
+  id                    String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  consultation_id       String                  @unique @db.Uuid
+  /// Transcripción con hablante y segundo de cada parte. Vive hasta 30 días
+  /// después de validar o descartar (ADR-020 punto 7).
+  transcript            Json?                   @db.JsonB
+  /// Lo que propone la IA: motivo, evolución, diagnóstico y plan.
+  summary_content       Json?                   @db.JsonB
+  status                summary_status          @default(PENDIENTE_VALIDACION)
+  validated_by          String?                 @db.Uuid
+  incorporated_entry_id String?                 @unique @db.Uuid
+  generated_at          DateTime?               @db.Timestamptz(6)
+  validated_at          DateTime?               @db.Timestamptz(6)
+  created_at            DateTime                @default(now()) @db.Timestamptz(6)
+  /// Cola (ADR-020 punto 10): estado, reintentos y lock del pipeline.
+  pipeline_status       summary_pipeline_status @default(EN_COLA)
+  attempts              Int                     @default(0)
+  next_attempt_at       DateTime                @default(now()) @db.Timestamptz(6)
+  locked_until          DateTime?               @db.Timestamptz(6)
+  /// Código del último error (`PipelineErrorCode`), nunca contenido.
+  last_error            String?                 @db.VarChar(40)
+  audio_deleted_at      DateTime?               @db.Timestamptz(6)
+  transcript_deleted_at DateTime?               @db.Timestamptz(6)
+  updated_at            DateTime                @default(now()) @db.Timestamptz(6)
 
   consultation       Consultation         @relation(fields: [consultation_id], references: [id])
   validator          Professional?        @relation(fields: [validated_by], references: [profile_id])
   incorporated_entry ClinicalRecordEntry? @relation(fields: [incorporated_entry_id], references: [id])
 
+  @@index([pipeline_status, next_attempt_at])
   @@map("consultation_summaries")
+}
+
+/// Un fragmento de audio de la consulta (ADR-020 punto 2): un minuto de una
+/// pista, cifrado en el bucket privado `consultation-audio`. Lo sube la captura
+/// del navegador del profesional (ENG-125) y lo borra el pipeline apenas guarda
+/// la transcripción, o la purga a las 72 h.
+model ConsultationAudioChunk {
+  id              String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  consultation_id String      @db.Uuid
+  track           audio_track
+  /// Orden del fragmento dentro de la pista, desde 0.
+  sequence        Int
+  /// `<consultation_id>/<pista>/<uuid>.webm[.enc]` dentro del bucket.
+  object_path     String      @db.VarChar(200)
+  size_bytes      Int
+  created_at      DateTime    @default(now()) @db.Timestamptz(6)
+
+  consultation Consultation @relation(fields: [consultation_id], references: [id])
+
+  @@unique([consultation_id, track, sequence])
+  @@index([created_at])
+  @@map("consultation_audio_chunks")
 }
 
 // ===========================================================================

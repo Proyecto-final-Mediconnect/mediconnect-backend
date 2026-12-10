@@ -366,6 +366,8 @@ export class ClinicalRecordsService {
     patientId: string,
     dto: CreateClinicalEntryDto,
     now: Date = new Date(),
+    /** ENG-214: el asiento sale del resumen de IA que el profesional revisó. */
+    options: { aiAssisted?: boolean } = {},
   ): Promise<ClinicalEntryView> {
     await this.assertCanWriteFor(professionalId, patientId);
 
@@ -389,7 +391,13 @@ export class ClinicalRecordsService {
         professionalId,
         entryType: dto.entryType,
         fhirResourceType: CLINICAL_ENTRY_RESOURCE_TYPE,
-        content: toClinicalImpression(dto, { patientId, professionalId }, at),
+        content: toClinicalImpression(
+          dto,
+          { patientId, professionalId },
+          at,
+          undefined,
+          options,
+        ),
         consultationId: dto.consultationId ?? null,
       },
       at,

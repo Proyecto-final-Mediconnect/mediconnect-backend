@@ -15,9 +15,14 @@ import {
 } from '../common/crypto/data-encryption';
 import { MAX_FILE_BYTES } from '../common/files/file-signature';
 import { SupabaseService } from '../supabase/supabase.service';
+import {
+  ENCRYPTED_OBJECT_SUFFIX,
+  isEncryptedObject,
+  objectIdOf,
+} from './object-path';
 
-/** Sufijo de un objeto cifrado en Storage: `<carpeta>/<uuid>.<ext>.enc`. */
-export const ENCRYPTED_OBJECT_SUFFIX = '.enc';
+// Se re-exportan: hay quien los importa desde acá.
+export { ENCRYPTED_OBJECT_SUFFIX, isEncryptedObject, objectIdOf };
 
 /** Cuánto vive un link de descarga: lo justo para abrirlo (Sprint 0 §5.3.1). */
 export const FILE_LINK_TTL_SECONDS = 5 * 60;
@@ -42,17 +47,6 @@ const EXTENSIONS: Readonly<Record<string, string>> = {
   // El resumen de salud IPS (ENG-246).
   'application/fhir+json': 'json',
 };
-
-export function isEncryptedObject(path: string): boolean {
-  return path.endsWith(ENCRYPTED_OBJECT_SUFFIX);
-}
-
-/** El UUID del nombre del objeto: `<carpeta>/<uuid>.<ext>[.enc]` → `<uuid>`. */
-export function objectIdOf(path: string): string {
-  const name = path.slice(path.lastIndexOf('/') + 1);
-  const dot = name.indexOf('.');
-  return dot === -1 ? name : name.slice(0, dot);
-}
 
 /** Un archivo descifrado, listo para mandar. */
 export interface OpenedFile {

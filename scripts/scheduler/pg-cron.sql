@@ -124,6 +124,11 @@ select cron.schedule('mediconnect-refresh-mercadopago-tokens', '37 4 * * *',
   $$select scheduler.trigger_job('refresh-mercadopago-tokens')$$);
 select cron.schedule('mediconnect-notify-split-activation', '0 11 * * *',
   $$select scheduler.trigger_job('notify-split-activation')$$);
+-- ENG-214: el pipeline de IA corre en GitHub Actions; esto solo encola y dispara.
+select cron.schedule('mediconnect-enqueue-ai-summaries', '* * * * *',
+  $$select scheduler.trigger_job('enqueue-ai-summaries')$$);
+select cron.schedule('mediconnect-purge-ai-data', '47 4 * * *',
+  $$select scheduler.trigger_job('purge-ai-data')$$);
 
 -- Limpieza: la bitácora no crece sin control.
 select cron.schedule('mediconnect-purge-job-runs', '17 3 * * *',

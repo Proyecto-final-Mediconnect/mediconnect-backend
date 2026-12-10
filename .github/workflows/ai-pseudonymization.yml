@@ -53,12 +53,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v5
+        with:
+          version: 10
+
       - name: Setup Node.js
         uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
           cache: npm
           cache-dependency-path: ai-pipeline/package-lock.json
+
+      # ENG-214: el typecheck incluye `run-summaries.ts`, que usa piezas del
+      # backend (Prisma, Nest, Supabase). Sin base de datos: solo los tipos.
+      - name: Dependencias del backend
+        working-directory: .
+        env:
+          DATABASE_URL: postgresql://placeholder:placeholder@localhost:5432/placeholder
+        run: pnpm install --frozen-lockfile && pnpm exec prisma generate
 
       - name: Instalar dependencias
         run: npm ci --no-audit --no-fund

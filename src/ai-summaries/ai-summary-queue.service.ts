@@ -1,0 +1,124 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma/client';
+import { PrismaService } from '../prisma/prisma.service';
+import { SupabaseService } from '../supabase/supabase.service';
+import { AiPipelineDispatcher } from './ai-pipeline.dispatcher';
+import {
+  AUDIO_BUCKET,
+  AUDIO_RETENTION_HOURS,
+  removeChunks,
+  type AudioBucket,
+} from './audio-store';
+
+/**
+ * Cuánto se espera después del cierre de la consulta para encolarla: el último
+ * fragmento de audio puede llegar unos segundos después de cortar.
+ */
+export const ENQUEUE_GRACE_MS = 2 * 60_000;
+
+/** La transcripción vive 30 días después de validar o descartar (ADR-020, punto 7). */
+export const TRANSCRIPT_RETENTION_DAYS = 30;
+
+export interface QueueSweepSummary {
+  /** Consultas grabadas que entraron a la cola en esta corrida. */
+  enqueued: number;
+  /** Si se disparó el workflow del pipeline. */
+  dispatched: boolean;
+}
+
+export interface PurgeSummary {
+  transcripts: number;
+  audioChunks: number;
+}
+
+/**
+ * ENG-214 — La cola del pipeline de IA vista desde el backend (ADR-020, puntos 7
+ * y 10). El procesamiento corre en GitHub Actions; acá solo se encola, se
+ * dispara y se purga.
+ *
+ * Encolar no depende del cierre del turno: la corrida de cada minuto busca las
+ * consultas terminadas que tienen audio y todavía no tienen fila. Así no importa
+ * por qué camino se cerró la consulta (el profesional, el cierre automático) y
+ * ese código no se toca.
+ */
+@Injectable()
+export class AiSummaryQueueService {
+  private readonly logger = new Logger(AiSummaryQueueService.name);
+
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly dispatcher: AiPipelineDispatcher,
+    private readonly supabase: SupabaseService,
+  ) {}
+
+  /** Encola las consultas grabadas que terminaron y dispara si hay trabajo vencido. */
+  async sweep(now: Date = new Date()): Promise<QueueSweepSummary> {
+    const endedBefore = new Date(now.getTime() - ENQUEUE_GRACE_MS);
+    // `ON CONFLICT DO NOTHING`: la unique de `consultation_id` hace idempotente
+    // la corrida aunque el respaldo de GitHub coincida con pg_cron.
+    const enqueued = await this.prisma.$executeRaw(Prisma.sql`
+      INSERT INTO consultation_summaries (consultation_id, pipeline_status, next_attempt_at, created_at, updated_at)
+      SELECT c.id, 'EN_COLA'::summary_pipeline_status, ${now}, ${now}, ${now}
+        FROM consultations c
+       WHERE c.ended_at IS NOT NULL
+         AND c.ended_at <= ${endedBefore}
+         AND EXISTS (SELECT 1 FROM consultation_audio_chunks a WHERE a.consultation_id = c.id)
+         AND NOT EXISTS (SELECT 1 FROM consultation_summaries s WHERE s.consultation_id = c.id)
+      ON CONFLICT (consultation_id) DO NOTHING
+    `);
+
+    const due = await this.prisma.consultationSummary.count({
+      where: {
+        pipeline_status: { in: ['EN_COLA', 'PROCESANDO'] },
+        next_attempt_at: { lte: now },
+        OR: [{ locked_until: null }, { locked_until: { lt: now } }],
+      },
+    });
+    const dispatched = due > 0 ? await this.dispatcher.dispatch(now) : false;
+    if (enqueued > 0) {
+      this.logger.log(`${enqueued} consulta(s) grabada(s) en la cola de IA.`);
+    }
+    return { enqueued, dispatched };
+  }
+
+  /**
+   * Retención (ADR-020, punto 7): la transcripción 30 días después de validar o
+   * descartar, y el audio que quedó (el pipeline lo borra apenas transcribe) a
+   * las 72 h.
+   */
+  async purge(now: Date = new Date()): Promise<PurgeSummary> {
+    const transcriptCutoff = new Date(
+      now.getTime() - TRANSCRIPT_RETENTION_DAYS * 24 * 3_600_000,
+    );
+    const { count: transcripts } =
+      await this.prisma.consultationSummary.updateMany({
+        where: {
+          transcript: { not: Prisma.DbNull },
+          OR: [
+            { validated_at: { lt: transcriptCutoff } },
+            // Un resumen que falló y nadie revisó tampoco guarda la
+            // transcripción para siempre.
+            { pipeline_status: 'ERROR', updated_at: { lt: transcriptCutoff } },
+          ],
+        },
+        data: {
+          transcript: Prisma.DbNull,
+          transcript_deleted_at: now,
+          updated_at: now,
+        },
+      });
+
+    const audioCutoff = new Date(
+      now.getTime() - AUDIO_RETENTION_HOURS * 3_600_000,
+    );
+    const audioChunks = await removeChunks(this.prisma, this.audioBucket(), {
+      created_at: { lt: audioCutoff },
+    });
+
+    return { transcripts, audioChunks };
+  }
+
+  private audioBucket(): AudioBucket {
+    return this.supabase.getServiceClient().storage.from(AUDIO_BUCKET);
+  }
+}

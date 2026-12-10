@@ -5,10 +5,13 @@
   "description": "Pipeline de IA de MediConnect (ADR-020, opción A): corre en GitHub Actions, fuera del backend de Render.",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "eval:pseudonymization": "node --import tsx eval-pseudonymization.ts"
+    "eval:pseudonymization": "node --import tsx eval-pseudonymization.ts",
+    "summaries": "node --import tsx run-summaries.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.19.0",
     "@huggingface/transformers": "3.8.1",
+    "openai": "7.72.0",
     "tsx": "4.23.0"
   },
   "devDependencies": {
@@ -16,6 +19,7 @@
     "typescript": "5.9.3"
   },
   "overrides": {
-    "sharp": "0.35.5"
+    "sharp": "0.35.5",
+    "tar": "8.1.7"
   }
 }
