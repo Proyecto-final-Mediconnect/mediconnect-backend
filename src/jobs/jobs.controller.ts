@@ -27,6 +27,10 @@ import {
   type SendSummary,
 } from '../notifications/appointment-notifications.service';
 import {
+  PushService,
+  type ReceiptCheckSummary,
+} from '../notifications/push.service';
+import {
   SplitActivationNoticesService,
   type SplitActivationSummary,
 } from '../notifications/split-activation-notices.service';
@@ -62,6 +66,7 @@ export class JobsController {
     private readonly refunds: CancellationRefundService,
     private readonly paymentAccounts: MercadoPagoAccountService,
     private readonly splitActivation: SplitActivationNoticesService,
+    private readonly push: PushService,
   ) {}
 
   /**
@@ -169,6 +174,19 @@ export class JobsController {
   notifySplitActivation(): Promise<SplitActivationSummary | SkippedRun> {
     return this.runner.run('notify-split-activation', () =>
       this.splitActivation.notifyUnlinkedProfessionals(),
+    );
+  }
+
+  /**
+   * ENG-249: consulta los receipts de Expo Push y borra los tokens de los
+   * celulares dados de baja (`DeviceNotRegistered`). Idempotente: un ticket ya
+   * resuelto deja de estar pendiente.
+   */
+  @Post('check-push-receipts')
+  @HttpCode(HttpStatus.OK)
+  checkPushReceipts(): Promise<ReceiptCheckSummary | SkippedRun> {
+    return this.runner.run('check-push-receipts', () =>
+      this.push.checkReceipts(),
     );
   }
 

@@ -816,6 +816,18 @@ model PushToken {
   @@map("push_tokens")
 }
 
+/// ENG-249: ticket de Expo Push `ok` cuyo receipt todavía no se consultó. Lo
+/// lee el job `check-push-receipts`: un `DeviceNotRegistered` en el receipt
+/// borra el token de `push_tokens`. Se borra al resolverse o a las 24 h.
+model PushReceiptPending {
+  ticket_id  String   @id
+  token      String
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([created_at])
+  @@map("push_receipts_pending")
+}
+
 // ===========================================================================
 // EP-09 — MediPass
 // ===========================================================================

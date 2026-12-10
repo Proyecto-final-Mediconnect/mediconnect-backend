@@ -117,4 +117,11 @@ describe('Jobs internos (e2e)', () => {
       .expect(200);
     expect(res.body).toEqual({ completed: 0, noShow: 0 });
   });
+
+  it('test_should_reject_job_given_missing_jobs_secret (ENG-249)', async () => {
+    await levantar(SECRET);
+    await request(app.getHttpServer())
+      .post('/internal/jobs/check-push-receipts')
+      .expect(401);
+  });
 });

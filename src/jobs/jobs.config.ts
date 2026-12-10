@@ -26,6 +26,8 @@ export const JOBS = {
   'refresh-mercadopago-tokens': { everyMinutes: 1440 },
   /** ENG-255: avisa a quien no vinculó su cuenta cuándo se prende el split. */
   'notify-split-activation': { everyMinutes: 1440 },
+  /** ENG-249: los receipts de Expo Push se consultan 15 min después del envío. */
+  'check-push-receipts': { everyMinutes: 15 },
 } as const satisfies Record<string, { everyMinutes: number }>;
 
 export type JobName = keyof typeof JOBS;

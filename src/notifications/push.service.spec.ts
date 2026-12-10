@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common';
 import type { ConfigService } from '@nestjs/config';
 import type { PrismaService } from '../prisma/prisma.service';
 import { EXPO_PUSH_TOKEN_PATTERN, PushService } from './push.service';
@@ -15,6 +16,11 @@ describe('PushService', () => {
   let prisma: {
     pushToken: {
       upsert: jest.Mock;
+      deleteMany: jest.Mock;
+      findMany: jest.Mock;
+    };
+    pushReceiptPending: {
+      createMany: jest.Mock;
       deleteMany: jest.Mock;
       findMany: jest.Mock;
     };
@@ -38,6 +44,11 @@ describe('PushService', () => {
         upsert: jest.fn().mockResolvedValue({}),
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         findMany: jest.fn().mockResolvedValue([{ token: A }, { token: B }]),
+      },
+      pushReceiptPending: {
+        createMany: jest.fn().mockResolvedValue({ count: 0 }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+        findMany: jest.fn().mockResolvedValue([]),
       },
     };
     env = {};
@@ -138,5 +149,175 @@ describe('PushService', () => {
 
     await expect(service.sendToUser(USER, MESSAGE)).resolves.toBeUndefined();
     expect(prisma.pushToken.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it('ENG-249: guarda los tickets ok para consultar su receipt', async () => {
+    expoAnswers({
+      data: [
+        { status: 'ok', id: 'ticket-a' },
+        { status: 'error', details: { error: 'DeviceNotRegistered' } },
+      ],
+    });
+
+    await service.sendToUser(USER, MESSAGE);
+
+    expect(prisma.pushReceiptPending.createMany).toHaveBeenCalledWith({
+      data: [{ ticket_id: 'ticket-a', token: A }],
+      skipDuplicates: true,
+    });
+  });
+
+  it('ENG-249: si no puede guardar los tickets, igual borra los tokens muertos y no tira', async () => {
+    expoAnswers({
+      data: [
+        { status: 'ok', id: 'ticket-a' },
+        { status: 'error', details: { error: 'DeviceNotRegistered' } },
+      ],
+    });
+    prisma.pushReceiptPending.createMany.mockRejectedValue(new Error('db'));
+
+    await expect(service.sendToUser(USER, MESSAGE)).resolves.toBeUndefined();
+    expect(prisma.pushToken.deleteMany).toHaveBeenCalledWith({
+      where: { token: { in: [B] } },
+    });
+  });
+
+  describe('receipts (ENG-249)', () => {
+    const NOW = new Date('2026-12-10T15:00:00.000Z');
+
+    function pending(...rows: Array<[string, string]>) {
+      prisma.pushReceiptPending.findMany.mockResolvedValue(
+        rows.map(([ticket_id, token]) => ({ ticket_id, token })),
+      );
+    }
+
+    it('test_should_delete_push_token_given_receipt_device_not_registered', async () => {
+      pending(['t-a', A], ['t-b', B]);
+      prisma.pushToken.deleteMany.mockResolvedValue({ count: 1 });
+      expoAnswers({
+        data: {
+          't-a': {
+            status: 'error',
+            message: 'device not registered',
+            details: { error: 'DeviceNotRegistered' },
+          },
+          't-b': { status: 'ok' },
+        },
+      });
+
+      const summary = await service.checkReceipts(NOW);
+
+      const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+      expect(url).toBe('https://exp.host/--/api/v2/push/getReceipts');
+      expect(JSON.parse(init.body as string)).toEqual({ ids: ['t-a', 't-b'] });
+      expect(prisma.pushToken.deleteMany).toHaveBeenCalledWith({
+        where: { token: { in: [A] } },
+      });
+      expect(prisma.pushReceiptPending.deleteMany).toHaveBeenLastCalledWith({
+        where: { ticket_id: { in: ['t-a', 't-b'] } },
+      });
+      expect(summary).toEqual({
+        checked: 2,
+        resolved: 2,
+        unregistered: 1,
+        errors: 0,
+        expired: 0,
+      });
+    });
+
+    it('test_should_keep_push_token_given_receipt_ok', async () => {
+      pending(['t-a', A]);
+      expoAnswers({ data: { 't-a': { status: 'ok' } } });
+
+      await service.checkReceipts(NOW);
+
+      expect(prisma.pushToken.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.pushReceiptPending.deleteMany).toHaveBeenLastCalledWith({
+        where: { ticket_id: { in: ['t-a'] } },
+      });
+    });
+
+    it('un ticket sin receipt todavía sigue pendiente', async () => {
+      pending(['t-a', A]);
+      expoAnswers({ data: {} });
+
+      const summary = await service.checkReceipts(NOW);
+
+      // Solo la purga de los vencidos: el pendiente no se borra.
+      expect(prisma.pushReceiptPending.deleteMany).toHaveBeenCalledTimes(1);
+      expect(summary.resolved).toBe(0);
+    });
+
+    it('test_should_purge_pending_receipts_given_older_than_24h', async () => {
+      prisma.pushReceiptPending.deleteMany.mockResolvedValue({ count: 3 });
+
+      const summary = await service.checkReceipts(NOW);
+
+      expect(prisma.pushReceiptPending.deleteMany).toHaveBeenCalledWith({
+        where: { created_at: { lt: new Date('2026-12-09T15:00:00.000Z') } },
+      });
+      expect(summary.expired).toBe(3);
+      // Sin pendientes listos no se le pregunta a Expo.
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('solo consulta los de más de 15 minutos, de a 1000', async () => {
+      await service.checkReceipts(NOW);
+
+      expect(prisma.pushReceiptPending.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { created_at: { lte: new Date('2026-12-10T14:45:00.000Z') } },
+          orderBy: { created_at: 'asc' },
+          take: 1000,
+        }),
+      );
+    });
+
+    it('otro error se loguea con su código, sin el texto del push ni el token', async () => {
+      const warn = jest
+        .spyOn(Logger.prototype, 'warn')
+        .mockImplementation(() => undefined);
+      pending(['t-a', A]);
+      expoAnswers({
+        data: {
+          't-a': {
+            status: 'error',
+            message: MESSAGE.body,
+            details: { error: 'MessageRateExceeded' },
+          },
+        },
+      });
+
+      const summary = await service.checkReceipts(NOW);
+
+      expect(summary.errors).toBe(1);
+      expect(prisma.pushToken.deleteMany).not.toHaveBeenCalled();
+      const logged = String((warn.mock.calls[0] as unknown[])[0]);
+      expect(logged).toContain('MessageRateExceeded');
+      expect(logged).not.toContain(MESSAGE.body);
+      expect(logged).not.toContain(A);
+      warn.mockRestore();
+    });
+
+    it('si Expo falla, tira para que el job quede en ERROR y no borra nada', async () => {
+      pending(['t-a', A]);
+      expoAnswers({ errors: [] }, 503);
+
+      await expect(service.checkReceipts(NOW)).rejects.toThrow(/503/);
+      expect(prisma.pushToken.deleteMany).not.toHaveBeenCalled();
+      expect(prisma.pushReceiptPending.deleteMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('usa EXPO_PUSH_URL para apuntar a un mock', async () => {
+      env.EXPO_PUSH_URL = 'http://localhost:4010';
+      pending(['t-a', A]);
+      expoAnswers({ data: {} });
+
+      await service.checkReceipts(NOW);
+
+      expect(fetchMock.mock.calls[0]?.[0]).toBe(
+        'http://localhost:4010/--/api/v2/push/getReceipts',
+      );
+    });
   });
 });
