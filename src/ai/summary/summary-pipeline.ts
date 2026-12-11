@@ -81,12 +81,14 @@ export interface PipelineStore {
   ): Promise<void>;
 }
 
-/** Una pista entera, ya descifrada y con los fragmentos unidos en orden. */
+/** Una grabación entera, ya descifrada y con los fragmentos unidos en orden. */
 export interface AudioTrack {
   speaker: Speaker;
   audio: Buffer;
   /** Para el nombre del archivo que espera el proveedor (`webm`, `ogg`). */
   extension: string;
+  /** Cuántos segundos después de la primera grabación de la consulta empezó. */
+  offsetSec?: number;
 }
 
 export interface AudioSource {
@@ -226,7 +228,14 @@ export class SummaryPipeline {
     const bySpeaker: Partial<Record<Speaker, TrackSegment[]>> = {};
     for (const track of tracks) {
       const started = Date.now();
-      bySpeaker[track.speaker] = await this.transcriber.transcribe(track);
+      const segments = await this.transcriber.transcribe(track);
+      bySpeaker[track.speaker] = [
+        ...(bySpeaker[track.speaker] ?? []),
+        ...segments.map((segment) => ({
+          ...segment,
+          startSec: segment.startSec + (track.offsetSec ?? 0),
+        })),
+      ];
       await this.store.audit(job, 'AI_TRANSCRIPTION_CALL', {
         provider: this.transcriber.name,
         track: track.speaker,

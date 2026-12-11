@@ -80,7 +80,7 @@ describe('DailyService', () => {
       env = {};
 
       await expect(
-        service.createConsultationRoom(1_800_000_000, 'off'),
+        service.createConsultationRoom(1_800_000_000),
       ).rejects.toBeInstanceOf(ServiceUnavailableException);
       expect(fetchMock).not.toHaveBeenCalled();
     });
@@ -88,7 +88,7 @@ describe('DailyService', () => {
     it('crea la sala privada, con tope de participantes y la expiración del turno', async () => {
       fetchMock.mockResolvedValueOnce(ok({ name: ROOM_NAME, url: ROOM_URL }));
 
-      const room = await service.createConsultationRoom(1_800_000_000, 'off');
+      const room = await service.createConsultationRoom(1_800_000_000);
 
       const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
       expect(url).toBe('https://api.daily.co/v1/rooms');
@@ -122,7 +122,7 @@ describe('DailyService', () => {
       fetchMock.mockResolvedValueOnce(fail(401, 'invalid api key'));
 
       await expect(
-        service.createConsultationRoom(1_800_000_000, 'off'),
+        service.createConsultationRoom(1_800_000_000),
       ).rejects.toMatchObject({ status: HttpStatus.BAD_GATEWAY });
     });
 
@@ -130,7 +130,7 @@ describe('DailyService', () => {
       fetchMock.mockRejectedValueOnce(new Error('ECONNREFUSED 10.0.0.1:443'));
 
       const error: unknown = await service
-        .createConsultationRoom(1_800_000_000, 'off')
+        .createConsultationRoom(1_800_000_000)
         .catch((e: unknown) => e);
 
       expect(error).toBeInstanceOf(DailyApiError);

@@ -54,7 +54,7 @@ el servicio (si la variable no existe, hoy se comporta como `false`).
 | `MERCADOPAGO_WEBHOOK_SECRET`                         | Verificar los webhooks de pago                             | Se rechazan todos los webhooks |
 | `MERCADOPAGO_NOTIFICATION_URL`                       | URL pública **https** del webhook                          | MercadoPago no notifica        |
 | `DAILY_API_KEY`                                      | Videoconsulta                                              | La sala responde 503           |
-| `VIDEO_RECORDING_MODE`                               | `off` o `cloud-audio-only`                                 | Grabación apagada              |
+| `CONSULTATION_RECORDING_ENABLED`                     | `true` habilita la grabación (ENG-125)                     | Grabación apagada              |
 | `RESEND_API_KEY` + `EMAIL_FROM`                      | Emails de turnos y avisos                                  | Emails apagados                |
 | `EXPO_ACCESS_TOKEN`                                  | Push a la app (solo con "Enhanced Security")               | —                              |
 | `JOBS_SECRET`                                        | Jobs periódicos (`/internal/jobs/*`), mínimo 32 caracteres | Los jobs responden 503         |

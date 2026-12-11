@@ -10,7 +10,6 @@ import { randomBytes } from 'node:crypto';
 import {
   CONSULTATION_ROOM_PREFIX,
   consultationRoomProperties,
-  type RecordingMode,
 } from './consultation.config';
 import { DAILY_API_URL } from './daily.config';
 import {
@@ -99,14 +98,13 @@ export class DailyService {
    */
   async createConsultationRoom(
     expiresAtUnix: number,
-    recording: RecordingMode,
   ): Promise<ConsultationRoom> {
     this.assertConfigured();
 
     const room = await this.request<DailyRoomResponse>('POST', '/rooms', {
       name: `${CONSULTATION_ROOM_PREFIX}-${crypto.randomUUID().slice(0, 12)}`,
       privacy: 'private',
-      properties: consultationRoomProperties(expiresAtUnix, recording),
+      properties: consultationRoomProperties(expiresAtUnix),
     });
 
     return { name: room.name, url: room.url };
@@ -122,19 +120,12 @@ export class DailyService {
    * `isOwner` es `true` solo para el profesional: habilita los controles de
    * moderación del Prebuilt. El paciente no debería poder expulsar ni silenciar
    * al profesional en su propia consulta.
-   *
-   * `startRecording` arranca la grabación automáticamente cuando entra quien
-   * tiene el token, sin que nadie toque un botón. Va únicamente en el token del
-   * profesional: es quien responde por el tratamiento de los datos, y así el
-   * paciente no puede iniciar una grabación por su cuenta. Solo tiene efecto si
-   * la sala se creó con `enable_recording` distinto de `off`.
    */
   createConsultationToken(params: {
     roomName: string;
     userName: string;
     isOwner: boolean;
     expiresAtUnix: number;
-    startRecording?: boolean;
   }): Promise<string> {
     this.assertConfigured();
 
@@ -144,7 +135,6 @@ export class DailyService {
         user_name: params.userName,
         is_owner: params.isOwner,
         exp: params.expiresAtUnix,
-        ...(params.startRecording === true && { start_cloud_recording: true }),
       },
     }).then((response) => response.token);
   }

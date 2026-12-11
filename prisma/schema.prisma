@@ -785,6 +785,8 @@ model ConsultationAudioChunk {
   /// `<consultation_id>/<pista>/<uuid>.webm[.enc]` dentro del bucket.
   object_path     String      @db.VarChar(200)
   size_bytes      Int
+  /// Cuándo empezó la grabación a la que pertenece (ENG-125).
+  segment_started_at DateTime? @db.Timestamptz(6)
   created_at      DateTime    @default(now()) @db.Timestamptz(6)
 
   consultation Consultation @relation(fields: [consultation_id], references: [id])

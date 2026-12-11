@@ -6,7 +6,6 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import {
   APPOINTMENT_SELECT,
   type AppointmentRow,
@@ -14,13 +13,13 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import {
-  DEFAULT_RECORDING_MODE,
   JOIN_OPENS_MINUTES_BEFORE,
   isJoinableStatus,
   joinWindowFor,
-  type RecordingMode,
 } from './consultation.config';
 import { DailyService } from './daily.service';
+import { RecordingAvailability } from './recording-availability';
+import { readConsent } from './recording-consent';
 
 /**
  * Ingreso a la videoconsulta de un turno (ENG-56).
@@ -60,11 +59,12 @@ export interface VideoConsultationAccess {
   counterpart: { firstName: string; lastName: string } | null;
   recording: {
     /**
-     * Si esta sala graba el audio de la consulta. El paciente tiene derecho a
-     * saberlo, así que la pantalla muestra un aviso u otro según este valor.
+     * Si se graba el audio de la consulta: lo decide el consentimiento del
+     * paciente (ENG-125). La pantalla muestra un aviso u otro según este valor.
      */
     enabled: boolean;
-    mode: RecordingMode;
+    /** `browser`: graba el navegador, no Daily (ADR-020, punto 2). */
+    mode: 'off' | 'browser';
   };
 }
 
@@ -77,7 +77,7 @@ export class VideoConsultationService {
     private readonly prisma: PrismaService,
     private readonly supabase: SupabaseService,
     private readonly daily: DailyService,
-    private readonly config: ConfigService,
+    private readonly availability: RecordingAvailability,
   ) {}
 
   /**
@@ -99,15 +99,9 @@ export class VideoConsultationService {
       new Date(appointment.scheduled_at),
       appointment.duration_minutes,
     );
-    const recording = this.recordingMode();
     const expiresAtUnix = Math.floor(closesAt.getTime() / 1000);
 
-    const room = await this.ensureRoom(
-      appointment,
-      expiresAtUnix,
-      recording,
-      now,
-    );
+    const room = await this.ensureRoom(appointment, expiresAtUnix, now);
 
     const token = await this.daily.createConsultationToken({
       roomName: room.name,
@@ -118,11 +112,11 @@ export class VideoConsultationService {
       userName: role === 'PROFESIONAL' ? 'Profesional' : 'Paciente',
       isOwner: role === 'PROFESIONAL',
       expiresAtUnix,
-      // Solo el profesional dispara la grabación: es quien responde por el
-      // tratamiento de los datos clínicos.
-      startRecording: role === 'PROFESIONAL' && recording !== 'off',
     });
     await this.recordFirstJoin(appointment.id, role, now);
+    const recording =
+      this.availability.available &&
+      (await readConsent(this.prisma, appointment.id)) === 'GRANTED';
 
     return {
       appointmentId: appointment.id,
@@ -131,7 +125,7 @@ export class VideoConsultationService {
       roomUrl: `${room.url}?t=${token}`,
       expiresAt: closesAt.toISOString(),
       counterpart: await this.findCounterpart(appointment, role),
-      recording: { enabled: recording !== 'off', mode: recording },
+      recording: { enabled: recording, mode: recording ? 'browser' : 'off' },
     };
   }
 
@@ -238,7 +232,6 @@ export class VideoConsultationService {
   private async ensureRoom(
     appointment: AppointmentRow,
     expiresAtUnix: number,
-    recording: RecordingMode,
     now: Date,
   ): Promise<{ name: string; url: string; consultationId: string }> {
     const consultation = await this.prisma.consultation.upsert({
@@ -285,10 +278,7 @@ export class VideoConsultationService {
       };
     }
 
-    const room = await this.daily.createConsultationRoom(
-      expiresAtUnix,
-      recording,
-    );
+    const room = await this.daily.createConsultationRoom(expiresAtUnix);
 
     // Condicional a propósito: se reemplaza solo la sala que se leyó (ninguna,
     // o la vencida). Si entre el `upsert` y este update el otro participante ya
@@ -405,17 +395,5 @@ export class VideoConsultationService {
           });
 
     return row ? { firstName: row.first_name, lastName: row.last_name } : null;
-  }
-
-  /**
-   * Modo de grabación del entorno. Cualquier valor que no sea exactamente
-   * `cloud-audio-only` cae en `off`: ante una variable mal escrita, la opción
-   * segura es no grabar.
-   */
-  private recordingMode(): RecordingMode {
-    return this.config.get<string>('VIDEO_RECORDING_MODE') ===
-      'cloud-audio-only'
-      ? 'cloud-audio-only'
-      : DEFAULT_RECORDING_MODE;
   }
 }
