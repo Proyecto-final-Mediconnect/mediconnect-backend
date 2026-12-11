@@ -2,7 +2,11 @@ import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { AppointmentNotificationsService } from './appointment-notifications.service';
-import { EmailDeliveryError, EmailService } from './email.service';
+import {
+  type EmailMessage,
+  EmailDeliveryError,
+  EmailService,
+} from './email.service';
 import { PushService } from './push.service';
 
 /**
@@ -23,6 +27,7 @@ const APPOINTMENT = {
   created_at: new Date(NOW.getTime() - HOUR),
   patient: { first_name: 'Juan', profile: { email: 'juan@test.local' } },
   professional: { first_name: 'Ana', last_name: 'Gómez' },
+  updated_at: new Date('2026-09-02T12:00:00.000Z'),
 };
 
 describe('AppointmentNotificationsService', () => {
@@ -88,6 +93,20 @@ describe('AppointmentNotificationsService', () => {
         where: { id: 'notif-1' },
         data: { sent_at: NOW },
       });
+    });
+
+    it('test_should_attach_ics_to_confirmation_email', async () => {
+      await service.sendConfirmation('turno-1', NOW);
+
+      const [[mail]] = email.send.mock.calls as [[EmailMessage]];
+      expect(mail.attachments?.[0].filename).toBe('turno.ics');
+      expect(
+        Buffer.from(mail.attachments![0].content, 'base64').toString(),
+      ).toContain('UID:turno-1');
+      expect(mail.html).toContain('Agregar a Google Calendar');
+      expect(mail.text).toContain(
+        'https://calendar.google.com/calendar/render',
+      );
     });
 
     it('si otro proceso ya lo reclamó, no manda', async () => {

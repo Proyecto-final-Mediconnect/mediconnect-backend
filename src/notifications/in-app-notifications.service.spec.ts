@@ -17,8 +17,18 @@ const APPOINTMENT = {
   professional_id: PRO_ID,
   scheduled_at: new Date('2026-10-23T13:30:00.000Z'), // viernes 10:30 en AR
   duration_minutes: 30,
-  patient: { first_name: 'Julián', last_name: 'Pérez' },
-  professional: { first_name: 'Ana', profile: { email: 'ana@pro.test' } },
+  created_at: new Date('2026-10-01T12:00:00.000Z'),
+  updated_at: new Date('2026-10-31T12:00:00.000Z'),
+  patient: {
+    first_name: 'Julián',
+    last_name: 'Pérez',
+    profile: { email: 'julian@test.local' },
+  },
+  professional: {
+    first_name: 'Ana',
+    last_name: 'Gómez',
+    profile: { email: 'ana@pro.test' },
+  },
 };
 
 const NOW_AVISO = new Date('2026-10-31T12:00:00.000Z');
@@ -155,10 +165,15 @@ describe('InAppNotificationsService', () => {
         { previousScheduledAt: '2026-10-22T13:30:00.000Z' },
         { replace: true },
       );
-      expect(email.send).toHaveBeenCalledTimes(1);
+      // Al profesional y, con el calendario nuevo, al paciente (ENG-193).
+      expect(email.send).toHaveBeenCalledTimes(2);
       expect(email.send.mock.calls[0][0].idempotencyKey).toContain(
         '2026-10-22T13:30:00.000Z',
       );
+      expect(email.send.mock.calls[1][0]).toMatchObject({
+        to: 'julian@test.local',
+        attachments: [{ filename: 'turno.ics' }],
+      });
     });
 
     it('si el mail falla, el aviso in-app queda igual y no tira', async () => {
