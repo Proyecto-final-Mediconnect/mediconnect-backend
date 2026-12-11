@@ -2,15 +2,15 @@
  * ENG-214 — El audio de la consulta en el bucket privado `consultation-audio`
  * (ADR-020, puntos 2 y 7).
  *
- * Lo escribe la captura del navegador del profesional (ENG-125): un fragmento
- * por minuto y por pista, cifrado con la DEK del paciente, en
+ * Lo escribe la captura del navegador de cada participante (ENG-125): un
+ * fragmento por minuto, cifrado con la DEK del paciente, en
  * `<consultation_id>/<pista>/<uuid>.webm.enc`, con su fila en
  * `consultation_audio_chunks`. Este archivo es el otro lado del contrato: lo lee
  * el pipeline y lo borra apenas guarda la transcripción.
  *
- * Los fragmentos de una pista salen de un mismo `MediaRecorder`, así que
- * concatenados en orden forman un archivo válido (el primero trae el
- * encabezado del contenedor).
+ * Los fragmentos de una grabación (un `MediaRecorder`) concatenados en orden
+ * forman un archivo válido; el primero trae el encabezado del contenedor. Una
+ * pista puede tener varias grabaciones, si la página se recargó.
  */
 import { createClient } from '@supabase/supabase-js';
 import type {
@@ -18,6 +18,7 @@ import type {
   AudioTrack,
   PipelineJob,
 } from '../ai/summary/summary-pipeline';
+import { startsWebmRecording } from '../ai/summary/webm';
 import type { ClinicalDataCipher } from '../common/crypto/clinical-data-cipher';
 import { storedFileAt } from '../common/crypto/data-encryption';
 import type { PrismaService } from '../prisma/prisma.service';
@@ -61,21 +62,38 @@ export class SupabaseAudioStore implements AudioSource {
     const chunks = await this.prisma.consultationAudioChunk.findMany({
       where: { consultation_id: job.consultationId },
       orderBy: [{ track: 'asc' }, { sequence: 'asc' }],
-      select: { track: true, object_path: true },
+      select: { track: true, object_path: true, segment_started_at: true },
     });
 
-    const parts = new Map<AudioTrack['speaker'], Buffer[]>();
-    let extension = 'webm';
+    const recordings: {
+      speaker: AudioTrack['speaker'];
+      parts: Buffer[];
+      extension: string;
+      startedAt: number | null;
+    }[] = [];
     for (const chunk of chunks) {
       const bytes = await this.read(job.patientId, chunk.object_path);
-      parts.set(chunk.track, [...(parts.get(chunk.track) ?? []), bytes]);
-      extension = extensionOf(chunk.object_path);
+      if (startsWebmRecording(bytes)) {
+        recordings.push({
+          speaker: chunk.track,
+          parts: [bytes],
+          extension: extensionOf(chunk.object_path),
+          startedAt: chunk.segment_started_at?.getTime() ?? null,
+        });
+        continue;
+      }
+      // Sin un encabezado antes, el fragmento no se puede decodificar.
+      const current = recordings.at(-1);
+      if (current?.speaker === chunk.track) current.parts.push(bytes);
     }
 
-    return [...parts.entries()].map(([speaker, buffers]) => ({
+    const starts = recordings.flatMap((r) => r.startedAt ?? []);
+    const origin = Math.min(...starts);
+    return recordings.map(({ speaker, parts, extension, startedAt }) => ({
       speaker,
-      audio: Buffer.concat(buffers),
+      audio: Buffer.concat(parts),
       extension,
+      offsetSec: startedAt === null ? 0 : (startedAt - origin) / 1000,
     }));
   }
 

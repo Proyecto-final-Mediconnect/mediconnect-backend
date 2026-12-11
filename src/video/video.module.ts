@@ -1,5 +1,4 @@
 import { Module } from '@nestjs/common';
-import { AuthModule } from '../auth/auth.module';
 import { ConsultationAudioController } from './consultation-audio.controller';
 import { ConsultationAudioService } from './consultation-audio.service';
 import { DailyService } from './daily.service';
@@ -11,7 +10,6 @@ import { VideoConsultationController } from './video-consultation.controller';
 import { VideoConsultationService } from './video-consultation.service';
 
 @Module({
-  imports: [AuthModule],
   // ENG-151: el banco de pruebas del spike de Daily (`/video/spike`, ENG-51) se
   // borró. Quedan la videoconsulta (ENG-56) y la prueba de cámara y micrófono.
   controllers: [

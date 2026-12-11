@@ -10,6 +10,7 @@ import { AUDIO_BUCKET } from '../ai-summaries/audio-store';
 import { ENQUEUE_GRACE_MS } from '../ai-summaries/ai-summary-queue.service';
 import { ClinicalDataCipher } from '../common/crypto/clinical-data-cipher';
 import { storedFileAt } from '../common/crypto/data-encryption';
+import { startsWebmRecording } from '../ai/summary/webm';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { joinWindowFor } from './consultation.config';
@@ -20,13 +21,14 @@ import { readConsent } from './recording-consent';
 /** Un minuto en Opus a 24 kbps pesa ~180 KB. */
 export const MAX_AUDIO_CHUNK_BYTES = 1024 * 1024;
 
-/** Cabecera de un contenedor WebM (EBML). */
-const WEBM_MAGIC = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
+/** Un fragmento por minuto: cubre una consulta larga con varias recargas. */
+const MAX_CHUNKS_PER_TRACK = 300;
 
 /**
- * ENG-125 — Recibe los fragmentos de audio que graba el navegador del
- * profesional, los cifra con la clave del paciente y los deja donde los lee el
- * pipeline (`ai-summaries/audio-store.ts`).
+ * ENG-125 — Recibe los fragmentos de audio que graba cada participante de su
+ * propio micrófono, los cifra con la clave del paciente y los deja donde los lee
+ * el pipeline (`ai-summaries/audio-store.ts`). La pista sale del turno, no del
+ * cliente: nadie puede hablar en nombre del otro.
  */
 @Injectable()
 export class ConsultationAudioService {
@@ -47,7 +49,9 @@ export class ConsultationAudioService {
     const consultation = await this.prisma.consultation.findFirst({
       where: {
         id: consultationId,
-        appointment: { professional_id: userId },
+        appointment: {
+          OR: [{ patient_id: userId }, { professional_id: userId }],
+        },
       },
       select: {
         ended_at: true,
@@ -56,6 +60,7 @@ export class ConsultationAudioService {
           select: {
             id: true,
             patient_id: true,
+            professional_id: true,
             scheduled_at: true,
             duration_minutes: true,
           },
@@ -85,24 +90,28 @@ export class ConsultationAudioService {
     if (consultation.summary || now < opensAt || now.getTime() > deadline) {
       throw new ConflictException('La consulta ya no recibe audio.');
     }
-    // Solo el primero trae el encabezado del contenedor.
-    if (
-      bytes.length === 0 ||
-      (chunk.sequence === 0 && !bytes.subarray(0, 4).equals(WEBM_MAGIC))
-    ) {
+    const track =
+      appointment.patient_id === userId ? 'PACIENTE' : 'PROFESIONAL';
+    const stored = await this.prisma.consultationAudioChunk.count({
+      where: { consultation_id: consultationId, track },
+    });
+    if (stored >= MAX_CHUNKS_PER_TRACK) {
+      throw new ConflictException('La consulta ya no recibe audio.');
+    }
+    if (bytes.length === 0 || (stored === 0 && !startsWebmRecording(bytes))) {
       throw new BadRequestException('El fragmento no es audio WebM.');
     }
 
     const key = {
       consultation_id: consultationId,
-      track: chunk.track,
+      track,
       sequence: chunk.sequence,
-    };
+    } as const;
     // Un reintento de la web no duplica el fragmento.
     if (await this.exists(key)) return { stored: false };
 
     const objectId = randomUUID();
-    const path = `${consultationId}/${chunk.track}/${objectId}.webm.enc`;
+    const path = `${consultationId}/${track}/${objectId}.webm.enc`;
     const sealed = await this.cipher.sealFile(
       appointment.patient_id,
       storedFileAt(AUDIO_BUCKET, objectId),
@@ -118,7 +127,12 @@ export class ConsultationAudioService {
 
     try {
       await this.prisma.consultationAudioChunk.create({
-        data: { ...key, object_path: path, size_bytes: bytes.length },
+        data: {
+          ...key,
+          object_path: path,
+          size_bytes: bytes.length,
+          segment_started_at: new Date(now.getTime() - chunk.ageMs),
+        },
       });
     } catch (cause) {
       // Sin fila, la purga no lo encontraría: se borra ya.
@@ -131,7 +145,7 @@ export class ConsultationAudioService {
 
   private async exists(key: {
     consultation_id: string;
-    track: UploadAudioChunkDto['track'];
+    track: 'PROFESIONAL' | 'PACIENTE';
     sequence: number;
   }): Promise<boolean> {
     return (await this.prisma.consultationAudioChunk.count({ where: key })) > 0;

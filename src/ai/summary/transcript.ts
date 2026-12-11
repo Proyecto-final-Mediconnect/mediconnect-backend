@@ -3,8 +3,8 @@
  *
  * Cada pista (profesional y paciente) se transcribe por separado y después se
  * unen por marca de tiempo: así se sabe quién dijo cada cosa sin pagar
- * diarización. Las dos pistas arrancan juntas (las graba el mismo navegador), así
- * que sus segundos son comparables.
+ * diarización. Cada participante graba la suya (ENG-125), y el
+ * desfase de cada grabación ya viene sumado a sus segundos.
  *
  * Sin dependencias: lo importa el pipeline que corre en GitHub Actions.
  */

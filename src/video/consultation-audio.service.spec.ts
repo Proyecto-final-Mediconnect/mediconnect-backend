@@ -12,7 +12,7 @@ import { RECORDING_CONSENT_VERSION } from './recording-consent';
 
 const NOW = new Date('2026-12-10T15:05:00.000Z');
 const WEBM = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 1, 2]);
-const FIRST = { track: 'PROFESIONAL' as const, sequence: 0 };
+const FIRST = { sequence: 10, ageMs: 60_000 };
 
 function build({
   found = true,
@@ -30,6 +30,7 @@ function build({
               appointment: {
                 id: 't1',
                 patient_id: 'paciente',
+                professional_id: 'pro',
                 scheduled_at: new Date('2026-12-10T15:00:00.000Z'),
                 duration_minutes: 30,
               },
@@ -44,7 +45,12 @@ function build({
       }),
     },
     consultationAudioChunk: {
-      count: jest.fn().mockResolvedValue(existing),
+      // Primero cuántos hay en la pista; después si este ya está.
+      count: jest.fn((args: { where: { sequence?: number } }) =>
+        Promise.resolve(
+          args.where.sequence === undefined ? existing : existing,
+        ),
+      ),
       create: jest.fn(),
     },
   };
@@ -75,7 +81,21 @@ describe('ConsultationAudioService', () => {
     const [path, body] = upload.mock.calls[0] as [string, Buffer];
     expect(path).toMatch(/^c1\/PROFESIONAL\/[0-9a-f-]{36}\.webm\.enc$/);
     expect(body).toEqual(Buffer.from('cifrado'));
-    expect(prisma.consultationAudioChunk.create).toHaveBeenCalled();
+    expect(prisma.consultationAudioChunk.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        track: 'PROFESIONAL',
+        segment_started_at: new Date(NOW.getTime() - 60_000),
+      }) as unknown,
+    });
+  });
+
+  it('el paciente solo puede grabar su propia pista', async () => {
+    const { service, upload } = build();
+
+    await service.store('paciente', 'c1', FIRST, WEBM, NOW);
+
+    const [path] = upload.mock.calls[0] as [string];
+    expect(path.startsWith('c1/PACIENTE/')).toBe(true);
   });
 
   it('un reintento no duplica el fragmento', async () => {
@@ -88,7 +108,7 @@ describe('ConsultationAudioService', () => {
   });
 
   it.each([
-    ['la consulta es de otro profesional', { found: false }, NotFoundException],
+    ['no participa de la consulta', { found: false }, NotFoundException],
     [
       'el paciente no consintió',
       { consent: 'RECORDING_CONSENT_DECLINED' },
