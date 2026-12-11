@@ -7,6 +7,7 @@ import {
   InternalServerErrorException,
   Logger,
   NotFoundException,
+  ForbiddenException,
 } from '@nestjs/common';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -15,7 +16,10 @@ import {
   resourceLabel,
   type AccessStatus,
 } from './access-history';
-import { OpenEmergencySessionDto } from './dto/open-emergency-session.dto';
+import {
+  OpenEmergencySessionDto,
+  OpenVerifiedSessionDto,
+} from './dto/open-emergency-session.dto';
 import { UpdateMediPassScopeDto } from './dto/update-medipass-scope.dto';
 import { applyScope, MediPassScope, resolveScope } from './medipass-scope';
 import {
@@ -80,7 +84,12 @@ export interface EmergencySessionStatusResponse {
 /** Un acceso de un consultante al MediPass, con lo que miró (ENG-76). */
 export interface MediPassAccessView {
   sesionId: string;
-  consultante: { nombre: string | null; matricula: string | null };
+  consultante: {
+    nombre: string | null;
+    matricula: string | null;
+    /** `true` si entró con su cuenta de profesional validado (ENG-139). */
+    verificada: boolean;
+  };
   origen: MediPassOrigin;
   inicio: string;
   vence: string;
@@ -343,6 +352,50 @@ export class MediPassService {
   async openSession(
     dto: OpenEmergencySessionDto,
   ): Promise<EmergencySessionResponse> {
+    return this.open(dto, {
+      nombre: dto.nombre,
+      matricula: dto.matricula,
+      profileId: null,
+    });
+  }
+
+  /**
+   * Canje de un profesional con matrícula validada (ENG-139): quién es sale de
+   * la base, no de lo que mande el cliente.
+   */
+  async openVerifiedSession(
+    userId: string,
+    dto: OpenVerifiedSessionDto,
+  ): Promise<EmergencySessionResponse> {
+    const professional = await this.prisma.professional.findUnique({
+      where: { profile_id: userId },
+      select: {
+        status: true,
+        first_name: true,
+        last_name: true,
+        license_number: true,
+      },
+    });
+    if (professional?.status !== 'VALIDADO') {
+      throw new ForbiddenException(
+        'Tu cuenta no tiene la matrícula validada. Completá tus datos para entrar.',
+      );
+    }
+    return this.open(dto, {
+      nombre: `${professional.first_name} ${professional.last_name}`.trim(),
+      matricula: professional.license_number,
+      profileId: userId,
+    });
+  }
+
+  private async open(
+    dto: OpenVerifiedSessionDto,
+    consultant: {
+      nombre: string;
+      matricula: string;
+      profileId: string | null;
+    },
+  ): Promise<EmergencySessionResponse> {
     const ahora = new Date();
     const credencial = await this.resolveCredential(dto, ahora);
 
@@ -356,8 +409,9 @@ export class MediPassService {
           patient_id: credencial.patientId,
           medipass_code_id: credencial.codeId,
           emergency_card_id: credencial.cardId,
-          consultant_name: dto.nombre,
-          consultant_license: dto.matricula ?? null,
+          consultant_profile_id: consultant.profileId,
+          consultant_name: consultant.nombre,
+          consultant_license: consultant.matricula,
           expires_at: expiraEl,
         },
       });
@@ -376,6 +430,22 @@ export class MediPassService {
           resource_accessed: 'medipass.vital',
         },
       });
+
+      await tx.auditLog.create({
+        data: {
+          actor_id: consultant.profileId,
+          action: 'MEDIPASS_ACCESS_OPENED',
+          resource_type: 'medipass_sessions',
+          resource_id: sessionId,
+          metadata: {
+            patientId: credencial.patientId,
+            consultante: consultant.nombre,
+            matricula: consultant.matricula,
+            verificada: consultant.profileId !== null,
+            origen: credencial.cardId ? 'TARJETA' : 'CODIGO',
+          },
+        },
+      });
     });
 
     // Después del commit: el acceso ya existe y quedó en la bitácora. El aviso
@@ -384,8 +454,9 @@ export class MediPassService {
       credencial.patientId,
       {
         sesionId: sessionId,
-        consultante: dto.nombre,
-        matricula: dto.matricula ?? null,
+        consultante: consultant.nombre,
+        matricula: consultant.matricula,
+        verificada: consultant.profileId !== null,
         origen: credencial.cardId ? 'TARJETA' : 'CODIGO',
       },
       ahora,
@@ -408,7 +479,7 @@ export class MediPassService {
    * le diría a quien prueba tokens cuáles fueron reales.
    */
   private async resolveCredential(
-    dto: OpenEmergencySessionDto,
+    dto: OpenVerifiedSessionDto,
     ahora: Date,
   ): Promise<{
     patientId: string;
@@ -694,6 +765,7 @@ export class MediPassService {
         id: true,
         consultant_name: true,
         consultant_license: true,
+        consultant_profile_id: true,
         emergency_card_id: true,
         started_at: true,
         expires_at: true,
@@ -716,6 +788,7 @@ export class MediPassService {
         consultante: {
           nombre: s.consultant_name,
           matricula: s.consultant_license,
+          verificada: Boolean(s.consultant_profile_id),
         },
         origen: s.emergency_card_id ? 'TARJETA' : 'CODIGO',
         inicio: s.started_at.toISOString(),

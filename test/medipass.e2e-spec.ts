@@ -345,7 +345,11 @@ describe('MediPass (e2e)', () => {
   });
 
   describe('POST /medipass/sessions', () => {
-    const valido = { codigo: 'BCD23FGH', nombre: 'Dra. Paula Ferrer' };
+    const valido = {
+      codigo: 'BCD23FGH',
+      nombre: 'Dra. Paula Ferrer',
+      matricula: 'MP 12345',
+    };
 
     it('es público: abre el acceso sin ninguna sesión', async () => {
       // Es el punto del MediPass. Quien escanea el QR en una guardia no tiene
@@ -482,7 +486,11 @@ describe('MediPass (e2e)', () => {
   });
 
   describe('POST /medipass/sessions con la tarjeta (ENG-176)', () => {
-    const conTarjeta = { tarjeta: TARJETA, nombre: 'Dr. Pablo Rivas' };
+    const conTarjeta = {
+      tarjeta: TARJETA,
+      nombre: 'Dr. Pablo Rivas',
+      matricula: 'MP 12345',
+    };
 
     it('es público y abre el acceso con la tarjeta', async () => {
       cardFindFirst.mockResolvedValue({

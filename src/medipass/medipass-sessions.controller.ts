@@ -6,17 +6,25 @@ import {
   HttpStatus,
   Param,
   Post,
+  Req,
+  UseGuards,
 } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
+import type { Request } from 'express';
+import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { requireAuth } from '../common/http/require-auth';
 import { SkipLegal } from '../legal/skip-legal.decorator';
 import { CanjeGlobalThrottle } from './canje-global-throttle.decorator';
-import { OpenEmergencySessionDto } from './dto/open-emergency-session.dto';
+import {
+  OpenEmergencySessionDto,
+  OpenVerifiedSessionDto,
+} from './dto/open-emergency-session.dto';
 import { MediPassService } from './medipass.service';
 
 /**
  * El acceso de emergencia al MediPass (HU-34, ENG-73).
  *
- * **Las dos rutas son públicas y es el único lugar del backend donde se
+ * **El canje y la consulta son públicos y es el único lugar del backend donde se
  * devuelven datos de salud sin sesión.** Quien las usa es un médico de guardia
  * que escaneó un QR con la cámara del celular y no tiene cuenta en la
  * plataforma; la autorización es el código, que vale cinco minutos.
@@ -63,6 +71,19 @@ export class MediPassSessionsController {
   @HttpCode(HttpStatus.CREATED)
   open(@Body() dto: OpenEmergencySessionDto) {
     return this.medipass.openSession(dto);
+  }
+
+  /**
+   * El mismo canje para un profesional con sesión y matrícula validada
+   * (ENG-139): no completa nada y el acceso queda marcado como verificado.
+   */
+  @Post('profesional')
+  @UseGuards(JwtAuthGuard)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  @CanjeGlobalThrottle()
+  @HttpCode(HttpStatus.CREATED)
+  openVerified(@Req() req: Request, @Body() dto: OpenVerifiedSessionDto) {
+    return this.medipass.openVerifiedSession(requireAuth(req).userId, dto);
   }
 
   /**

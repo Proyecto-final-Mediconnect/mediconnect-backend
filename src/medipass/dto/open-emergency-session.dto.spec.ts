@@ -13,7 +13,11 @@ async function invalidProps(obj: Record<string, unknown>): Promise<string[]> {
 }
 
 describe('OpenEmergencySessionDto', () => {
-  const valid = { codigo: 'BCD23FGH', nombre: 'Dra. Paula Ferrer' };
+  const valid = {
+    codigo: 'BCD23FGH',
+    nombre: 'Dra. Paula Ferrer',
+    matricula: 'MP 12345',
+  };
 
   it('acepta datos válidos', async () => {
     expect(await invalidProps(valid)).toHaveLength(0);
@@ -60,8 +64,17 @@ describe('OpenEmergencySessionDto', () => {
     expect(dto.matricula).toBe('MP 12345');
   });
 
-  it('la matrícula es opcional', async () => {
-    expect(await invalidProps(valid)).toHaveLength(0);
+  it('exige una matrícula con formato (ENG-139)', async () => {
+    const { codigo, nombre } = valid;
+    expect(await invalidProps({ codigo, nombre })).toContain('matricula');
+    for (const matricula of ['', 'no tengo', 'MN 12', "1' or '1"]) {
+      expect(await invalidProps({ ...valid, matricula })).toContain(
+        'matricula',
+      );
+    }
+    for (const matricula of ['123456', 'MN 123456', 'M.P. 4567', 'MP-889']) {
+      expect(await invalidProps({ ...valid, matricula })).toHaveLength(0);
+    }
   });
 
   it('rechaza una matrícula desproporcionada', async () => {

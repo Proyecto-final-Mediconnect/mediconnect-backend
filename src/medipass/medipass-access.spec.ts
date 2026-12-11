@@ -31,6 +31,7 @@ describe('toMediPassAccess', () => {
       id: '55555555-5555-4555-8555-555555555555',
       consultante: 'Dr. Pablo Rivas',
       matricula: 'MP 12345',
+      verificada: false,
       desde: '2026-10-21T14:50:00.000Z',
       expiraEl: '2026-10-21T15:20:00.000Z',
       minutosRestantes: 20,

@@ -401,6 +401,8 @@ export class InAppNotificationsService {
       sesionId: string;
       consultante: string;
       matricula: string | null;
+      /** Entró con su cuenta de profesional validado (ENG-139). */
+      verificada?: boolean;
       /** Por dónde entró: el código rotativo o la tarjeta de emergencia (ENG-176). */
       origen?: 'CODIGO' | 'TARJETA';
     },

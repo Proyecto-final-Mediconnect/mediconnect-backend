@@ -1,6 +1,5 @@
 import { Transform } from 'class-transformer';
 import {
-  IsOptional,
   IsString,
   Length,
   Matches,
@@ -28,6 +27,12 @@ export const TARJETA_PATTERN = new RegExp(
   `^[A-Za-z0-9_-]{${CARD_TOKEN_LENGTH}}$`,
 );
 
+/**
+ * Formato de matrícula: sigla opcional ("MN", "M.P.") y de 3 a 8 dígitos. No se
+ * consulta ningún registro: solo descarta lo que no puede ser una matrícula.
+ */
+export const MATRICULA_PATTERN = /^[A-Za-z.]{0,8}[ -]?\d{3,8}$/;
+
 /** Saca espacios y guiones: el código se dicta y se escribe "BCD2-3FGH". */
 function normalizarCodigo(value: unknown): unknown {
   if (typeof value !== 'string') return value;
@@ -37,6 +42,43 @@ function normalizarCodigo(value: unknown): unknown {
 /** Recorta un string de texto libre; deja pasar el resto para que lo rechace el validador. */
 function recortar(value: unknown): unknown {
   return typeof value === 'string' ? value.trim() : value;
+}
+
+/**
+ * La credencial del paciente: el código o la tarjeta. Es todo lo que manda un
+ * profesional con cuenta validada (ENG-139).
+ */
+export class OpenVerifiedSessionDto {
+  /**
+   * El código rotativo que muestra la pantalla del paciente. Obligatorio salvo
+   * que venga `tarjeta`: se entra por uno de los dos, nunca por ambos (eso lo
+   * rechaza `MediPassService.openSession` con 400).
+   */
+  @ValidateIf((o: OpenVerifiedSessionDto) => o.tarjeta === undefined)
+  @Transform(({ value }) => normalizarCodigo(value))
+  @IsString({ message: 'El código es obligatorio' })
+  @Length(CODE_LENGTH, CODE_LENGTH, {
+    message: `El código tiene ${CODE_LENGTH} caracteres`,
+  })
+  @Matches(CODIGO_PATTERN, {
+    message: 'El código tiene caracteres que no corresponden',
+  })
+  codigo?: string;
+
+  /**
+   * El token de la tarjeta de emergencia (ENG-176), el QR fijo que el paciente
+   * lleva impreso. Llega en el fragmento de la URL (`#tarjeta=...`), que el
+   * navegador no manda a ningún servidor ni deja en ningún log, y la web lo pasa
+   * acá. No se normaliza: es base64url y distingue mayúsculas.
+   *
+   * Un token mal formado es un 400 por el mismo motivo que el código: es algo
+   * que quien consulta puede revisar. Uno bien formado que no existe o se
+   * desactivó es el mismo 404 genérico.
+   */
+  @ValidateIf((o: OpenVerifiedSessionDto) => o.tarjeta !== undefined)
+  @IsString({ message: 'La tarjeta no es válida' })
+  @Matches(TARJETA_PATTERN, { message: 'La tarjeta no es válida' })
+  tarjeta?: string;
 }
 
 /**
@@ -60,38 +102,7 @@ function recortar(value: unknown): unknown {
  * contestara "código inválido", el médico le pediría otro código al paciente en
  * vez de corregir el tipeo.
  */
-export class OpenEmergencySessionDto {
-  /**
-   * El código rotativo que muestra la pantalla del paciente. Obligatorio salvo
-   * que venga `tarjeta`: se entra por uno de los dos, nunca por ambos (eso lo
-   * rechaza `MediPassService.openSession` con 400).
-   */
-  @ValidateIf((o: OpenEmergencySessionDto) => o.tarjeta === undefined)
-  @Transform(({ value }) => normalizarCodigo(value))
-  @IsString({ message: 'El código es obligatorio' })
-  @Length(CODE_LENGTH, CODE_LENGTH, {
-    message: `El código tiene ${CODE_LENGTH} caracteres`,
-  })
-  @Matches(CODIGO_PATTERN, {
-    message: 'El código tiene caracteres que no corresponden',
-  })
-  codigo?: string;
-
-  /**
-   * El token de la tarjeta de emergencia (ENG-176), el QR fijo que el paciente
-   * lleva impreso. Llega en el fragmento de la URL (`#tarjeta=...`), que el
-   * navegador no manda a ningún servidor ni deja en ningún log, y la web lo pasa
-   * acá. No se normaliza: es base64url y distingue mayúsculas.
-   *
-   * Un token mal formado es un 400 por el mismo motivo que el código: es algo
-   * que quien consulta puede revisar. Uno bien formado que no existe o se
-   * desactivó es el mismo 404 genérico.
-   */
-  @ValidateIf((o: OpenEmergencySessionDto) => o.tarjeta !== undefined)
-  @IsString({ message: 'La tarjeta no es válida' })
-  @Matches(TARJETA_PATTERN, { message: 'La tarjeta no es válida' })
-  tarjeta?: string;
-
+export class OpenEmergencySessionDto extends OpenVerifiedSessionDto {
   /**
    * Quién está mirando. **Obligatorio**: el historial de accesos (HU-38,
    * ENG-76) existe para que el paciente vea quién abrió su ficha, y una fila sin
@@ -104,16 +115,14 @@ export class OpenEmergencySessionDto {
   nombre!: string;
 
   /**
-   * Matrícula profesional, opcional.
-   *
-   * Opcional porque no todo el que necesita abrir una ficha en una urgencia la
-   * tiene a mano, y porque hoy la validación de matrículas es un procedimiento
-   * manual (ENG-109): exigirla daría una sensación de verificación que no
-   * existe. Se guarda tal como la declara quien consulta.
+   * Matrícula profesional. **Obligatoria** (ENG-139): se guarda como la declara
+   * quien consulta y se muestra como declarada, no verificada. El profesional
+   * con cuenta validada entra por `POST /medipass/sessions/profesional`.
    */
-  @IsOptional()
   @Transform(({ value }) => recortar(value))
-  @IsString({ message: 'La matrícula no es válida' })
-  @MaxLength(30, { message: 'La matrícula es demasiado larga' })
-  matricula?: string;
+  @IsString({ message: 'La matrícula es obligatoria' })
+  @Matches(MATRICULA_PATTERN, {
+    message: 'La matrícula no es válida. Ejemplo: MN 123456',
+  })
+  matricula!: string;
 }

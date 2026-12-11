@@ -40,6 +40,7 @@ type PrismaMock = {
   };
   mediPassAccessLog: { create: jest.Mock };
   auditLog: { create: jest.Mock };
+  professional: { findUnique: jest.Mock };
   $transaction: jest.Mock;
   $executeRaw: jest.Mock;
 };
@@ -69,6 +70,7 @@ describe('MediPassService', () => {
       },
       mediPassAccessLog: { create: jest.fn() },
       auditLog: { create: jest.fn() },
+      professional: { findUnique: jest.fn() },
       $transaction: jest.fn(),
       $executeRaw: jest.fn().mockResolvedValue(0),
     };
@@ -207,6 +209,43 @@ describe('MediPassService', () => {
       expect(sesion.data.consultant_license).toBe('MP 12345');
     });
 
+    it('un profesional validado entra con sus datos de la base (ENG-139)', async () => {
+      prisma.mediPassCode.findFirst.mockResolvedValue(codeVigente());
+      prisma.professional.findUnique.mockResolvedValue({
+        status: 'VALIDADO',
+        first_name: 'Ana',
+        last_name: 'Gómez',
+        license_number: 'MN 5555',
+      });
+
+      await service.openVerifiedSession('pro-1', { codigo: 'BCD23FGH' });
+
+      expect(prisma.mediPassSession.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          consultant_profile_id: 'pro-1',
+          consultant_name: 'Ana Gómez',
+          consultant_license: 'MN 5555',
+        }) as unknown,
+      });
+      expect(prisma.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          actor_id: 'pro-1',
+          action: 'MEDIPASS_ACCESS_OPENED',
+        }) as unknown,
+      });
+    });
+
+    it('sin matrícula validada no hay acceso verificado', async () => {
+      prisma.professional.findUnique.mockResolvedValue({
+        status: 'PENDIENTE_VALIDACION_MATRICULA',
+      });
+
+      await expect(
+        service.openVerifiedSession('pro-1', { codigo: 'BCD23FGH' }),
+      ).rejects.toThrow('matrícula validada');
+      expect(prisma.mediPassSession.create).not.toHaveBeenCalled();
+    });
+
     it('le avisa al paciente quién abrió su MediPass (ENG-177)', async () => {
       prisma.mediPassCode.findFirst.mockResolvedValue(codeVigente());
 
@@ -218,6 +257,7 @@ describe('MediPassService', () => {
           sesionId: res.sesionId,
           consultante: 'Dra. Paula Ferrer',
           matricula: 'MP 12345',
+          verificada: false,
           origen: 'CODIGO',
         },
         expect.any(Date),
@@ -232,17 +272,6 @@ describe('MediPassService', () => {
       await service.openSession(dto);
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1);
-    });
-
-    it('sin matrícula guarda null y no un string vacío', async () => {
-      prisma.mediPassCode.findFirst.mockResolvedValue(codeVigente());
-
-      await service.openSession({ codigo: dto.codigo, nombre: dto.nombre });
-
-      const sesion = prisma.mediPassSession.create.mock.calls[0][0] as {
-        data: { consultant_license: string | null };
-      };
-      expect(sesion.data.consultant_license).toBeNull();
     });
 
     it('marca used_at en el primer canje', async () => {
@@ -376,6 +405,7 @@ describe('MediPassService', () => {
       const res = await service.openSession({
         codigo: 'BCD23FGH',
         nombre: 'Dra. Ferrer',
+        matricula: 'MP 1234',
       });
 
       expect('medicacion' in res.vital).toBe(false);
@@ -524,7 +554,11 @@ describe('MediPassService', () => {
         accesos: [
           {
             sesionId: SESSION,
-            consultante: { nombre: 'Dra. Paula Ferrer', matricula: 'MP-12345' },
+            consultante: {
+              nombre: 'Dra. Paula Ferrer',
+              matricula: 'MP-12345',
+              verificada: false,
+            },
             origen: 'CODIGO',
             inicio: inicio.toISOString(),
             vence: '2026-10-18T14:30:00.000Z',
