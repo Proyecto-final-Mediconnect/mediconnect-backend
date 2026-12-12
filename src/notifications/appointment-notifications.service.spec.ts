@@ -102,7 +102,7 @@ describe('AppointmentNotificationsService', () => {
       expect(mail.attachments?.[0].filename).toBe('turno.ics');
       expect(
         Buffer.from(mail.attachments![0].content, 'base64').toString(),
-      ).toContain('UID:turno-1');
+      ).toContain('UID:turno-1@mediconnect');
       expect(mail.html).toContain('Agregar a Google Calendar');
       expect(mail.text).toContain(
         'https://calendar.google.com/calendar/render',

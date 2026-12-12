@@ -45,7 +45,7 @@ describe('AppointmentCalendarService', () => {
       expect(Buffer.byteLength(line)).toBeLessThanOrEqual(75);
     }
     const text = unfold(ics);
-    expect(text).toContain('UID:turno-1\r\n');
+    expect(text).toContain('UID:turno-1@mediconnect\r\n');
     expect(text).toContain('DTSTART:20261215T130000Z');
     expect(text).toContain('DTEND:20261215T133000Z');
     expect(text).toContain('TRIGGER:-PT15M');

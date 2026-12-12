@@ -74,7 +74,9 @@ export function buildIcs(event: CalendarEvent): string {
     'CALSCALE:GREGORIAN',
     'METHOD:PUBLISH',
     'BEGIN:VEVENT',
-    `UID:${event.appointmentId}`,
+    // `id@dominio` como recomienda la RFC 5545. No cambiarlo nunca: con otro UID
+    // los calendarios toman el turno como un evento nuevo y lo duplican.
+    `UID:${event.appointmentId}@mediconnect`,
     `SEQUENCE:${sequence}`,
     `DTSTAMP:${stamp(event.updatedAt)}`,
     `DTSTART:${stamp(event.scheduledAt)}`,
