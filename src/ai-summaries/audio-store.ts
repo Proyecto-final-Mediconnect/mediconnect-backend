@@ -10,7 +10,10 @@
  *
  * Los fragmentos de una grabación (un `MediaRecorder`) concatenados en orden
  * forman un archivo válido; el primero trae el encabezado del contenedor. Una
- * pista puede tener varias grabaciones, si la página se recargó.
+ * pista puede tener varias grabaciones: si la página se recargó o si la
+ * consulta está abierta en dos pestañas. Cada fragmento trae el `recording_id`
+ * de su grabación; los de la web anterior (id en ceros) se separan por la
+ * cabecera WebM.
  */
 import { createClient } from '@supabase/supabase-js';
 import type {
@@ -61,20 +64,28 @@ export class SupabaseAudioStore implements AudioSource {
   async tracks(job: PipelineJob): Promise<AudioTrack[]> {
     const chunks = await this.prisma.consultationAudioChunk.findMany({
       where: { consultation_id: job.consultationId },
-      orderBy: [{ track: 'asc' }, { sequence: 'asc' }],
-      select: { track: true, object_path: true, segment_started_at: true },
+      orderBy: [{ track: 'asc' }, { recording_id: 'asc' }, { sequence: 'asc' }],
+      select: {
+        track: true,
+        recording_id: true,
+        object_path: true,
+        segment_started_at: true,
+      },
     });
 
     const recordings: {
+      key: string;
       speaker: AudioTrack['speaker'];
       parts: Buffer[];
       extension: string;
       startedAt: number | null;
     }[] = [];
     for (const chunk of chunks) {
+      const key = `${chunk.track}/${chunk.recording_id}`;
       const bytes = await this.read(job.patientId, chunk.object_path);
       if (startsWebmRecording(bytes)) {
         recordings.push({
+          key,
           speaker: chunk.track,
           parts: [bytes],
           extension: extensionOf(chunk.object_path),
@@ -82,9 +93,11 @@ export class SupabaseAudioStore implements AudioSource {
         });
         continue;
       }
-      // Sin un encabezado antes, el fragmento no se puede decodificar.
+      // Sin un encabezado antes en la misma grabación, el fragmento no se
+      // puede decodificar: se descarta. Con dos pestañas grabando la misma
+      // pista, el `recording_id` evita pegar fragmentos de otro contenedor.
       const current = recordings.at(-1);
-      if (current?.speaker === chunk.track) current.parts.push(bytes);
+      if (current?.key === key) current.parts.push(bytes);
     }
 
     const starts = recordings.flatMap((r) => r.startedAt ?? []);

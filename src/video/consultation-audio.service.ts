@@ -18,11 +18,21 @@ import type { UploadAudioChunkDto } from './dto/upload-audio-chunk.dto';
 import { RecordingAvailability } from './recording-availability';
 import { readConsent } from './recording-consent';
 
-/** Un minuto en Opus a 24 kbps pesa ~180 KB. */
-export const MAX_AUDIO_CHUNK_BYTES = 1024 * 1024;
+/** Un minuto en Opus a 24 kbps pesa ~180 KB: deja margen para el bitrate variable. */
+export const MAX_AUDIO_CHUNK_BYTES = 384 * 1024;
 
 /** Un fragmento por minuto: cubre una consulta larga con varias recargas. */
-const MAX_CHUNKS_PER_TRACK = 300;
+export const MAX_CHUNKS_PER_TRACK = 300;
+
+/**
+ * Tope de bytes por pista: Whisper acepta hasta 25 MB por archivo (~2 h a 24
+ * kbps). El conteo y el insert no son atómicos: dos subidas a la vez pueden
+ * pasarse por un fragmento, que no cambia nada.
+ */
+export const MAX_TRACK_BYTES = 24 * 1024 * 1024;
+
+/** Los fragmentos de la web anterior, que no manda `recordingId`. */
+export const LEGACY_RECORDING_ID = '00000000-0000-0000-0000-000000000000';
 
 /**
  * ENG-125 — Recibe los fragmentos de audio que graba cada participante de su
@@ -55,10 +65,13 @@ export class ConsultationAudioService {
       },
       select: {
         ended_at: true,
+        patient_joined_at: true,
+        professional_joined_at: true,
         summary: { select: { id: true } },
         appointment: {
           select: {
             id: true,
+            status: true,
             patient_id: true,
             professional_id: true,
             scheduled_at: true,
@@ -87,24 +100,62 @@ export class ConsultationAudioService {
     // cola antes de procesar la consulta.
     const deadline =
       (consultation.ended_at ?? closesAt).getTime() + ENQUEUE_GRACE_MS;
-    if (consultation.summary || now < opensAt || now.getTime() > deadline) {
+    if (
+      consultation.summary ||
+      // Un turno cancelado o reprogramado no graba; uno que el cierre ya pasó
+      // a COMPLETADO sí recibe los últimos fragmentos.
+      !['CONFIRMADO', 'COMPLETADO'].includes(appointment.status) ||
+      now < opensAt ||
+      now.getTime() > deadline
+    ) {
       throw new ConflictException('La consulta ya no recibe audio.');
+    }
+    // Se graba recién cuando están los dos. El backend no ve la sala de Daily
+    // (no le avisa): lo más cerca que tiene es que los dos pidieron el acceso.
+    if (
+      !consultation.patient_joined_at ||
+      !consultation.professional_joined_at
+    ) {
+      throw new ConflictException('Todavía no entraron los dos: no se graba.');
     }
     const track =
       appointment.patient_id === userId ? 'PACIENTE' : 'PROFESIONAL';
-    const stored = await this.prisma.consultationAudioChunk.count({
+    const recordingId = chunk.recordingId ?? LEGACY_RECORDING_ID;
+    const inTrack = await this.prisma.consultationAudioChunk.aggregate({
       where: { consultation_id: consultationId, track },
+      _count: { _all: true },
+      _sum: { size_bytes: true },
     });
-    if (stored >= MAX_CHUNKS_PER_TRACK) {
+    if (
+      inTrack._count._all >= MAX_CHUNKS_PER_TRACK ||
+      (inTrack._sum.size_bytes ?? 0) + bytes.length > MAX_TRACK_BYTES
+    ) {
       throw new ConflictException('La consulta ya no recibe audio.');
     }
-    if (bytes.length === 0 || (stored === 0 && !startsWebmRecording(bytes))) {
+    // El primer fragmento de cada grabación trae la cabecera. Sin `recordingId`
+    // (web anterior) solo se puede mirar el primero de la pista.
+    const firstOfRecording =
+      (await this.prisma.consultationAudioChunk.count({
+        where:
+          recordingId === LEGACY_RECORDING_ID
+            ? { consultation_id: consultationId, track }
+            : {
+                consultation_id: consultationId,
+                track,
+                recording_id: recordingId,
+              },
+      })) === 0;
+    if (
+      bytes.length === 0 ||
+      (firstOfRecording && !startsWebmRecording(bytes))
+    ) {
       throw new BadRequestException('El fragmento no es audio WebM.');
     }
 
     const key = {
       consultation_id: consultationId,
       track,
+      recording_id: recordingId,
       sequence: chunk.sequence,
     } as const;
     // Un reintento de la web no duplica el fragmento.
@@ -146,6 +197,7 @@ export class ConsultationAudioService {
   private async exists(key: {
     consultation_id: string;
     track: 'PROFESIONAL' | 'PACIENTE';
+    recording_id: string;
     sequence: number;
   }): Promise<boolean> {
     return (await this.prisma.consultationAudioChunk.count({ where: key })) > 0;
