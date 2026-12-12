@@ -6,6 +6,24 @@ import {
   type PatientNoticeType,
 } from './patient-notices';
 
+/** Por qué la cuenta de MercadoPago del profesional dejó de servir (ENG-257). */
+export type PaymentAccountProblem = 'REVOCADA' | 'ERROR';
+
+/** El aviso de ENG-257: dice lo mismo en la campanita y en el mail. */
+export function paymentAccountNoticeText(
+  status: PaymentAccountProblem,
+): InAppNotificationText {
+  return status === 'REVOCADA'
+    ? {
+        title: 'Tu cuenta de MercadoPago se desvinculó',
+        body: 'Tu cuenta de MercadoPago se desvinculó de MediConnect. Volvé a vincularla en "Mis cobros" para seguir recibiendo reservas.',
+      }
+    : {
+        title: 'Revisá tu cuenta de MercadoPago',
+        body: 'No pudimos renovar el acceso a tu cuenta de MercadoPago. Si sigue así, volvé a vincularla en "Mis cobros".',
+      };
+}
+
 /** Lo que se le muestra al usuario de un aviso in-app. */
 export interface InAppNotificationText {
   title: string;
@@ -115,6 +133,10 @@ export function renderInAppNotification(
             body: `${quien} eligió el reembolso del 100 % del turno${del} que cancelaste, en vez de reprogramarlo. El turno quedó cancelado.`,
           };
     }
+    case 'CUENTA_MERCADOPAGO':
+      return paymentAccountNoticeText(
+        p.status === 'REVOCADA' ? 'REVOCADA' : 'ERROR',
+      );
     case 'REEMBOLSO_MANUAL': {
       // ENG-256: al administrador.
       const amount = formatAmount(p.amount, text(p.currency));

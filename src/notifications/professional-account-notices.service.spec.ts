@@ -126,3 +126,99 @@ describe('ProfessionalAccountNoticesService · licenseDecided', () => {
     ).resolves.toBeUndefined();
   });
 });
+
+/** ENG-257 — la cuenta de MercadoPago del profesional dejó de servir. */
+describe('ProfessionalAccountNoticesService · paymentAccountProblem', () => {
+  let email: { isConfigured: jest.Mock; send: jest.Mock };
+  let create: jest.Mock;
+  let updateMany: jest.Mock;
+  let service: ProfessionalAccountNoticesService;
+  const NOW = new Date('2026-12-09T07:37:00Z');
+
+  beforeEach(() => {
+    email = {
+      isConfigured: jest.fn().mockReturnValue(true),
+      send: jest.fn().mockResolvedValue('msg-1'),
+    };
+    create = jest.fn().mockResolvedValue({ id: 'n-1' });
+    updateMany = jest.fn().mockResolvedValue({ count: 1 });
+    service = new ProfessionalAccountNoticesService(
+      {
+        notification: { create, updateMany },
+        professional: {
+          findUnique: jest.fn().mockResolvedValue({
+            first_name: 'Ana',
+            profile: { email: 'ana@test.com' },
+          }),
+        },
+      } as unknown as PrismaService,
+      email as unknown as EmailService,
+      {
+        get: (k: string) =>
+          k === 'WEB_ORIGIN' ? 'https://mediconnect.test' : undefined,
+      } as unknown as ConfigService,
+    );
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+  });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('revocada: aviso en la campanita y mail con el link a Mis cobros', async () => {
+    await service.paymentAccountProblem(PRO, 'REVOCADA', NOW);
+
+    expect(create).toHaveBeenCalledWith({
+      data: {
+        user_id: PRO,
+        type: 'CUENTA_MERCADOPAGO',
+        channel: 'IN_APP',
+        payload: { status: 'REVOCADA' },
+        sent_at: NOW,
+      },
+    });
+    const mail = email.send.mock.calls[0][0] as { to: string; html: string };
+    expect(mail.to).toBe('ana@test.com');
+    expect(mail.html).toContain('https://mediconnect.test/profesional/cobros');
+    expect(mail.html).toContain('se desvinculó');
+  });
+
+  it('test_should_use_stable_idempotency_key_given_same_status_same_day', async () => {
+    await service.paymentAccountProblem(PRO, 'ERROR', NOW);
+    await service.paymentAccountProblem(
+      PRO,
+      'ERROR',
+      new Date('2026-12-09T20:00:00Z'),
+    );
+
+    const [first, second] = email.send.mock.calls.map(
+      ([mail]: [{ idempotencyKey: string }]) => mail.idempotencyKey,
+    );
+    expect(first).toBe(`mp-account:${PRO}:ERROR:2026-12-09`);
+    expect(second).toBe(first);
+  });
+
+  it('test_should_mark_pending_notices_read_given_account_restored', async () => {
+    await service.paymentAccountRestored(PRO, NOW);
+
+    expect(updateMany).toHaveBeenCalledWith({
+      where: { user_id: PRO, type: 'CUENTA_MERCADOPAGO', read_at: null },
+      data: { read_at: NOW },
+    });
+  });
+
+  it('test_should_not_throw_given_mark_read_fails', async () => {
+    updateMany.mockRejectedValue(new Error('caída'));
+
+    await expect(
+      service.paymentAccountRestored(PRO, NOW),
+    ).resolves.toBeUndefined();
+  });
+
+  it('si falla la campanita, igual manda el mail y no tira', async () => {
+    create.mockRejectedValue(new Error('caída'));
+
+    await expect(
+      service.paymentAccountProblem(PRO, 'ERROR', NOW),
+    ).resolves.toBeUndefined();
+    expect(email.send).toHaveBeenCalled();
+  });
+});

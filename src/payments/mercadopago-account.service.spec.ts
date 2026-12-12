@@ -12,7 +12,10 @@ import { PrismaService } from '../prisma/prisma.service';
 import {
   MercadoPagoAccountService,
   NoPaymentAccountError,
+  OAuthError,
+  refreshErrorKind,
 } from './mercadopago-account.service';
+import { REFRESH_FAILURES_BEFORE_ERROR } from './mercadopago.config';
 import { MercadoPagoService } from './mercadopago.service';
 import { MercadoPagoTokenCipher } from './mercadopago-token-cipher';
 
@@ -68,6 +71,7 @@ describe('MercadoPagoAccountService', () => {
       findMany: jest.Mock;
       upsert: jest.Mock;
       update: jest.Mock;
+      updateMany: jest.Mock;
     };
     auditLog: { create: jest.Mock };
     appointment: { count: jest.Mock };
@@ -75,6 +79,10 @@ describe('MercadoPagoAccountService', () => {
     $transaction: jest.Mock;
   };
   let env: Record<string, string>;
+  let notices: {
+    paymentAccountProblem: jest.Mock;
+    paymentAccountRestored: jest.Mock;
+  };
   const realFetch = global.fetch;
 
   beforeEach(() => {
@@ -82,9 +90,22 @@ describe('MercadoPagoAccountService', () => {
     row = null;
     cipher = new MercadoPagoTokenCipher(parseKeyring(generateKeyEntry('k1')));
     const apply = (data: Record<string, unknown>) => {
-      row = { ...(row ?? {}), ...data };
+      const next: Record<string, unknown> = { ...(row ?? {}) };
+      for (const [key, value] of Object.entries(data)) {
+        const increment = (value as { increment?: number } | null)?.increment;
+        next[key] =
+          typeof increment === 'number'
+            ? Number(next[key] ?? 0) + increment
+            : value;
+      }
+      row = next;
       return row;
     };
+    /** El `where.status` de un `updateMany`: un valor o `{ in: [...] }`. */
+    const matches = (status: unknown) =>
+      typeof status === 'string'
+        ? row?.status === status
+        : (status as { in: unknown[] }).in.includes(row?.status);
     prisma = {
       professional: {
         findUnique: jest.fn().mockResolvedValue({ profile_id: PRO }),
@@ -97,6 +118,21 @@ describe('MercadoPagoAccountService', () => {
           Promise.resolve(apply(row ? update : create)),
         ),
         update: jest.fn(({ data }) => Promise.resolve(apply(data))),
+        updateMany: jest.fn(
+          ({
+            where,
+            data,
+          }: {
+            where: { status: unknown };
+            data: Record<string, unknown>;
+          }) => {
+            if (!row || !matches(where.status)) {
+              return Promise.resolve({ count: 0 });
+            }
+            apply(data);
+            return Promise.resolve({ count: 1 });
+          },
+        ),
       },
       auditLog: { create: jest.fn().mockResolvedValue({}) },
       appointment: { count: jest.fn().mockResolvedValue(0) },
@@ -116,11 +152,16 @@ describe('MercadoPagoAccountService', () => {
       },
     };
     const mercadopago = { isSandbox: () => true };
+    notices = {
+      paymentAccountProblem: jest.fn().mockResolvedValue(undefined),
+      paymentAccountRestored: jest.fn().mockResolvedValue(undefined),
+    };
     service = new MercadoPagoAccountService(
       prisma as unknown as PrismaService,
       config as unknown as ConfigService,
       mercadopago as unknown as MercadoPagoService,
       cipher,
+      notices as never,
     );
   });
 
@@ -170,6 +211,7 @@ describe('MercadoPagoAccountService', () => {
         } as unknown as ConfigService,
         { isSandbox: () => true } as unknown as MercadoPagoService,
         new MercadoPagoTokenCipher(null),
+        notices as never,
       );
       await expect(service.startLink(PRO)).rejects.toBeInstanceOf(
         ServiceUnavailableException,
@@ -382,6 +424,15 @@ describe('MercadoPagoAccountService', () => {
       expect(body.get('refresh_token')).toBe('TG-refresh-del-profesional');
     });
 
+    it('test_should_not_notify_given_successful_refresh', async () => {
+      await linked(86_400);
+      global.fetch = okFetch(tokenResponse());
+
+      await service.refreshExpiring(NOW);
+
+      expect(notices.paymentAccountProblem).not.toHaveBeenCalled();
+    });
+
     it('un refresh rechazado (400) deja la cuenta REVOCADA', async () => {
       await linked(86_400);
       global.fetch = jest.fn().mockResolvedValue({
@@ -396,14 +447,142 @@ describe('MercadoPagoAccountService', () => {
       expect(row?.status).toBe('REVOCADA');
     });
 
-    it('una caída de MercadoPago deja ERROR y se reintenta', async () => {
+    it('test_should_notify_professional_given_token_revoked', async () => {
       await linked(86_400);
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false,
+        status: 400,
+        text: () => Promise.resolve('{"error":"invalid_grant"}'),
+      });
+
+      await service.refreshExpiring(NOW);
+
+      expect(notices.paymentAccountProblem).toHaveBeenCalledWith(
+        PRO,
+        'REVOCADA',
+        NOW,
+      );
+    });
+
+    /** Refresh que falla `times` veces seguidas con una caída de MercadoPago. */
+    async function failRefresh(times: number) {
       global.fetch = jest.fn().mockRejectedValue(new Error('timeout'));
+      for (let i = 0; i < times; i++) await service.refreshExpiring(NOW);
+    }
+
+    function rejectWith(status: number, body: string) {
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false,
+        status,
+        text: () => Promise.resolve(body),
+      });
+    }
+
+    it('test_should_keep_linked_and_not_notify_given_single_outage', async () => {
+      await linked(86_400);
+
+      await failRefresh(1);
+
+      expect(row?.status).toBe('VINCULADA');
+      expect(row?.refresh_failures).toBe(1);
+      expect(notices.paymentAccountProblem).not.toHaveBeenCalled();
+    });
+
+    it('test_should_mark_error_and_notify_once_given_consecutive_outages', async () => {
+      await linked(86_400);
+
+      await failRefresh(REFRESH_FAILURES_BEFORE_ERROR + 2);
+
+      expect(row?.status).toBe('ERROR');
+      expect(notices.paymentAccountProblem).toHaveBeenCalledTimes(1);
+      expect(notices.paymentAccountProblem).toHaveBeenCalledWith(
+        PRO,
+        'ERROR',
+        NOW,
+      );
+    });
+
+    it('test_should_reset_failures_given_success_between_outages', async () => {
+      await linked(86_400);
+      await failRefresh(REFRESH_FAILURES_BEFORE_ERROR - 1);
+      global.fetch = okFetch(tokenResponse({ expires_in: 86_400 }));
+      await service.refreshExpiring(NOW);
+
+      await failRefresh(REFRESH_FAILURES_BEFORE_ERROR - 1);
+
+      expect(row?.status).toBe('VINCULADA');
+      expect(notices.paymentAccountProblem).not.toHaveBeenCalled();
+    });
+
+    it('test_should_notify_once_given_two_processes_fail_concurrently', async () => {
+      await linked(86_400);
+      rejectWith(400, '{"error":"invalid_grant"}');
+
+      // El job y un checkout leen la cuenta VINCULADA y fallan a la vez.
+      await Promise.all([
+        service.refreshExpiring(NOW),
+        service.getAccessToken(PRO, new Date(NOW.getTime() + 86_400_000)),
+      ]);
+
+      expect(row?.status).toBe('REVOCADA');
+      expect(notices.paymentAccountProblem).toHaveBeenCalledTimes(1);
+    });
+
+    it('test_should_not_mark_revoked_given_400_without_invalid_grant', async () => {
+      await linked(86_400);
+      rejectWith(400, '{"error":"invalid_request","message":"bad request"}');
+
+      await service.refreshExpiring(NOW);
+
+      expect(row?.status).toBe('VINCULADA');
+      expect(notices.paymentAccountProblem).not.toHaveBeenCalled();
+    });
+
+    it('test_should_not_mark_nor_notify_given_invalid_client_secret', async () => {
+      await linked(86_400);
+      rejectWith(
+        400,
+        '{"error":"invalid_client","message":"invalid client_id or client_secret"}',
+      );
+
+      for (let i = 0; i < REFRESH_FAILURES_BEFORE_ERROR + 1; i++) {
+        await service.refreshExpiring(NOW);
+      }
+
+      expect(row?.status).toBe('VINCULADA');
+      expect(row?.refresh_failures ?? 0).toBe(0);
+      expect(notices.paymentAccountProblem).not.toHaveBeenCalled();
+    });
+
+    it('test_should_not_mark_nor_notify_given_refresh_token_not_decryptable', async () => {
+      await linked(86_400);
+      row = { ...row, refresh_token_enc: 'k-otra.basura' };
+      global.fetch = jest.fn();
 
       await expect(service.refreshExpiring(NOW)).resolves.toMatchObject({
         failed: 1,
       });
-      expect(row?.status).toBe('ERROR');
+      expect(global.fetch).not.toHaveBeenCalled();
+      expect(row?.status).toBe('VINCULADA');
+      expect(notices.paymentAccountProblem).not.toHaveBeenCalled();
+    });
+
+    it('test_should_mark_notice_read_given_account_back_to_linked_after_error', async () => {
+      await linked(86_400);
+      await failRefresh(REFRESH_FAILURES_BEFORE_ERROR);
+      global.fetch = okFetch(tokenResponse());
+
+      await service.refreshExpiring(NOW);
+
+      expect(row?.status).toBe('VINCULADA');
+      expect(row?.refresh_failures).toBe(0);
+      expect(notices.paymentAccountRestored).toHaveBeenCalledWith(PRO, NOW);
+    });
+
+    it('test_should_mark_notice_read_given_account_relinked', async () => {
+      await linked(86_400);
+
+      expect(notices.paymentAccountRestored).toHaveBeenCalledWith(PRO, NOW);
     });
 
     it('getAccessToken renueva antes de cobrar si vence en menos de un día', async () => {
@@ -422,7 +601,7 @@ describe('MercadoPagoAccountService', () => {
       global.fetch = jest.fn().mockRejectedValue(new Error('timeout'));
 
       await expect(service.getAccessToken(PRO, NOW)).resolves.toMatch(/\S/);
-      expect(row?.status).toBe('ERROR');
+      expect(row?.status).toBe('VINCULADA');
     });
 
     it('getAccessToken sin cuenta vinculada devuelve null', async () => {
@@ -471,6 +650,33 @@ describe('MercadoPagoAccountService', () => {
       expect(error).toBeInstanceOf(ServiceUnavailableException);
       expect(error).not.toBeInstanceOf(NoPaymentAccountError);
     });
+  });
+});
+
+describe('refreshErrorKind', () => {
+  it('test_should_classify_as_revoked_only_given_invalid_grant', () => {
+    expect(
+      refreshErrorKind(new OAuthError(400, '{"error":"invalid_grant"}')),
+    ).toBe('revoked');
+    expect(
+      refreshErrorKind(new OAuthError(400, '{"error":"invalid_request"}')),
+    ).toBe('transient');
+  });
+
+  it('test_should_classify_as_config_given_rejected_app_credentials', () => {
+    expect(
+      refreshErrorKind(new OAuthError(400, '{"error":"invalid_client"}')),
+    ).toBe('config');
+    expect(refreshErrorKind(new OAuthError(401, 'unauthorized'))).toBe(
+      'config',
+    );
+  });
+
+  it('test_should_classify_as_transient_given_outage', () => {
+    expect(refreshErrorKind(new Error('timeout'))).toBe('transient');
+    expect(refreshErrorKind(new OAuthError(503, 'unavailable'))).toBe(
+      'transient',
+    );
   });
 });
 
