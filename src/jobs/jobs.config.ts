@@ -30,6 +30,8 @@ export const JOBS = {
   'enqueue-ai-summaries': { everyMinutes: 1 },
   /** ENG-214 (ADR-020 §7): transcripciones a los 30 días y audio a las 72 h. */
   'purge-ai-data': { everyMinutes: 1440 },
+  /** ENG-254: concilia los pagos del día anterior con MercadoPago. */
+  'reconcile-payments': { everyMinutes: 1440 },
 } as const satisfies Record<string, { everyMinutes: number }>;
 
 export type JobName = keyof typeof JOBS;

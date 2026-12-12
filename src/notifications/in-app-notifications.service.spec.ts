@@ -17,8 +17,18 @@ const APPOINTMENT = {
   professional_id: PRO_ID,
   scheduled_at: new Date('2026-10-23T13:30:00.000Z'), // viernes 10:30 en AR
   duration_minutes: 30,
-  patient: { first_name: 'Julián', last_name: 'Pérez' },
-  professional: { first_name: 'Ana', profile: { email: 'ana@pro.test' } },
+  created_at: new Date('2026-10-01T12:00:00.000Z'),
+  updated_at: new Date('2026-10-31T12:00:00.000Z'),
+  patient: {
+    first_name: 'Julián',
+    last_name: 'Pérez',
+    profile: { email: 'julian@test.local' },
+  },
+  professional: {
+    first_name: 'Ana',
+    last_name: 'Gómez',
+    profile: { email: 'ana@pro.test' },
+  },
 };
 
 const NOW_AVISO = new Date('2026-10-31T12:00:00.000Z');
@@ -155,10 +165,15 @@ describe('InAppNotificationsService', () => {
         { previousScheduledAt: '2026-10-22T13:30:00.000Z' },
         { replace: true },
       );
-      expect(email.send).toHaveBeenCalledTimes(1);
+      // Al profesional y, con el calendario nuevo, al paciente (ENG-193).
+      expect(email.send).toHaveBeenCalledTimes(2);
       expect(email.send.mock.calls[0][0].idempotencyKey).toContain(
         '2026-10-22T13:30:00.000Z',
       );
+      expect(email.send.mock.calls[1][0]).toMatchObject({
+        to: 'julian@test.local',
+        attachments: [{ filename: 'turno.ics' }],
+      });
     });
 
     it('si el mail falla, el aviso in-app queda igual y no tira', async () => {
@@ -260,6 +275,64 @@ describe('InAppNotificationsService', () => {
     });
   });
 
+  describe('notifyAdminsManualRefund (ENG-256)', () => {
+    it('test_should_notify_each_admin_given_manual_refund', async () => {
+      Object.assign(prisma, {
+        refund: {
+          findUnique: jest.fn().mockResolvedValue({
+            amount: { toNumber: () => 30 },
+            payment: {
+              currency: 'ARS',
+              appointment: {
+                id: 'appt-1',
+                scheduled_at: new Date('2026-12-09T12:00:00Z'),
+                patient: { first_name: 'Julián', last_name: 'Sosa' },
+                professional: { first_name: 'Ana', last_name: 'García' },
+              },
+            },
+          }),
+        },
+        profile: {
+          findMany: jest
+            .fn()
+            .mockResolvedValue([{ id: 'admin-1' }, { id: 'admin-2' }]),
+        },
+      });
+      (prisma.notification as Record<string, jest.Mock>).createMany = jest
+        .fn()
+        .mockResolvedValue({ count: 2 });
+      const now = new Date('2026-12-08T21:00:00Z');
+
+      await service.notifyAdminsManualRefund('ref-1', 'Sin cuenta.', now);
+
+      const { data } = (prisma.notification as Record<string, jest.Mock>)
+        .createMany.mock.calls[0][0] as { data: Record<string, unknown>[] };
+      expect(data.map((n) => n.user_id)).toEqual(['admin-1', 'admin-2']);
+      expect(data[0]).toMatchObject({
+        type: 'REEMBOLSO_MANUAL',
+        channel: 'IN_APP',
+        sent_at: now,
+        payload: expect.objectContaining({
+          appointmentId: 'appt-1',
+          patient: 'Julián Sosa',
+          amount: 30,
+          motivo: 'Sin cuenta.',
+        }),
+      });
+      expect(data[0]).not.toHaveProperty('appointment_id');
+    });
+
+    it('nunca tira si falla la base', async () => {
+      Object.assign(prisma, {
+        refund: { findUnique: jest.fn().mockRejectedValue(new Error('caída')) },
+      });
+
+      await expect(
+        service.notifyAdminsManualRefund('ref-1', 'x'),
+      ).resolves.toBeUndefined();
+    });
+  });
+
   describe('listMine', () => {
     it('devuelve los avisos in-app propios con su texto y el contador de no leídos', async () => {
       prisma.notification.findMany.mockResolvedValue([
@@ -297,6 +370,7 @@ describe('InAppNotificationsService', () => {
             type: 'PAGO_CONFIRMADO',
             appointmentId: APPOINTMENT_ID,
             conversationId: null,
+            professionalId: null,
             createdAt: NOW.toISOString(),
             readAt: null,
             title: 'Turno nuevo con Julián Pérez',
@@ -324,6 +398,30 @@ describe('InAppNotificationsService', () => {
         conversationId: CONVERSATION_ID,
         appointmentId: null,
         body: 'Julián Pérez te escribió.',
+      });
+    });
+
+    it('el aviso de cuenta de MercadoPago al admin trae el profesional (ENG-259)', async () => {
+      prisma.notification.findMany.mockResolvedValue([
+        {
+          id: 'n-3',
+          type: 'CUENTA_MERCADOPAGO_ADMIN',
+          payload: {
+            status: 'REVOCADA',
+            professionalId: 'pro-1',
+            professional: 'Ana García',
+          },
+          appointment_id: null,
+          created_at: NOW,
+          read_at: null,
+        },
+      ]);
+
+      const { notifications } = await service.listMine(USER_ID);
+
+      expect(notifications[0]).toMatchObject({
+        professionalId: 'pro-1',
+        title: 'La cuenta de MercadoPago de Ana García se desvinculó',
       });
     });
 

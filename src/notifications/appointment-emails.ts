@@ -16,6 +16,8 @@ export interface AppointmentEmailData {
   myAppointmentsUrl: string | null;
   /** URL del turno en la web, donde está el formulario de reseña (ENG-190). */
   appointmentUrl?: string | null;
+  /** Link "Agregar a Google Calendar" del mail de confirmación (ENG-193). */
+  googleCalendarUrl?: string;
 }
 
 export interface RenderedEmail {
@@ -91,12 +93,16 @@ export function renderAppointmentEmail(
       ? { url: data.appointmentUrl, label: 'Ver el turno' }
       : { url: data.myAppointmentsUrl, label: 'Ver mis turnos' };
 
+  const calendar =
+    kind === 'TURNO_RESERVADO' ? data.googleCalendarUrl : undefined;
+
   const text = [
     `Hola ${data.patientFirstName}:`,
     '',
     lead,
     details,
     ...(cancel ? [cancel] : []),
+    ...(calendar ? ['', `Agregar a Google Calendar: ${calendar}`] : []),
     ...(link.url ? ['', `${link.label}: ${link.url}`] : []),
     '',
     'MediConnect',
@@ -108,6 +114,11 @@ export function renderAppointmentEmail(
     <p>Hola ${escapeHtml(data.patientFirstName)}:</p>
     <p>${escapeHtml(lead)}</p>
     <p>${escapeHtml(details)}</p>
+    ${
+      calendar
+        ? `<p><a href="${escapeHtml(calendar)}" style="display: inline-block; padding: 8px 16px; border: 1px solid #1f2937; border-radius: 6px; color: #1f2937; text-decoration: none;">Agregar a Google Calendar</a></p>`
+        : ''
+    }
     ${cancel ? `<p>${escapeHtml(cancel)}</p>` : ''}
     ${
       link.url

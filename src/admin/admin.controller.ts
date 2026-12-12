@@ -47,6 +47,10 @@ import {
   type SuspensionImpact,
 } from './professional-suspension.service';
 import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
+import {
+  PaymentReconciliationService,
+  type ReconciliationIssueView,
+} from '../payments/payment-reconciliation.service';
 import { SettleDebtDto } from './dto/settle-debt.dto';
 import { UpdatePlatformSettingsDto } from './dto/update-platform-settings.dto';
 
@@ -65,6 +69,7 @@ export class AdminController {
     private readonly platform: PlatformStatsService,
     private readonly debts: ProfessionalDebtsService,
     private readonly earnings: AdminEarningsService,
+    private readonly reconciliation: PaymentReconciliationService,
     private readonly settings: PlatformSettingsService,
   ) {}
 
@@ -107,6 +112,15 @@ export class AdminController {
     res.setHeader('Content-Type', XLSX_CONTENT_TYPE);
     res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
     return new StreamableFile(xlsx);
+  }
+
+  /**
+   * `GET /admin/reconciliation-issues` (ENG-254): las diferencias con
+   * MercadoPago que encontró la conciliación diaria y siguen abiertas.
+   */
+  @Get('reconciliation-issues')
+  reconciliationIssues(): Promise<ReconciliationIssueView[]> {
+    return this.reconciliation.listOpen();
   }
 
   /**
