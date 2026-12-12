@@ -376,6 +376,7 @@ describe('MercadoPagoService', () => {
         mercadopagoFee: null,
         moneyReleaseDate: null,
         collectorId: null,
+        marketplaceFee: null,
       });
     });
 
@@ -398,6 +399,8 @@ describe('MercadoPagoService', () => {
         mercadopagoFee: 980.55,
         moneyReleaseDate: '2026-09-17T12:00:00.000-03:00',
         collectorId: '555',
+        // ENG-254: la parte de la plataforma, para la conciliación del split.
+        marketplaceFee: 1500,
       });
     });
 

@@ -622,13 +622,46 @@ model Payment {
   money_release_date        DateTime?      @db.Timestamptz(6)
   /// Deuda del profesional recuperada en este cobro (ADR-019 §5).
   debt_recovered_amount     Decimal?       @db.Decimal(10, 2)
+  /// ENG-254: con split, el `marketplace_fee` con el que se creó la preferencia
+  /// (comisión + deuda planificada). La conciliación lo compara con lo que
+  /// retuvo MercadoPago; `debt_recovered_amount` no sirve para eso porque el
+  /// webhook lo reemplaza por lo que de verdad se recuperó. `null` sin split.
+  marketplace_fee           Decimal?       @db.Decimal(10, 2)
 
-  appointment     Appointment                @relation(fields: [appointment_id], references: [id])
-  webhook_events  PaymentWebhookEvent[]
-  refunds         Refund[]
-  debt_recoveries ProfessionalDebtRecovery[]
+  appointment           Appointment                  @relation(fields: [appointment_id], references: [id])
+  webhook_events        PaymentWebhookEvent[]
+  refunds               Refund[]
+  debt_recoveries       ProfessionalDebtRecovery[]
+  reconciliation_issues PaymentReconciliationIssue[]
 
   @@map("payments")
+}
+
+/// ENG-254: diferencias entre un pago nuestro y lo que informa MercadoPago, que
+/// detecta la conciliación diaria (job `reconcile-payments`). Una fila por pago y
+/// campo; `resolved_at` se completa cuando la diferencia desaparece.
+///
+/// La migración agrega `payment_reconciliation_issues_open_key`: un unique
+/// PARCIAL sobre (payment_id, field) limitado a las abiertas
+/// (`resolved_at is null`), que es lo que hace idempotente al job. Prisma no
+/// sabe expresar la cláusula `where`, así que vive solo en el SQL.
+model PaymentReconciliationIssue {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  payment_id  String    @db.Uuid
+  /// `status` · `amount` · `mercadopago_fee` · `money_release_date` ·
+  /// `collector_id` · `marketplace_fee` (CHECK en la migración).
+  field       String    @db.VarChar(30)
+  /// Lo que tenemos registrado.
+  expected    String?
+  /// Lo que informa MercadoPago.
+  actual      String?
+  detected_at DateTime  @default(now()) @db.Timestamptz(6)
+  resolved_at DateTime? @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [payment_id], references: [id], onDelete: Restrict)
+
+  @@index([payment_id])
+  @@map("payment_reconciliation_issues")
 }
 
 /// Bitácora cruda de webhooks de MercadoPago (idempotencia + auditoría de firma).
