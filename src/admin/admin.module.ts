@@ -7,6 +7,7 @@ import { ProfessionalsModule } from '../professionals/professionals.module';
 import { AdminController } from './admin.controller';
 import { AdminEarningsService } from './admin-earnings.service';
 import { AdminService } from './admin.service';
+import { PlatformSettingsService } from './platform-settings.service';
 import { PlatformStatsService } from './platform-stats.service';
 import { ProfessionalSuspensionService } from './professional-suspension.service';
 
@@ -27,6 +28,7 @@ import { ProfessionalSuspensionService } from './professional-suspension.service
     AdminEarningsService,
     ProfessionalSuspensionService,
     PlatformStatsService,
+    PlatformSettingsService,
   ],
 })
 export class AdminModule {}

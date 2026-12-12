@@ -4,6 +4,7 @@ import cookieParser from 'cookie-parser';
 import { generateKeyPair, SignJWT } from 'jose';
 import request from 'supertest';
 import { App } from 'supertest/types';
+import { Prisma } from './../generated/prisma/client';
 import { AppModule } from './../src/app.module';
 import { legalAcceptedPrismaMock } from './legal-accepted.mock';
 import { PrismaService } from './../src/prisma/prisma.service';
@@ -11,6 +12,14 @@ import { SupabaseService } from './../src/supabase/supabase.service';
 
 const ISSUER = 'https://project-ref.supabase.co/auth/v1';
 const SUB = '11111111-1111-4111-8111-111111111111';
+const SETTINGS_ROW = {
+  id: 1,
+  commission_first_percent: new Prisma.Decimal(10),
+  commission_followup_percent: new Prisma.Decimal(5),
+  debt_recovery_cap_percent: new Prisma.Decimal(50),
+  debt_delist_days: 30,
+  updated_at: new Date('2026-12-01T12:00:00Z'),
+};
 
 /** ENG-240 — `/admin` solo para el rol ADMINISTRADOR, leído de `profiles`. */
 describe('Administración (e2e)', () => {
@@ -22,6 +31,8 @@ describe('Administración (e2e)', () => {
   const professionalUpdateMany = jest.fn();
   const professionalCount = jest.fn();
   const auditCreate = jest.fn();
+  const settingsFindUnique = jest.fn();
+  const settingsUpdate = jest.fn();
 
   beforeAll(async () => {
     ({ publicKey, privateKey } = await generateKeyPair('ES256'));
@@ -33,6 +44,12 @@ describe('Administración (e2e)', () => {
     professionalUpdateMany.mockReset().mockResolvedValue({ count: 1 });
     professionalCount.mockReset().mockResolvedValue(0);
     auditCreate.mockReset().mockResolvedValue({});
+    settingsFindUnique.mockReset().mockResolvedValue(SETTINGS_ROW);
+    settingsUpdate
+      .mockReset()
+      .mockImplementation(({ data }: { data: object }) =>
+        Promise.resolve({ ...SETTINGS_ROW, ...data }),
+      );
     const prismaMock = {
       ...legalAcceptedPrismaMock(),
       profile: { findUnique },
@@ -46,6 +63,12 @@ describe('Administración (e2e)', () => {
         create: auditCreate,
         findMany: jest.fn().mockResolvedValue([]),
       },
+      platformSettings: {
+        findUnique: settingsFindUnique,
+        update: settingsUpdate,
+      },
+      // `SELECT … FOR UPDATE` de la fila de `platform_settings` (ENG-258).
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 1 }]),
       $transaction: (cb: (tx: unknown) => unknown) => cb(prismaMock),
     };
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -361,6 +384,115 @@ describe('Administración (e2e)', () => {
         .get('/admin/stats?from=01/09/2026')
         .set('Authorization', `Bearer ${await signToken()}`)
         .expect(400);
+    });
+  });
+
+  describe('comisiones y reglas de deuda (ENG-258)', () => {
+    it('test_should_update_settings_and_audit_given_admin', async () => {
+      findUnique.mockResolvedValue(perfil('ADMINISTRADOR'));
+      const token = await signToken();
+
+      const current = await request(app.getHttpServer())
+        .get('/admin/settings')
+        .set('Authorization', `Bearer ${token}`)
+        .expect(200);
+      expect(current.body).toEqual({
+        commissionFirstPercent: 10,
+        commissionFollowupPercent: 5,
+        debtRecoveryCapPercent: 50,
+        debtDelistDays: 30,
+        updatedAt: '2026-12-01T12:00:00.000Z',
+      });
+
+      const res = await request(app.getHttpServer())
+        .patch('/admin/settings')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ commissionFirstPercent: 12.5, debtDelistDays: 45 })
+        .expect(200);
+
+      expect(res.body).toMatchObject({
+        commissionFirstPercent: 12.5,
+        commissionFollowupPercent: 5,
+        debtRecoveryCapPercent: 50,
+        debtDelistDays: 45,
+      });
+      expect(auditCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          actor_id: SUB,
+          action: 'PLATFORM_SETTINGS_UPDATED',
+          resource_type: 'platform_settings',
+          metadata: {
+            before: {
+              commissionFirstPercent: 10,
+              commissionFollowupPercent: 5,
+              debtRecoveryCapPercent: 50,
+              debtDelistDays: 30,
+            },
+            after: {
+              commissionFirstPercent: 12.5,
+              commissionFollowupPercent: 5,
+              debtRecoveryCapPercent: 50,
+              debtDelistDays: 45,
+            },
+          },
+        }),
+      });
+    });
+
+    it.each(['PACIENTE', 'PROFESIONAL'])(
+      'test_should_return_403_given_non_admin (%s)',
+      async (role) => {
+        findUnique.mockResolvedValue(perfil(role));
+        const token = await signToken();
+
+        await request(app.getHttpServer())
+          .get('/admin/settings')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+        await request(app.getHttpServer())
+          .patch('/admin/settings')
+          .set('Authorization', `Bearer ${token}`)
+          .send({ commissionFirstPercent: 1 })
+          .expect(403);
+        expect(settingsUpdate).not.toHaveBeenCalled();
+        expect(auditCreate).not.toHaveBeenCalled();
+      },
+    );
+
+    it('test_should_return_400_given_percent_out_of_range', async () => {
+      findUnique.mockResolvedValue(perfil('ADMINISTRADOR'));
+
+      const res = await request(app.getHttpServer())
+        .patch('/admin/settings')
+        .set('Authorization', `Bearer ${await signToken()}`)
+        .send({ commissionFirstPercent: 51, debtDelistDays: 0 })
+        .expect(400);
+
+      expect(res.body.message).toEqual(
+        expect.arrayContaining([
+          'La comisión de la primera consulta no puede ser mayor a 50 %.',
+          'Los días hasta la baja no pueden ser menos de 1.',
+        ]),
+      );
+      expect(settingsUpdate).not.toHaveBeenCalled();
+      expect(auditCreate).not.toHaveBeenCalled();
+    });
+
+    it('test_should_return_400_given_zero_debt_recovery_cap', async () => {
+      // La base exige `debt_recovery_cap_percent > 0`: sin esto daría 500.
+      findUnique.mockResolvedValue(perfil('ADMINISTRADOR'));
+
+      const res = await request(app.getHttpServer())
+        .patch('/admin/settings')
+        .set('Authorization', `Bearer ${await signToken()}`)
+        .send({ debtRecoveryCapPercent: 0 })
+        .expect(400);
+
+      expect(res.body.message).toEqual([
+        'El tope de recupero de deuda tiene que ser mayor a 0 % (mínimo 0,01 %).',
+      ]);
+      expect(settingsUpdate).not.toHaveBeenCalled();
+      expect(auditCreate).not.toHaveBeenCalled();
     });
   });
 

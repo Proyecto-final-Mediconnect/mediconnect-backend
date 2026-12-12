@@ -184,6 +184,22 @@ describe('avisos al profesional del ciclo del turno (ENG-208)', () => {
     ).toMatch(/No pudimos renovar/);
   });
 
+  it('test_should_tell_admin_amount_patient_and_reason_given_manual_refund', () => {
+    const { title, body } = renderInAppNotification('REEMBOLSO_MANUAL', {
+      patient: 'Julián Sosa',
+      professional: 'Ana García',
+      scheduledAt: '2026-12-09T12:00:00.000Z',
+      amount: 30,
+      currency: 'ARS',
+      motivo: 'El profesional no tiene la cuenta de MercadoPago vinculada.',
+    });
+    expect(title).toBe('Reembolso para devolver a mano');
+    expect(body).toMatch(
+      /devolverle \$ 30.* a Julián Sosa \(turno con Ana García del /,
+    );
+    expect(body).toContain('no tiene la cuenta');
+  });
+
   it('los recordatorios dicen la hora', () => {
     expect(
       renderInAppNotification('RECORDATORIO_1H', {

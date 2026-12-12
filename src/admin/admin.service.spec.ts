@@ -317,15 +317,26 @@ describe('AdminService · matrículas', () => {
       expect(prisma.appointment.groupBy).toHaveBeenCalledTimes(1);
       expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
       expect(prisma.review.groupBy).toHaveBeenCalledTimes(1);
-      // Los completados son de los últimos 3 meses.
+      // El mismo período que el detalle y "Mi actividad": los tres meses
+      // calendario enteros (septiembre a noviembre), en hora de Argentina.
+      const periodo = {
+        gte: new Date('2026-09-01T03:00:00.000Z'),
+        lt: new Date('2026-12-01T03:00:00.000Z'),
+      };
       expect(prisma.appointment.groupBy).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
             status: 'COMPLETADO',
-            scheduled_at: {
-              gte: new Date('2026-08-22T12:00:00.000Z'),
-              lte: NOW2,
-            },
+            scheduled_at: periodo,
+          }),
+        }),
+      );
+      // Las reseñas también son las del período, no todas las históricas.
+      expect(prisma.review.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            status: 'APROBADA',
+            created_at: periodo,
           }),
         }),
       );

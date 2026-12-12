@@ -146,6 +146,8 @@ enum notification_type {
   CUENTA_MERCADOPAGO
   /// ENG-255: al profesional sin cuenta de MercadoPago vinculada, cuándo se prende el split.
   ACTIVACION_COBRO_SPLIT
+  /// ENG-256: al administrador, un reembolso que MercadoPago no hizo y hay que devolver a mano.
+  REEMBOLSO_MANUAL
 }
 
 /// Por qué un turno pasó a `A_REPROGRAMAR` sin que el profesional lo cancelara

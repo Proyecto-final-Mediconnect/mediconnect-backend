@@ -10,6 +10,7 @@ import { PatientNoticesService } from '../notifications/patient-notices.service'
 import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CancellationRefundService } from './cancellation-refund.service';
+import { NoPaymentAccountError } from './mercadopago-account.service';
 import { MercadoPagoService } from './mercadopago.service';
 
 /**
@@ -64,6 +65,7 @@ describe('CancellationRefundService', () => {
     refund: {
       create: jest.Mock;
       update: jest.Mock;
+      updateMany: jest.Mock;
       findFirst: jest.Mock;
       findMany: jest.Mock;
       findUnique: jest.Mock;
@@ -80,6 +82,7 @@ describe('CancellationRefundService', () => {
   let notices: { refundUpdated: jest.Mock };
   let debts: { registerFromRefund: jest.Mock };
   let accounts: { tokenForPayment: jest.Mock };
+  let inApp: { notifyAdminsManualRefund: jest.Mock };
 
   beforeEach(() => {
     prisma = {
@@ -87,6 +90,7 @@ describe('CancellationRefundService', () => {
       refund: {
         create: jest.fn().mockResolvedValue({ id: 'ref-1' }),
         update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findFirst: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
         findUnique: jest.fn().mockResolvedValue(null),
@@ -104,12 +108,16 @@ describe('CancellationRefundService', () => {
     notices = { refundUpdated: jest.fn().mockResolvedValue(undefined) };
     debts = { registerFromRefund: jest.fn().mockResolvedValue(null) };
     accounts = { tokenForPayment: jest.fn().mockResolvedValue(undefined) };
+    inApp = {
+      notifyAdminsManualRefund: jest.fn().mockResolvedValue(undefined),
+    };
     service = new CancellationRefundService(
       prisma as unknown as PrismaService,
       mercadoPago as unknown as MercadoPagoService,
       notices as unknown as PatientNoticesService,
       debts as unknown as ProfessionalDebtsService,
       accounts as never,
+      inApp as never,
     );
     loggerError = jest
       .spyOn(Logger.prototype, 'error')
@@ -309,7 +317,7 @@ describe('CancellationRefundService', () => {
       expect(prisma.payment.update).not.toHaveBeenCalled();
     });
 
-    it('un reembolso rechazado por MercadoPago queda RECHAZADO', async () => {
+    it('test_should_reject_and_notify_admins_given_refund_rejected_by_mercadopago', async () => {
       mercadoPago.refundPayment.mockResolvedValue({
         id: '9002',
         status: 'rejected',
@@ -320,6 +328,18 @@ describe('CancellationRefundService', () => {
         service.refundCancellation(APPOINTMENT_ID, NOW),
       ).resolves.toMatchObject({ status: 'RECHAZADO' });
       expect(prisma.payment.update).not.toHaveBeenCalled();
+      expect(prisma.refund.update).toHaveBeenCalledWith({
+        where: { id: 'ref-1' },
+        data: expect.objectContaining({
+          status: 'RECHAZADO',
+          mercadopago_refund_id: '9002',
+        }),
+      });
+      expect(inApp.notifyAdminsManualRefund).toHaveBeenCalledWith(
+        'ref-1',
+        expect.stringMatching(/MercadoPago lo rechazó/),
+        NOW,
+      );
     });
 
     it('si la base falla al registrar, no tira y devuelve el monto calculado', async () => {
@@ -366,8 +386,8 @@ describe('CancellationRefundService', () => {
       });
       expect(prisma.refund.create).toHaveBeenCalled();
       expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
-      expect(prisma.refund.update).toHaveBeenCalledWith({
-        where: { id: 'ref-1' },
+      expect(prisma.refund.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ref-1', status: 'PENDIENTE' },
         data: expect.objectContaining({
           status: 'RECHAZADO',
           reason: expect.stringMatching(
@@ -379,6 +399,41 @@ describe('CancellationRefundService', () => {
         'Reembolso rechazado: requiere gestión manual',
         expect.objectContaining({ level: 'error' }),
       );
+    });
+    it('test_should_reject_on_cancel_given_split_payment_without_account', async () => {
+      accounts.tokenForPayment.mockRejectedValue(new NoPaymentAccountError());
+
+      await expect(
+        service.refundCancellation(APPOINTMENT_ID, NOW),
+      ).resolves.toMatchObject({ amount: 15000, status: 'RECHAZADO' });
+
+      expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
+      expect(prisma.refund.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ref-1', status: 'PENDIENTE' },
+        data: expect.objectContaining({
+          status: 'RECHAZADO',
+          last_error: expect.stringMatching(/no tiene la cuenta/),
+        }),
+      });
+      expect(debts.registerFromRefund).toHaveBeenCalledWith('ref-1', NOW);
+      expect(Sentry.captureMessage).toHaveBeenCalled();
+      expect(inApp.notifyAdminsManualRefund).toHaveBeenCalledWith(
+        'ref-1',
+        expect.stringMatching(/no tiene la cuenta/),
+        NOW,
+      );
+    });
+
+    it('test_should_not_notify_admins_twice_given_refund_already_rejected_by_retry', async () => {
+      // `retryPending` ya lo pasó a RECHAZADO: el update condicionado no toca nada.
+      accounts.tokenForPayment.mockRejectedValue(new NoPaymentAccountError());
+      prisma.refund.updateMany.mockResolvedValue({ count: 0 });
+      (Sentry.captureMessage as jest.Mock).mockClear();
+
+      await service.refundCancellation(APPOINTMENT_ID, NOW);
+
+      expect(inApp.notifyAdminsManualRefund).not.toHaveBeenCalled();
+      expect(Sentry.captureMessage).not.toHaveBeenCalled();
     });
   });
 
@@ -522,8 +577,8 @@ describe('CancellationRefundService', () => {
       expect(summary).toEqual({ revisados: 1, procesados: 0, rechazados: 1 });
       // Pasado el plazo no se pide otro: podría devolver dos veces.
       expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
-      expect(prisma.refund.update).toHaveBeenCalledWith({
-        where: { id: 'ref-9' },
+      expect(prisma.refund.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ref-9', status: 'PENDIENTE' },
         data: expect.objectContaining({ status: 'RECHAZADO' }),
       });
       expect(Sentry.captureMessage).toHaveBeenCalled();
@@ -535,6 +590,93 @@ describe('CancellationRefundService', () => {
       // ENG-210 (ADR-019 §5): si el pago era SPLIT, queda la deuda del
       // profesional. El servicio decide; en CENTRALIZADO no hace nada.
       expect(debts.registerFromRefund).toHaveBeenCalledWith('ref-9', NOW);
+    });
+
+    it('test_should_reject_immediately_and_register_debt_given_split_payment_without_account', async () => {
+      // Recién creado: con un error transitorio se reintentaría 48 h.
+      prisma.refund.findMany.mockResolvedValueOnce([pendiente(1)]);
+      accounts.tokenForPayment.mockRejectedValue(new NoPaymentAccountError());
+
+      const summary = await service.retryPending(NOW);
+
+      expect(summary).toEqual({ revisados: 1, procesados: 0, rechazados: 1 });
+      expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
+      expect(prisma.refund.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ref-9', status: 'PENDIENTE' },
+        data: expect.objectContaining({
+          status: 'RECHAZADO',
+          last_error: expect.stringMatching(/no tiene la cuenta/),
+        }),
+      });
+      expect(debts.registerFromRefund).toHaveBeenCalledWith('ref-9', NOW);
+      expect(Sentry.captureMessage).toHaveBeenCalled();
+      expect(inApp.notifyAdminsManualRefund).toHaveBeenCalledWith(
+        'ref-9',
+        expect.stringMatching(/no tiene la cuenta/),
+        NOW,
+      );
+    });
+
+    it('test_should_keep_pending_given_refund_in_process_and_account_unlinked', async () => {
+      // MercadoPago lo dejó en proceso y después el profesional desvinculó: lo
+      // puede aprobar igual, así que no se rechaza (soporte devolvería dos veces).
+      prisma.refund.findMany.mockResolvedValueOnce([
+        pendiente(3, { mercadopago_refund_id: '555' }),
+      ]);
+      accounts.tokenForPayment.mockRejectedValue(new NoPaymentAccountError());
+
+      const summary = await service.retryPending(NOW);
+
+      expect(summary).toEqual({ revisados: 1, procesados: 0, rechazados: 0 });
+      expect(prisma.refund.updateMany).not.toHaveBeenCalled();
+      expect(prisma.refund.update).toHaveBeenCalledWith({
+        where: { id: 'ref-9' },
+        data: expect.objectContaining({
+          attempts: { increment: 1 },
+          last_attempt_at: NOW,
+        }),
+      });
+      expect(debts.registerFromRefund).not.toHaveBeenCalled();
+      expect(inApp.notifyAdminsManualRefund).not.toHaveBeenCalled();
+    });
+
+    it('test_should_reject_after_window_given_refund_in_process_and_account_unlinked', async () => {
+      prisma.refund.findMany.mockResolvedValueOnce([
+        pendiente(49, { mercadopago_refund_id: '555' }),
+      ]);
+      accounts.tokenForPayment.mockRejectedValue(new NoPaymentAccountError());
+
+      const summary = await service.retryPending(NOW);
+
+      expect(summary).toEqual({ revisados: 1, procesados: 0, rechazados: 1 });
+      expect(prisma.refund.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ref-9', status: 'PENDIENTE' },
+        data: expect.objectContaining({
+          status: 'RECHAZADO',
+          last_error: expect.stringMatching(/48 h/),
+        }),
+      });
+      expect(inApp.notifyAdminsManualRefund).toHaveBeenCalledTimes(1);
+    });
+
+    it('test_should_reject_and_notify_admins_given_retry_rejected_by_mercadopago', async () => {
+      prisma.refund.findMany.mockResolvedValueOnce([
+        pendiente(3, { mercadopago_refund_id: '555' }),
+      ]);
+      mercadoPago.getRefund.mockResolvedValue({
+        id: '555',
+        status: 'rejected',
+        amount: 15000,
+      });
+
+      const summary = await service.retryPending(NOW);
+
+      expect(summary).toEqual({ revisados: 1, procesados: 0, rechazados: 1 });
+      expect(inApp.notifyAdminsManualRefund).toHaveBeenCalledWith(
+        'ref-9',
+        expect.stringMatching(/MercadoPago lo rechazó/),
+        NOW,
+      );
     });
 
     it('si MercadoPago falla, guarda el error y sigue pendiente', async () => {
@@ -570,6 +712,88 @@ describe('CancellationRefundService', () => {
         15000,
         'unapplied-mp-123',
       );
+    });
+
+    describe('pago duplicado', () => {
+      /** Fila que dejó el webhook: el turno se pagó con `mp-123` y el duplicado es `mp-segundo`. */
+      const duplicado = (extra: Record<string, unknown> = {}) =>
+        pendiente(2, { reason: 'PAGO_DUPLICADO:mp-segundo', ...extra });
+
+      it('test_should_refund_duplicate_mp_payment_given_pending_duplicate_refund_retry', async () => {
+        prisma.refund.findMany.mockResolvedValueOnce([duplicado()]);
+        accounts.tokenForPayment.mockResolvedValue('token-profesional');
+
+        await service.retryPending(NOW);
+
+        expect(accounts.tokenForPayment).toHaveBeenCalledWith('pay-1');
+        expect(mercadoPago.listRefunds).toHaveBeenCalledWith(
+          'mp-segundo',
+          'token-profesional',
+        );
+        expect(mercadoPago.refundPayment).toHaveBeenCalledWith(
+          'mp-segundo',
+          15000,
+          'unapplied-mp-segundo',
+          'token-profesional',
+        );
+        expect(mercadoPago.refundPayment).not.toHaveBeenCalledWith(
+          'mp-123',
+          expect.anything(),
+          expect.anything(),
+          expect.anything(),
+        );
+      });
+
+      it('test_should_query_duplicate_mp_payment_given_duplicate_refund_already_requested', async () => {
+        prisma.refund.findMany.mockResolvedValueOnce([
+          duplicado({ mercadopago_refund_id: '555' }),
+        ]);
+        mercadoPago.getRefund.mockResolvedValue({
+          id: '555',
+          status: 'approved',
+          amount: 15000,
+        });
+
+        await service.retryPending(NOW);
+
+        expect(mercadoPago.getRefund).toHaveBeenCalledWith('mp-segundo', '555');
+        expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
+      });
+
+      it('test_should_keep_turn_payment_approved_given_duplicate_refund_processed_on_retry', async () => {
+        prisma.refund.findMany.mockResolvedValueOnce([duplicado()]);
+
+        const summary = await service.retryPending(NOW);
+
+        expect(summary.procesados).toBe(1);
+        // El primer pago sigue valiendo: el turno está confirmado.
+        expect(prisma.payment.update).not.toHaveBeenCalled();
+      });
+
+      it('test_should_give_up_given_duplicate_refund_without_mp_payment_id', async () => {
+        prisma.refund.findMany.mockResolvedValueOnce([
+          duplicado({ reason: 'PAGO_DUPLICADO' }),
+        ]);
+
+        const summary = await service.retryPending(NOW);
+
+        expect(summary.rechazados).toBe(1);
+        expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
+      });
+
+      it('test_should_refund_turn_mp_payment_given_cancellation_refund_retry', async () => {
+        prisma.refund.findMany.mockResolvedValueOnce([pendiente(2)]);
+        accounts.tokenForPayment.mockResolvedValue('token-profesional');
+
+        await service.retryPending(NOW);
+
+        expect(mercadoPago.refundPayment).toHaveBeenCalledWith(
+          'mp-123',
+          15000,
+          'refund-ref-9',
+          'token-profesional',
+        );
+      });
     });
   });
 
@@ -736,6 +960,20 @@ describe('CancellationRefundService', () => {
           processed_at: NOW,
         },
       });
+    });
+
+    it('test_should_refund_duplicate_mp_payment_given_first_attempt_on_split_payment', async () => {
+      accounts.tokenForPayment.mockResolvedValue('token-profesional');
+
+      await service.refundUnappliedPayment(DUPLICATE, NOW);
+
+      expect(accounts.tokenForPayment).toHaveBeenCalledWith('pay-1');
+      expect(mercadoPago.refundPayment).toHaveBeenCalledWith(
+        'mp-segundo',
+        15000,
+        'unapplied-mp-segundo',
+        'token-profesional',
+      );
     });
 
     it('el duplicado no toca la fila del turno: es del primer pago, que sigue valiendo', async () => {

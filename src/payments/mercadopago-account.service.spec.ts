@@ -11,6 +11,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import {
   MercadoPagoAccountService,
+  NoPaymentAccountError,
   OAuthError,
   refreshErrorKind,
 } from './mercadopago-account.service';
@@ -73,6 +74,8 @@ describe('MercadoPagoAccountService', () => {
       updateMany: jest.Mock;
     };
     auditLog: { create: jest.Mock };
+    appointment: { count: jest.Mock };
+    payment: { findUnique: jest.Mock };
     $transaction: jest.Mock;
   };
   let env: Record<string, string>;
@@ -132,6 +135,13 @@ describe('MercadoPagoAccountService', () => {
         ),
       },
       auditLog: { create: jest.fn().mockResolvedValue({}) },
+      appointment: { count: jest.fn().mockResolvedValue(0) },
+      payment: {
+        findUnique: jest.fn().mockResolvedValue({
+          model: 'SPLIT',
+          appointment: { professional_id: PRO },
+        }),
+      },
       $transaction: jest.fn((ops: Promise<unknown>[]) => Promise.all(ops)),
     };
     const config = {
@@ -345,6 +355,23 @@ describe('MercadoPagoAccountService', () => {
         mpUserId: '3250900469',
       });
       expect(JSON.stringify(view)).not.toContain('TEST-access');
+    });
+
+    it('test_should_warn_on_unlink_given_future_split_appointments', async () => {
+      prisma.appointment.count.mockResolvedValue(2);
+
+      await expect(service.getStatus(PRO, NOW)).resolves.toMatchObject({
+        upcomingSplitAppointments: 2,
+      });
+      // Solo los que todavía no pasaron: un turno viejo sin cerrar no cuenta.
+      expect(prisma.appointment.count).toHaveBeenCalledWith({
+        where: {
+          professional_id: PRO,
+          status: { in: ['CONFIRMADO', 'A_REPROGRAMAR'] },
+          scheduled_at: { gte: NOW },
+          payment: { model: 'SPLIT', status: 'APROBADO' },
+        },
+      });
     });
 
     it('desvincular borra los tokens y deja registro', async () => {
@@ -579,6 +606,49 @@ describe('MercadoPagoAccountService', () => {
 
     it('getAccessToken sin cuenta vinculada devuelve null', async () => {
       await expect(service.getAccessToken(PRO, NOW)).resolves.toBeNull();
+    });
+
+    it('test_should_throw_no_account_given_split_payment_and_unlinked_professional', async () => {
+      await linked(86_400);
+      await service.unlink(PRO);
+
+      await expect(service.tokenForPayment('pay-1')).rejects.toBeInstanceOf(
+        NoPaymentAccountError,
+      );
+    });
+
+    it('test_should_throw_no_account_given_split_payment_and_revoked_account', async () => {
+      await linked(86_400);
+      global.fetch = jest.fn().mockResolvedValue({
+        ok: false,
+        status: 400,
+        text: () => Promise.resolve('{"error":"invalid_grant"}'),
+      });
+      await service.refreshExpiring(NOW);
+      expect(row?.status).toBe('REVOCADA');
+
+      await expect(service.tokenForPayment('pay-1')).rejects.toBeInstanceOf(
+        NoPaymentAccountError,
+      );
+    });
+
+    it('test_should_throw_no_account_given_split_payment_and_never_linked', async () => {
+      // Sin fila de cuenta: el profesional nunca vinculó.
+      await expect(service.tokenForPayment('pay-1')).rejects.toBeInstanceOf(
+        NoPaymentAccountError,
+      );
+    });
+
+    it('test_should_throw_transient_error_given_refresh_outage_and_expired_token', async () => {
+      // Vence una hora después de NOW: con el reloj real ya venció.
+      await linked(3_600);
+      global.fetch = jest.fn().mockRejectedValue(new Error('timeout'));
+
+      const error: unknown = await service
+        .tokenForPayment('pay-1')
+        .catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ServiceUnavailableException);
+      expect(error).not.toBeInstanceOf(NoPaymentAccountError);
     });
   });
 });
