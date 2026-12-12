@@ -784,7 +784,8 @@ model ConsultationSummary {
   id                    String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   consultation_id       String                  @unique @db.Uuid
   /// Transcripción con hablante y segundo de cada parte. Vive hasta 30 días
-  /// después de validar o descartar (ADR-020 punto 7).
+  /// después de validar o descartar (ADR-020 punto 7). Si nadie revisa el
+  /// borrador en 30 días, vence y se borra con él.
   transcript            Json?                   @db.JsonB
   /// Lo que propone la IA: motivo, evolución, diagnóstico y plan.
   summary_content       Json?                   @db.JsonB

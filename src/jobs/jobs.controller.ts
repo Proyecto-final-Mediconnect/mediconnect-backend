@@ -212,8 +212,9 @@ export class JobsController {
   }
 
   /**
-   * ENG-214 (ADR-020 §7): borra las transcripciones 30 días después de validar
-   * o descartar el resumen, y el audio que quedó después de 72 h.
+   * ENG-214 (ADR-020 §7): descarta los borradores que nadie revisó en 30 días,
+   * borra las transcripciones 30 días después de validar o descartar el
+   * resumen, y el audio que quedó después de 72 h.
    */
   @Post('purge-ai-data')
   @HttpCode(HttpStatus.OK)
