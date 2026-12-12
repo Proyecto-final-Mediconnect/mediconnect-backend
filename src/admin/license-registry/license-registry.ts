@@ -26,8 +26,13 @@ export type LicenseMismatch =
   | 'MATRICULA'
   /** El número está, pero en otra jurisdicción. */
   | 'JURISDICCION'
-  /** La matrícula no está habilitada (o el registro no dice que lo esté). */
+  /** El registro dice que la matrícula no está habilitada. */
   | 'NO_HABILITADA'
+  /**
+   * El registro informa un estado que no sabemos leer (ni habilitada ni no
+   * habilitada). Para que el administrador mire; nunca cuenta como baja.
+   */
+  | 'ESTADO_DESCONOCIDO'
   | 'APELLIDO';
 
 export type LicenseUnavailableReason =

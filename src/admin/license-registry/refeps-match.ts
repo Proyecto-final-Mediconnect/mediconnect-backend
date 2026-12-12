@@ -6,9 +6,11 @@
  * Lo que el WS020 no documenta y se resolvió acá (ADR-021: la prueba con datos
  * reales queda para cuando llegue la cuenta SISA):
  * - Los valores de `estado`: se toma como habilitada lo que diga "habilitad…",
- *   "vigente", "activ…" o "sí", sin "no" adelante. Si `estado` no viene, se mira
- *   `vigente`. Lo que no se reconoce cuenta como **no habilitada**: es una
- *   alerta para que el administrador mire, no un rechazo.
+ *   "vigente", "activ…", "sí" o `true`; como no habilitada lo que diga "no …",
+ *   "inhabilitad…", "baja", "suspendid…", "vencid…" o `false`. Si `estado` no
+ *   viene o no se reconoce, se mira `vigente` (texto o booleano). Lo que no se
+ *   reconoce en ninguno de los dos queda como `ESTADO_DESCONOCIDO`, distinto de
+ *   `NO_HABILITADA`: un formato no previsto no puede pasar por una baja.
  * - La jurisdicción: se compara por nombre (`jurisdiccion` o `provincia`), sin
  *   tildes ni mayúsculas y con los alias de CABA y Nación.
  */
@@ -41,7 +43,9 @@ export interface RefepsProfesional {
 
 /** Sin tildes, en minúscula y con un solo espacio. */
 export function normalize(value: unknown): string {
-  return typeof value === 'string' || typeof value === 'number'
+  return typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
     ? String(value)
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '')
@@ -80,33 +84,80 @@ function sameJurisdiction(
     .some((value) => value !== '' && names.includes(value));
 }
 
-export function isEnabled(matricula: RefepsMatricula): boolean {
-  const estado = normalize(matricula.estado);
-  const value = estado !== '' ? estado : normalize(matricula.vigente);
-  if (
-    value === '' ||
-    value.startsWith('no ') ||
-    value === 'no' ||
-    value === 'n'
-  ) {
-    return false;
-  }
-  return (
-    /^habilitad/.test(value) ||
-    /^activ/.test(value) ||
-    value === 'vigente' ||
-    value === 'si' ||
-    value === 's' ||
-    value === 'true' ||
-    value === '1'
-  );
+export type LicenseState = 'HABILITADA' | 'NO_HABILITADA' | 'DESCONOCIDO';
+
+const ENABLED = [/^habilitad/, /^activ/, /^vigente$/, /^(si|s|true|1)$/];
+const DISABLED = [
+  /^no( |$)/,
+  /^(n|false|0)$/,
+  /^inhabilitad/,
+  /^(dad[oa] de )?baja/,
+  /^suspendid/,
+  /^vencid/,
+  /^caduc/,
+  /^cancelad/,
+  /^revocad/,
+  /^anulad/,
+  /^inactiv/,
+];
+
+function stateOf(value: unknown): LicenseState {
+  const text = normalize(value);
+  if (text === '') return 'DESCONOCIDO';
+  if (DISABLED.some((re) => re.test(text))) return 'NO_HABILITADA';
+  if (ENABLED.some((re) => re.test(text))) return 'HABILITADA';
+  return 'DESCONOCIDO';
 }
 
-/** Apellidos compuestos: alcanza con que uno contenga al otro. */
+/** `estado` primero; si no viene o no se reconoce, `vigente`. */
+export function licenseState(matricula: RefepsMatricula): LicenseState {
+  const estado = stateOf(matricula.estado);
+  return estado !== 'DESCONOCIDO' ? estado : stateOf(matricula.vigente);
+}
+
+export function isEnabled(matricula: RefepsMatricula): boolean {
+  return licenseState(matricula) === 'HABILITADA';
+}
+
+/** Partículas que no identifican a nadie: "De", "La", "Del"… */
+const PARTICLES = new Set([
+  'de',
+  'del',
+  'la',
+  'las',
+  'los',
+  'y',
+  'e',
+  'da',
+  'di',
+  'do',
+  'dos',
+  'van',
+  'von',
+]);
+
+function lastNameWords(value: unknown): string[] {
+  return normalize(value)
+    .split(' ')
+    .filter((word) => word !== '' && !PARTICLES.has(word));
+}
+
+/**
+ * Apellidos compuestos: alcanza con que las palabras de uno estén todas, como
+ * palabras completas, en el otro ("García" y "García López"). Se compara por
+ * palabra y sin partículas para que "De" o "Li" no coincidan con cualquiera.
+ */
 function sameLastName(declared: string, registered: unknown): boolean {
   const a = normalize(declared);
   const b = normalize(registered);
-  return a !== '' && b !== '' && (a === b || a.includes(b) || b.includes(a));
+  if (a === '' || b === '') return false;
+  if (a === b) return true;
+  const wordsA = lastNameWords(a);
+  const wordsB = lastNameWords(b);
+  if (wordsA.length === 0 || wordsB.length === 0) return false;
+  const [shorter, longer] =
+    wordsA.length <= wordsB.length ? [wordsA, wordsB] : [wordsB, wordsA];
+  return shorter.every((word) => longer.includes(word));
 }
 
 export function matriculasOf(
@@ -138,7 +189,13 @@ export function compareWithRefeps(
   } else if (candidates.length === 0) {
     mismatches.push('JURISDICCION');
   } else if (!candidates.some(isEnabled)) {
-    mismatches.push('NO_HABILITADA');
+    // Solo es una baja si todas las candidatas dicen que no: con un estado que
+    // no sabemos leer, el administrador mira, pero no se toma como negativo.
+    mismatches.push(
+      candidates.every((m) => licenseState(m) === 'NO_HABILITADA')
+        ? 'NO_HABILITADA'
+        : 'ESTADO_DESCONOCIDO',
+    );
   }
   if (!sameLastName(query.lastName, profesional.apellido)) {
     mismatches.push('APELLIDO');
