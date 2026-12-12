@@ -54,6 +54,7 @@ describe('MediPass (e2e)', () => {
   const cardCreate = jest.fn();
   const sessionUpdateMany = jest.fn();
   const auditLogCreate = jest.fn();
+  const professionalFindUnique = jest.fn();
 
   beforeAll(async () => {
     ({ publicKey, privateKey } = await generateKeyPair('ES256'));
@@ -76,6 +77,7 @@ describe('MediPass (e2e)', () => {
       cardCreate,
       sessionUpdateMany,
       auditLogCreate,
+      professionalFindUnique,
     ].forEach((fn) => fn.mockReset());
 
     cardFindFirst.mockResolvedValue(null);
@@ -114,6 +116,8 @@ describe('MediPass (e2e)', () => {
         create: cardCreate,
       },
       auditLog: { create: auditLogCreate },
+      // El canje verificado del profesional (ENG-139).
+      professional: { findUnique: professionalFindUnique },
       // El aviso al paciente al abrirse un acceso (ENG-177).
       notification: { create: jest.fn().mockResolvedValue({ id: 'n-1' }) },
       $transaction: (fn: (tx: unknown) => unknown) => fn(prismaMock),
@@ -434,6 +438,133 @@ describe('MediPass (e2e)', () => {
         .post('/medipass/sessions')
         .send({ ...valido, patientId: SUB, expiraEl: '2030-01-01T00:00:00Z' })
         .expect(400);
+    });
+
+    it('test_should_open_session_given_old_web_without_license', async () => {
+      // Transición (ENG-139): la web anterior a web#170 no manda la matrícula.
+      // El orden de deploy no puede cortar el acceso de emergencia.
+      codeFindFirst.mockResolvedValue({
+        id: CODE_ID,
+        patient_id: SUB,
+        used_at: null,
+        patient: PATIENT_ROW,
+      });
+
+      await request(app.getHttpServer())
+        .post('/medipass/sessions')
+        .send({ codigo: valido.codigo, nombre: valido.nombre })
+        .expect(201);
+
+      expect(sessionCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          consultant_license: null,
+          consultant_verified: false,
+        }) as unknown,
+      });
+    });
+
+    it('test_should_return_400_given_malformed_license', async () => {
+      await request(app.getHttpServer())
+        .post('/medipass/sessions')
+        .send({ ...valido, matricula: 'no tengo' })
+        .expect(400);
+      expect(codeFindFirst).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('POST /medipass/sessions/profesional (ENG-139)', () => {
+    const credencial = { codigo: 'BCD23FGH' };
+
+    it('test_should_return_401_given_no_token', async () => {
+      await request(app.getHttpServer())
+        .post('/medipass/sessions/profesional')
+        .send(credencial)
+        .expect(401);
+
+      expect(professionalFindUnique).not.toHaveBeenCalled();
+      expect(codeFindFirst).not.toHaveBeenCalled();
+    });
+
+    it('test_should_return_403_given_patient_account', async () => {
+      // Un paciente no tiene fila de profesional.
+      professionalFindUnique.mockResolvedValue(null);
+      const token = await signToken();
+
+      await request(app.getHttpServer())
+        .post('/medipass/sessions/profesional')
+        .set('Authorization', `Bearer ${token}`)
+        .send(credencial)
+        .expect(403);
+
+      expect(codeFindFirst).not.toHaveBeenCalled();
+      expect(sessionCreate).not.toHaveBeenCalled();
+    });
+
+    it('test_should_return_403_given_professional_not_validated', async () => {
+      professionalFindUnique.mockResolvedValue({
+        status: 'PENDIENTE_VALIDACION_MATRICULA',
+      });
+      const token = await signToken();
+
+      await request(app.getHttpServer())
+        .post('/medipass/sessions/profesional')
+        .set('Authorization', `Bearer ${token}`)
+        .send(credencial)
+        .expect(403);
+
+      expect(sessionCreate).not.toHaveBeenCalled();
+    });
+
+    it('test_should_return_201_given_validated_professional', async () => {
+      professionalFindUnique.mockResolvedValue({
+        status: 'VALIDADO',
+        first_name: 'Ana',
+        last_name: 'Gómez',
+        license_number: 'MN 5555',
+      });
+      codeFindFirst.mockResolvedValue({
+        id: CODE_ID,
+        patient_id: SESSION_ID,
+        used_at: null,
+        patient: PATIENT_ROW,
+      });
+      const token = await signToken();
+
+      await request(app.getHttpServer())
+        .post('/medipass/sessions/profesional')
+        .set('Authorization', `Bearer ${token}`)
+        .send(credencial)
+        .expect(201)
+        .expect((res) => {
+          expect(res.body.sesionId).toMatch(/^[0-9a-f-]{36}$/);
+          expect(res.body.vital.nombre).toBe('Marina Ocampo');
+        });
+
+      // Quién entró sale del token y de la base, no del cuerpo.
+      expect(professionalFindUnique).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { profile_id: SUB } }),
+      );
+      expect(sessionCreate).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          consultant_profile_id: SUB,
+          consultant_name: 'Ana Gómez',
+          consultant_license: 'MN 5555',
+          consultant_verified: true,
+        }) as unknown,
+      });
+    });
+
+    it('test_should_return_400_given_identity_in_body', async () => {
+      // Nombre y matrícula no son del contrato: no se pueden falsear desde el cliente.
+      const token = await signToken();
+
+      await request(app.getHttpServer())
+        .post('/medipass/sessions/profesional')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ ...credencial, nombre: 'Otro', matricula: 'MN 1111' })
+        .expect(400);
+
+      expect(sessionCreate).not.toHaveBeenCalled();
     });
   });
 
