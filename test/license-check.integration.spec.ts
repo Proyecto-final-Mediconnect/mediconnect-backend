@@ -73,32 +73,32 @@ describe('Consultas al REFEPS (integration)', () => {
   }
 
   it('test_should_return_only_latest_check_per_professional_given_history', async () => {
-    await prisma.auditLog.createMany({
-      data: [
-        log(pro, '2026-12-01T12:00:00Z', {
-          outcome: 'NO_DISPONIBLE',
-          mismatches: [],
-          reason: 'TIMEOUT',
-        }),
-        log(pro, '2026-12-08T12:00:00Z', {
-          outcome: 'COINCIDE',
-          mismatches: [],
-          reason: null,
-        }),
-        log(other, '2026-12-05T12:00:00Z', {
-          outcome: 'NO_FIGURA',
-          mismatches: [],
-          reason: null,
-        }),
-      ],
-    });
+    // De a una y en orden: si el trigger de ENG-145 está instalado (lo pone
+    // `audit-server-time` en la base compartida), pisa `created_at` con `now()`
+    // y las filas de un `createMany` quedarían empatadas.
+    const history = [
+      log(pro, '2026-12-01T12:00:00Z', {
+        outcome: 'NO_DISPONIBLE',
+        mismatches: [],
+        reason: 'TIMEOUT',
+      }),
+      log(pro, '2026-12-08T12:00:00Z', {
+        outcome: 'COINCIDE',
+        mismatches: [],
+        reason: null,
+      }),
+      log(other, '2026-12-05T12:00:00Z', {
+        outcome: 'NO_FIGURA',
+        mismatches: [],
+        reason: null,
+      }),
+    ];
+    for (const data of history) await prisma.auditLog.create({ data });
 
     const latest = await service.latest(ids);
 
-    expect(latest.get(pro)).toMatchObject({
-      outcome: 'COINCIDE',
-      at: '2026-12-08T12:00:00.000Z',
-    });
+    expect(latest.size).toBe(2);
+    expect(latest.get(pro)).toMatchObject({ outcome: 'COINCIDE' });
     expect(latest.get(other)).toMatchObject({ outcome: 'NO_FIGURA' });
   });
 
