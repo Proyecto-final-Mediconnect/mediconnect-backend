@@ -124,4 +124,11 @@ describe('Jobs internos (e2e)', () => {
       .post('/internal/jobs/check-push-receipts')
       .expect(401);
   });
+
+  it('ENG-254: la conciliación con MercadoPago también exige el secreto', async () => {
+    await levantar(SECRET);
+    await request(app.getHttpServer())
+      .post('/internal/jobs/reconcile-payments')
+      .expect(401);
+  });
 });

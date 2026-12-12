@@ -142,8 +142,14 @@ enum notification_type {
   REEMBOLSO_ACTUALIZADO
   TURNO_REEMBOLSADO
   TURNO_NO_REALIZADO
+  /// ENG-257: al profesional, su cuenta de MercadoPago quedó revocada o con error.
+  CUENTA_MERCADOPAGO
   /// ENG-255: al profesional sin cuenta de MercadoPago vinculada, cuándo se prende el split.
   ACTIVACION_COBRO_SPLIT
+  /// ENG-256: al administrador, un reembolso que MercadoPago no hizo y hay que devolver a mano.
+  REEMBOLSO_MANUAL
+  /// ENG-259: al administrador, la cuenta de MercadoPago de un profesional quedó revocada o con error.
+  CUENTA_MERCADOPAGO_ADMIN
 }
 
 /// Por qué un turno pasó a `A_REPROGRAMAR` sin que el profesional lo cancelara
@@ -460,6 +466,8 @@ model ProfessionalPaymentAccount {
   linked_at          DateTime?              @db.Timestamptz(6)
   last_refreshed_at  DateTime?              @db.Timestamptz(6)
   last_error         String?                @db.VarChar(200)
+  /// ENG-257: renovaciones fallidas seguidas. Vuelve a 0 al renovar o vincular.
+  refresh_failures   Int                    @default(0)
   oauth_state_hash   String?                @db.Char(64)
   oauth_verifier_enc String?
   /// Adónde vuelve al terminar: `web` o `app`.
@@ -616,13 +624,46 @@ model Payment {
   money_release_date        DateTime?      @db.Timestamptz(6)
   /// Deuda del profesional recuperada en este cobro (ADR-019 §5).
   debt_recovered_amount     Decimal?       @db.Decimal(10, 2)
+  /// ENG-254: con split, el `marketplace_fee` con el que se creó la preferencia
+  /// (comisión + deuda planificada). La conciliación lo compara con lo que
+  /// retuvo MercadoPago; `debt_recovered_amount` no sirve para eso porque el
+  /// webhook lo reemplaza por lo que de verdad se recuperó. `null` sin split.
+  marketplace_fee           Decimal?       @db.Decimal(10, 2)
 
-  appointment     Appointment                @relation(fields: [appointment_id], references: [id])
-  webhook_events  PaymentWebhookEvent[]
-  refunds         Refund[]
-  debt_recoveries ProfessionalDebtRecovery[]
+  appointment           Appointment                  @relation(fields: [appointment_id], references: [id])
+  webhook_events        PaymentWebhookEvent[]
+  refunds               Refund[]
+  debt_recoveries       ProfessionalDebtRecovery[]
+  reconciliation_issues PaymentReconciliationIssue[]
 
   @@map("payments")
+}
+
+/// ENG-254: diferencias entre un pago nuestro y lo que informa MercadoPago, que
+/// detecta la conciliación diaria (job `reconcile-payments`). Una fila por pago y
+/// campo; `resolved_at` se completa cuando la diferencia desaparece.
+///
+/// La migración agrega `payment_reconciliation_issues_open_key`: un unique
+/// PARCIAL sobre (payment_id, field) limitado a las abiertas
+/// (`resolved_at is null`), que es lo que hace idempotente al job. Prisma no
+/// sabe expresar la cláusula `where`, así que vive solo en el SQL.
+model PaymentReconciliationIssue {
+  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  payment_id  String    @db.Uuid
+  /// `status` · `amount` · `mercadopago_fee` · `money_release_date` ·
+  /// `collector_id` · `marketplace_fee` (CHECK en la migración).
+  field       String    @db.VarChar(30)
+  /// Lo que tenemos registrado.
+  expected    String?
+  /// Lo que informa MercadoPago.
+  actual      String?
+  detected_at DateTime  @default(now()) @db.Timestamptz(6)
+  resolved_at DateTime? @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [payment_id], references: [id], onDelete: Restrict)
+
+  @@index([payment_id])
+  @@map("payment_reconciliation_issues")
 }
 
 /// Bitácora cruda de webhooks de MercadoPago (idempotencia + auditoría de firma).

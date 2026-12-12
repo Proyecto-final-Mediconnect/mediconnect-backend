@@ -4,6 +4,16 @@ import { formatAmount } from './patient-notices';
 import { PrismaService } from '../prisma/prisma.service';
 import { renderNoticeEmail } from './appointment-emails';
 import { EmailService } from './email.service';
+import {
+  paymentAccountNoticeText,
+  type PaymentAccountProblem,
+} from './in-app-notification-text';
+
+/** ENG-259: una cuenta que cambió a revocada o con error en la corrida. */
+export interface AdminPaymentAccountProblem {
+  professionalId: string;
+  status: PaymentAccountProblem;
+}
 
 /** `7 de enero de 2027`, en hora de Argentina. */
 const LONG_DATE = new Intl.DateTimeFormat('es-AR', {
@@ -35,6 +45,141 @@ export class ProfessionalAccountNoticesService {
     private readonly email: EmailService,
     private readonly config: ConfigService,
   ) {}
+
+  /**
+   * Le avisa al profesional que su cuenta de MercadoPago dejó de servir
+   * (ENG-257): en la campanita y por mail, con el link a "Mis cobros". Lo
+   * llama la renovación del token solo cuando el estado **cambia** (con un
+   * `updateMany` condicional), así que no se repite en cada corrida del job ni
+   * si dos procesos fallan a la vez. Nunca tira.
+   */
+  async paymentAccountProblem(
+    professionalId: string,
+    status: PaymentAccountProblem,
+    now: Date = new Date(),
+  ): Promise<void> {
+    const { title, body } = paymentAccountNoticeText(status);
+    try {
+      await this.prisma.notification.create({
+        data: {
+          user_id: professionalId,
+          type: 'CUENTA_MERCADOPAGO',
+          channel: 'IN_APP',
+          payload: { status },
+          sent_at: now,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo dejar el aviso de la cuenta de MercadoPago de ${professionalId}: ${String(error)}`,
+      );
+    }
+
+    if (!this.email.isConfigured()) return;
+    try {
+      const professional = await this.prisma.professional.findUnique({
+        where: { profile_id: professionalId },
+        select: { first_name: true, profile: { select: { email: true } } },
+      });
+      if (!professional) return;
+      await this.email.send({
+        to: professional.profile.email,
+        ...renderNoticeEmail({
+          greeting: professional.first_name
+            ? `Hola, ${professional.first_name}:`
+            : 'Hola:',
+          title,
+          body,
+          url: this.webUrl('/profesional/cobros'),
+          label: 'Ir a Mis cobros',
+        }),
+        // Uno por profesional, estado y día: si el envío se reintenta o el
+        // estado se repite en el día, no llega dos veces.
+        idempotencyKey: `mp-account:${professionalId}:${status}:${now.toISOString().slice(0, 10)}`,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo mandar el mail de la cuenta de MercadoPago a ${professionalId}: ${String(error)}`,
+      );
+    }
+  }
+
+  /**
+   * ENG-257: la cuenta de MercadoPago volvió a `VINCULADA` (renovó o la volvió a
+   * vincular). Marca como leídos los avisos que quedaron pendientes. Nunca tira.
+   */
+  async paymentAccountRestored(
+    professionalId: string,
+    now: Date = new Date(),
+  ): Promise<void> {
+    try {
+      await this.prisma.notification.updateMany({
+        where: {
+          user_id: professionalId,
+          type: 'CUENTA_MERCADOPAGO',
+          read_at: null,
+        },
+        data: { read_at: now },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo marcar como leído el aviso de la cuenta de MercadoPago de ${professionalId}: ${String(error)}`,
+      );
+    }
+  }
+
+  /**
+   * Avisa a los administradores (activos) que las cuentas de MercadoPago de
+   * uno o más profesionales quedaron revocadas o con error (ENG-259): **un solo
+   * aviso por administrador** por corrida del job, aunque fallen varias cuentas.
+   * Con una sola cuenta el aviso lleva al detalle del profesional; con varias,
+   * es un resumen. Mismo disparo que `paymentAccountProblem`: solo cuando el
+   * estado cambia. **Nunca tira.**
+   */
+  async notifyAdminsPaymentAccountProblems(
+    problems: readonly AdminPaymentAccountProblem[],
+    now: Date = new Date(),
+  ): Promise<void> {
+    if (problems.length === 0) return;
+    try {
+      const admins = await this.prisma.profile.findMany({
+        where: { role: 'ADMINISTRADOR', deleted_at: null },
+        select: { id: true },
+      });
+      if (admins.length === 0) return;
+      const professionals = await this.prisma.professional.findMany({
+        where: { profile_id: { in: problems.map((p) => p.professionalId) } },
+        select: { profile_id: true, first_name: true, last_name: true },
+      });
+      const names = new Map(
+        professionals.map((p) => [
+          p.profile_id,
+          `${p.first_name} ${p.last_name}`.trim(),
+        ]),
+      );
+      const accounts = problems.map((p) => ({
+        status: p.status,
+        professionalId: p.professionalId,
+        professional: names.get(p.professionalId),
+      }));
+      const payload =
+        accounts.length === 1 ? accounts[0] : { accounts: accounts };
+      // Sin `appointment_id`: cada administrador necesita su propio aviso.
+      await this.prisma.notification.createMany({
+        data: admins.map((admin) => ({
+          user_id: admin.id,
+          type: 'CUENTA_MERCADOPAGO_ADMIN' as const,
+          channel: 'IN_APP' as const,
+          payload,
+          sent_at: now,
+        })),
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo avisar a los administradores de ${problems.length} cuenta(s) de MercadoPago: ${String(error)}`,
+      );
+    }
+  }
 
   /** Le avisa al profesional que su matrícula se validó o se rechazó. */
   async licenseDecided(

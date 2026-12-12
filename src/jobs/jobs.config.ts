@@ -28,6 +28,8 @@ export const JOBS = {
   'notify-split-activation': { everyMinutes: 1440 },
   /** ENG-249: los receipts de Expo Push se consultan 15 min después del envío. */
   'check-push-receipts': { everyMinutes: 15 },
+  /** ENG-254: concilia los pagos del día anterior con MercadoPago. */
+  'reconcile-payments': { everyMinutes: 1440 },
 } as const satisfies Record<string, { everyMinutes: number }>;
 
 export type JobName = keyof typeof JOBS;

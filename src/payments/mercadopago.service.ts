@@ -88,6 +88,11 @@ export interface MercadoPagoPayment {
   moneyReleaseDate: string | null;
   /** `user_id` de la cuenta que cobró. */
   collectorId: string | null;
+  /**
+   * ENG-254: lo que se quedó la plataforma en un pago con split
+   * (`fee_details` de tipo `application_fee`). `null` sin split.
+   */
+  marketplaceFee: number | null;
 }
 
 /** Reembolso tal como lo reporta MercadoPago (ENG-65). */
@@ -127,6 +132,21 @@ interface PreferenceResponse {
 const EXCLUDED_PAYMENT_TYPES = ['ticket', 'atm'];
 
 /**
+ * Lo que el paciente ve en el resumen de su tarjeta. Sin esto aparece lo que
+ * MercadoPago ponga por defecto, y un cargo que no se reconoce termina en un
+ * desconocimiento ante el banco (contracargo). Máximo 22 caracteres.
+ */
+const STATEMENT_DESCRIPTOR = 'MEDICONNECT';
+
+/**
+ * Un solo pago, sin cuotas. Con el split cobra la cuenta del profesional: si
+ * tiene activadas las "cuotas sin interés", MercadoPago le descuenta el costo
+ * de financiación y el neto deja de coincidir con el desglose (precio −
+ * comisión − cargo de MercadoPago) que muestran "Mis cobros" y la conciliación.
+ */
+const MAX_INSTALLMENTS = 1;
+
+/**
  * Fecha en el formato que pide MercadoPago para `expiration_date_to`
  * (`yyyy-MM-dd'T'HH:mm:ss.SSSZ`, p. ej. `2026-10-14T12:00:00.000-03:00`).
  *
@@ -147,8 +167,16 @@ export function toMercadoPagoDate(date: Date): string {
 export function mercadopagoFeeOf(
   feeDetails: { type: string; amount: number }[] | null | undefined,
 ): number | null {
+  return feeSumOf(feeDetails, 'mercadopago_fee');
+}
+
+/** Suma de los cargos de un tipo de `fee_details`; `null` si no hay ninguno. */
+function feeSumOf(
+  feeDetails: { type: string; amount: number }[] | null | undefined,
+  type: 'mercadopago_fee' | 'application_fee',
+): number | null {
   if (!feeDetails) return null;
-  const fees = feeDetails.filter((f) => f.type === 'mercadopago_fee');
+  const fees = feeDetails.filter((f) => f.type === type);
   if (fees.length === 0) return null;
   return Math.round(fees.reduce((sum, f) => sum + f.amount, 0) * 100) / 100;
 }
@@ -281,8 +309,10 @@ export class MercadoPagoService {
         // rechaza, y el turno no queda esperando una acreditación que puede
         // llegar cuando ya no sirve.
         binary_mode: true,
+        statement_descriptor: STATEMENT_DESCRIPTOR,
         payment_methods: {
           excluded_payment_types: EXCLUDED_PAYMENT_TYPES.map((id) => ({ id })),
+          installments: MAX_INSTALLMENTS,
         },
         ...(params.marketplaceFee !== undefined && {
           marketplace_fee: params.marketplaceFee,
@@ -414,6 +444,7 @@ export class MercadoPagoService {
       mercadopagoFee: mercadopagoFeeOf(body.fee_details),
       moneyReleaseDate: body.money_release_date ?? null,
       collectorId: body.collector_id == null ? null : String(body.collector_id),
+      marketplaceFee: feeSumOf(body.fee_details, 'application_fee'),
     };
   }
 

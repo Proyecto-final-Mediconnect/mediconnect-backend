@@ -18,6 +18,12 @@ export interface EmailMessage {
    * siguiente intento lo repita.
    */
   idempotencyKey: string;
+  attachments?: {
+    filename: string;
+    /** En base64. */
+    content: string;
+    contentType: string;
+  }[];
 }
 
 /**
@@ -88,6 +94,13 @@ export class EmailService {
           subject: message.subject,
           html: message.html,
           text: message.text,
+          ...(message.attachments && {
+            attachments: message.attachments.map((a) => ({
+              filename: a.filename,
+              content: a.content,
+              content_type: a.contentType,
+            })),
+          }),
         }),
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });

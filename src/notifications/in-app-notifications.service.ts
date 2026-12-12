@@ -2,6 +2,8 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { toLocalDateTime } from '../common/time/argentina-time';
+import { calendarAttachment } from './appointment-calendar';
 import { renderNoticeEmail } from './appointment-emails';
 import { EmailService } from './email.service';
 import {
@@ -47,6 +49,8 @@ export interface InAppNotificationView extends InAppNotificationText {
   appointmentId: string | null;
   /** Conversación de un aviso `NUEVO_MENSAJE` (ENG-70), para que la campanita lleve al chat. */
   conversationId: string | null;
+  /** Profesional de un aviso `CUENTA_MERCADOPAGO_ADMIN` (ENG-259), para ir a su detalle. */
+  professionalId: string | null;
   createdAt: string;
   readAt: string | null;
 }
@@ -86,6 +90,76 @@ export class InAppNotificationsService {
     private readonly push: PushService,
     private readonly config: ConfigService,
   ) {}
+
+  /**
+   * Avisa a cada administrador que hay un reembolso para devolver a mano
+   * (ENG-256): con el turno, el paciente, el monto y el motivo.
+   *
+   * **Nunca tira.** El reembolso ya quedó rechazado; el aviso es un extra.
+   */
+  async notifyAdminsManualRefund(
+    refundId: string,
+    motivo: string,
+    now: Date = new Date(),
+  ): Promise<void> {
+    try {
+      const refund = await this.prisma.refund.findUnique({
+        where: { id: refundId },
+        select: {
+          amount: true,
+          payment: {
+            select: {
+              currency: true,
+              appointment: {
+                select: {
+                  id: true,
+                  scheduled_at: true,
+                  patient: { select: { first_name: true, last_name: true } },
+                  professional: {
+                    select: { first_name: true, last_name: true },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+      if (!refund) return;
+      const admins = await this.prisma.profile.findMany({
+        where: { role: 'ADMINISTRADOR' },
+        select: { id: true },
+      });
+      if (admins.length === 0) return;
+
+      const { appointment, currency } = refund.payment;
+      const payload = {
+        appointmentId: appointment.id,
+        patient:
+          `${appointment.patient.first_name} ${appointment.patient.last_name}`.trim(),
+        professional:
+          `${appointment.professional.first_name} ${appointment.professional.last_name}`.trim(),
+        scheduledAt: appointment.scheduled_at.toISOString(),
+        amount: refund.amount.toNumber(),
+        currency,
+        motivo,
+      };
+      // Sin `appointment_id`: el índice único es por turno, tipo y canal, y
+      // cada administrador necesita su propio aviso.
+      await this.prisma.notification.createMany({
+        data: admins.map((admin) => ({
+          user_id: admin.id,
+          type: 'REEMBOLSO_MANUAL' as const,
+          channel: 'IN_APP' as const,
+          payload,
+          sent_at: now,
+        })),
+      });
+    } catch (err) {
+      this.logger.error(
+        `No se pudo avisar a los administradores del reembolso ${refundId}: ${String(err)}`,
+      );
+    }
+  }
 
   /**
    * Deja el aviso en la bandeja del profesional del turno.
@@ -151,6 +225,59 @@ export class InAppNotificationsService {
       now,
       options,
     );
+    if (type === 'TURNO_REPROGRAMADO') {
+      await this.mailPatientNewTime(appointmentId, appointment);
+    }
+  }
+
+  /** El turno como evento, visto desde quien recibe el mail (ENG-193). */
+  private calendarFor(
+    appointmentId: string,
+    appointment: ProfessionalNoticeAppointment,
+    reader: 'patient' | 'professional',
+  ) {
+    const other =
+      reader === 'patient' ? appointment.professional : appointment.patient;
+    return calendarAttachment({
+      appointmentId,
+      counterpart: `${other.first_name} ${other.last_name}`.trim(),
+      scheduledAt: appointment.scheduled_at,
+      durationMinutes: appointment.duration_minutes,
+      url: this.webUrl(`/turnos/${appointmentId}`),
+      createdAt: appointment.created_at,
+      updatedAt: appointment.updated_at,
+    });
+  }
+
+  /**
+   * El paciente tiene el evento viejo en su calendario (llegó con la
+   * confirmación): se le manda el `.ics` nuevo para que lo mueva. Nunca tira.
+   */
+  private async mailPatientNewTime(
+    appointmentId: string,
+    appointment: ProfessionalNoticeAppointment,
+  ): Promise<void> {
+    if (!this.email.isConfigured()) return;
+    const { date, startTime } = toLocalDateTime(appointment.scheduled_at);
+    const [year, month, day] = date.split('-');
+    try {
+      await this.email.send({
+        to: appointment.patient.profile.email,
+        ...renderNoticeEmail({
+          greeting: `Hola ${appointment.patient.first_name}:`,
+          title: 'Reprogramaste tu turno',
+          body: `Tu turno quedó para el ${day}/${month}/${year} a las ${startTime} (hora de Argentina). Abrí el adjunto para actualizar tu calendario.`,
+          url: this.webUrl(`/turnos/${appointmentId}`),
+          label: 'Ver el turno',
+        }),
+        attachments: [this.calendarFor(appointmentId, appointment, 'patient')],
+        idempotencyKey: `${appointmentId}:REPROGRAMADO_PACIENTE:${appointment.scheduled_at.getTime()}`,
+      });
+    } catch (err) {
+      this.logger.error(
+        `No se pudo mandar el calendario del turno ${appointmentId}: ${String(err)}`,
+      );
+    }
   }
 
   private async inAppToProfessional(
@@ -238,6 +365,11 @@ export class InAppNotificationsService {
           body,
           url: this.webUrl(`/turnos/${appointmentId}`),
           label: 'Ver el turno',
+        }),
+        ...(type === 'TURNO_REPROGRAMADO' && {
+          attachments: [
+            this.calendarFor(appointmentId, appointment, 'professional'),
+          ],
         }),
         idempotencyKey: `${appointmentId}:${type}:${event}`,
       });
@@ -497,7 +629,8 @@ export class InAppNotificationsService {
         id: row.id,
         type: row.type,
         appointmentId: row.appointment_id,
-        conversationId: conversationIdOf(row.payload),
+        conversationId: payloadString(row.payload, 'conversationId'),
+        professionalId: payloadString(row.payload, 'professionalId'),
         createdAt: row.created_at.toISOString(),
         readAt: row.read_at?.toISOString() ?? null,
         ...renderInAppNotification(row.type, row.payload),
@@ -534,21 +667,34 @@ export class InAppNotificationsService {
   }
 }
 
-function conversationIdOf(payload: unknown): string | null {
+function payloadString(payload: unknown, key: string): string | null {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return null;
   }
-  const value = (payload as Record<string, unknown>).conversationId;
+  const value = (payload as Record<string, unknown>)[key];
   return typeof value === 'string' ? value : null;
 }
 
 const PROFESSIONAL_NOTICE_SELECT = {
+  patient_id: true,
   professional_id: true,
   scheduled_at: true,
   duration_minutes: true,
-  patient: { select: { first_name: true, last_name: true } },
+  created_at: true,
+  updated_at: true,
+  patient: {
+    select: {
+      first_name: true,
+      last_name: true,
+      profile: { select: { email: true } },
+    },
+  },
   professional: {
-    select: { first_name: true, profile: { select: { email: true } } },
+    select: {
+      first_name: true,
+      last_name: true,
+      profile: { select: { email: true } },
+    },
   },
 } as const;
 
