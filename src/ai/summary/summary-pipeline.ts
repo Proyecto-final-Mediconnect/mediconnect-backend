@@ -47,7 +47,7 @@ export interface PipelineJob {
   id: string;
   consultationId: string;
   patientId: string;
-  /** Intentos fallidos anteriores. */
+  /** Número de este intento (1 = el primero). Se cuenta al tomarlo. */
   attempts: number;
   /** Si la transcripción ya quedó guardada en un intento anterior. */
   hasTranscript: boolean;
@@ -262,7 +262,7 @@ export class SummaryPipeline {
       err instanceof PipelineError
         ? err
         : new PipelineError('INTERNO', true, (err as Error)?.name ?? 'Error');
-    const attempt = job.attempts + 1;
+    const attempt = job.attempts;
     const retryAt =
       error.retryable && attempt < MAX_PIPELINE_ATTEMPTS
         ? new Date(now.getTime() + retryDelayMs(attempt))

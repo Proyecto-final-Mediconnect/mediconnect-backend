@@ -45,6 +45,13 @@ import { TransformersRecognizer } from './transformers-recognizer';
 const BATCH = 3;
 /** Tope de la corrida: el workflow corta a los 30 minutos. */
 const MAX_RUN_MS = 20 * 60_000;
+/**
+ * Cada llamada a un proveedor, con sus reintentos, termina antes de que venza
+ * el lock del trabajo (`PIPELINE_LOCK_MINUTES`): 2 × 6 min. Sin esto el SDK
+ * espera hasta 10 min con 2 reintentos (~30 min) y la corrida muere por el
+ * timeout del workflow. Los reintentos largos los hace la cola.
+ */
+const PROVIDER_LIMITS = { timeout: 6 * 60_000, maxRetries: 1 };
 
 const REQUIRED = [
   'DATABASE_URL',
@@ -95,15 +102,20 @@ async function main(): Promise<number> {
       ),
     );
     const transcriber = new OpenAITranscriber(
-      new OpenAI({ apiKey: process.env.OPENAI_API_KEY }),
+      new OpenAI({ apiKey: process.env.OPENAI_API_KEY, ...PROVIDER_LIMITS }),
       process.env.OPENAI_TRANSCRIPTION_MODEL || DEFAULT_TRANSCRIPTION_MODEL,
     );
     const summarizer = new ClaudeSummarizer(
-      new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY }),
+      new Anthropic({
+        apiKey: process.env.ANTHROPIC_API_KEY,
+        ...PROVIDER_LIMITS,
+      }),
       process.env.AI_SUMMARY_MODEL || DEFAULT_SUMMARY_MODEL,
     );
     // El modelo de entidades se carga una sola vez por proceso (ENG-239).
-    const pseudonymizer = new Pseudonymizer(await TransformersRecognizer.load());
+    const pseudonymizer = new Pseudonymizer(
+      await TransformersRecognizer.load(),
+    );
 
     const pipeline = new SummaryPipeline(
       store,
