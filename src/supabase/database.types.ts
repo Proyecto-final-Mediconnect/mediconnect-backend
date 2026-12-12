@@ -1016,6 +1016,45 @@ export type Database = {
           },
         ];
       };
+      payment_reconciliation_issues: {
+        Row: {
+          actual: string | null;
+          detected_at: string;
+          expected: string | null;
+          field: string;
+          id: string;
+          payment_id: string;
+          resolved_at: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          actual?: string | null;
+          detected_at?: string;
+          expected?: string | null;
+          field: string;
+          id?: string;
+          payment_id: string;
+          resolved_at?: string | null;
+        };
+        Update: {
+          actual?: string | null;
+          detected_at?: string;
+          expected?: string | null;
+          field?: string;
+          id?: string;
+          payment_id?: string;
+          resolved_at?: string | null;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'payment_reconciliation_issues_payment_id_fkey';
+            columns: ['payment_id'];
+            isOneToOne: false;
+            referencedRelation: 'payments';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
       payment_webhook_events: {
         Row: {
           id: string;
@@ -1070,6 +1109,7 @@ export type Database = {
           currency: string;
           debt_recovered_amount: number | null;
           id: string;
+          marketplace_fee: number | null;
           mercadopago_fee: number | null;
           mercadopago_payment_id: string | null;
           mercadopago_preference_id: string | null;
@@ -1091,6 +1131,7 @@ export type Database = {
           currency?: string;
           debt_recovered_amount?: number | null;
           id?: string;
+          marketplace_fee?: number | null;
           mercadopago_fee?: number | null;
           mercadopago_payment_id?: string | null;
           mercadopago_preference_id?: string | null;
@@ -1111,6 +1152,7 @@ export type Database = {
           currency?: string;
           debt_recovered_amount?: number | null;
           id?: string;
+          marketplace_fee?: number | null;
           mercadopago_fee?: number | null;
           mercadopago_payment_id?: string | null;
           mercadopago_preference_id?: string | null;
@@ -1317,6 +1359,7 @@ export type Database = {
           oauth_verifier_enc: string | null;
           professional_id: string;
           public_key: string | null;
+          refresh_failures: number;
           refresh_token_enc: string | null;
           status: Database['public']['Enums']['payment_account_status'];
           token_expires_at: string | null;
@@ -1337,6 +1380,7 @@ export type Database = {
           oauth_verifier_enc?: string | null;
           professional_id: string;
           public_key?: string | null;
+          refresh_failures?: number;
           refresh_token_enc?: string | null;
           status: Database['public']['Enums']['payment_account_status'];
           token_expires_at?: string | null;
@@ -1356,6 +1400,7 @@ export type Database = {
           oauth_verifier_enc?: string | null;
           professional_id?: string;
           public_key?: string | null;
+          refresh_failures?: number;
           refresh_token_enc?: string | null;
           status?: Database['public']['Enums']['payment_account_status'];
           token_expires_at?: string | null;
@@ -1932,7 +1977,10 @@ export type Database = {
         | 'REEMBOLSO_ACTUALIZADO'
         | 'TURNO_REEMBOLSADO'
         | 'TURNO_NO_REALIZADO'
-        | 'ACTIVACION_COBRO_SPLIT';
+        | 'ACTIVACION_COBRO_SPLIT'
+        | 'REEMBOLSO_MANUAL'
+        | 'CUENTA_MERCADOPAGO'
+        | 'CUENTA_MERCADOPAGO_ADMIN';
       patient_document_type:
         | 'ESTUDIO'
         | 'EPICRISIS'
@@ -2129,6 +2177,9 @@ export const Constants = {
         'TURNO_REEMBOLSADO',
         'TURNO_NO_REALIZADO',
         'ACTIVACION_COBRO_SPLIT',
+        'REEMBOLSO_MANUAL',
+        'CUENTA_MERCADOPAGO',
+        'CUENTA_MERCADOPAGO_ADMIN',
       ],
       patient_document_type: [
         'ESTUDIO',

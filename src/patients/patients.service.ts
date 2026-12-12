@@ -13,7 +13,7 @@ import type {
 import { SupabaseService } from '../supabase/supabase.service';
 import { UpdatePatientProfileDto } from './dto/update-patient-profile.dto';
 import { UpdateVitalInfoDto } from './dto/update-vital-info.dto';
-import type { Json } from '../supabase/database.types';
+import type { Json, Tables } from '../supabase/database.types';
 
 /**
  * Las columnas `jsonb` esperan JSON plano, no instancias de los DTO: es lo
@@ -35,25 +35,26 @@ const PG_UNIQUE_VIOLATION = '23505';
 const PROFILE_SELECT =
   'profile_id, first_name, last_name, birth_date, dni, phone, sex, blood_type, allergies, medications, conditions, emergency_contact';
 
-/** Forma cruda de la fila de `patients` tal como la devuelve PostgREST. */
-interface PatientRow {
-  profile_id: string;
-  first_name: string;
-  last_name: string;
-  birth_date: string | null;
-  dni: string | null;
-  phone: string | null;
-  // `jsonb`: PostgREST ya los devuelve parseados, pero la columna acepta
-  // cualquier JSON válido, así que el tipo no promete la forma. Se devuelven tal
-  // como están guardados; el que verifica la forma al leerlos para la ficha de
-  // emergencia es `toVitalBlock`.
-  sex: string | null;
-  blood_type: string | null;
-  allergies: unknown;
-  medications: unknown;
-  conditions: unknown;
-  emergency_contact: unknown;
-}
+/** Forma cruda de la fila de `patients` tal como la devuelve PostgREST.
+ *  Las columnas `jsonb` quedan como `Json`: la base acepta cualquier JSON
+ *  válido, así que el tipo no promete la forma. Se devuelven tal como están
+ *  guardadas; el que verifica la forma al leerlas para la ficha de emergencia
+ *  es `toVitalBlock`. */
+type PatientRow = Pick<
+  Tables<'patients'>,
+  | 'profile_id'
+  | 'first_name'
+  | 'last_name'
+  | 'birth_date'
+  | 'dni'
+  | 'phone'
+  | 'sex'
+  | 'blood_type'
+  | 'allergies'
+  | 'medications'
+  | 'conditions'
+  | 'emergency_contact'
+>;
 
 /**
  * Perfil de paciente expuesto por la API (camelCase). `completed` indica si el

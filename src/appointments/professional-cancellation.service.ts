@@ -18,6 +18,7 @@ import {
 } from '../payments/cancellation-refund.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
+import type { Tables } from '../supabase/database.types';
 import { resetAttendance } from './attendance-reset';
 
 /**
@@ -89,13 +90,10 @@ export interface ReprogramSweepSummary {
 }
 
 /** Fila del turno que se lee con el JWT del usuario. */
-interface CancellableRow {
-  id: string;
-  patient_id: string;
-  professional_id: string;
-  scheduled_at: string;
-  status: string;
-}
+type CancellableRow = Pick<
+  Tables<'appointments'>,
+  'id' | 'patient_id' | 'professional_id' | 'scheduled_at' | 'status'
+>;
 
 const ROW_SELECT = 'id, patient_id, professional_id, scheduled_at, status';
 

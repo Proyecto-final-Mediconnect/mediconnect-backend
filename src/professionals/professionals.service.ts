@@ -38,21 +38,22 @@ const PHOTO_EXT_BY_MIME: Record<string, string> = {
 export type SpecialtyRow = Pick<Tables<'specialties'>, 'id' | 'name'>;
 
 /** Forma cruda de la fila de `professionals` con sus especialidades anidadas. */
-interface ProfessionalRow {
-  profile_id: string;
-  first_name: string;
-  last_name: string;
-  license_number: string;
-  bio: string | null;
-  photo_url: string | null;
-  // PostgREST devuelve `numeric` como string; lo normalizamos a number al salir.
-  consultation_price: string | number | null;
-  currency: string;
-  status: string;
+type ProfessionalRow = Pick<
+  Tables<'professionals'>,
+  | 'profile_id'
+  | 'first_name'
+  | 'last_name'
+  | 'license_number'
+  | 'bio'
+  | 'photo_url'
+  | 'consultation_price'
+  | 'currency'
+  | 'status'
   // Se usa para versionar la URL de la foto (ver `withPhotoVersion`).
-  updated_at: string;
+  | 'updated_at'
+> & {
   professional_specialties: { specialty: SpecialtyRow | null }[] | null;
-}
+};
 
 /** Perfil profesional expuesto por la API (camelCase, precio normalizado). */
 /** Un título de la formación, como lo muestra el perfil público. */
