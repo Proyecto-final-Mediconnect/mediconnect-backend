@@ -148,6 +148,8 @@ enum notification_type {
   ACTIVACION_COBRO_SPLIT
   /// ENG-256: al administrador, un reembolso que MercadoPago no hizo y hay que devolver a mano.
   REEMBOLSO_MANUAL
+  /// ENG-259: al administrador, la cuenta de MercadoPago de un profesional quedó revocada o con error.
+  CUENTA_MERCADOPAGO_ADMIN
 }
 
 /// Por qué un turno pasó a `A_REPROGRAMAR` sin que el profesional lo cancelara
