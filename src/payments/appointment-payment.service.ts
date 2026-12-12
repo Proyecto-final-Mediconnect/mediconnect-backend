@@ -354,6 +354,7 @@ export class AppointmentPaymentService {
       commissionPercent,
       debtRecovery,
       split?.mpUserId ?? null,
+      marketplaceFee ?? null,
     );
 
     const sandbox = this.mercadopago.isSandbox();
@@ -577,6 +578,12 @@ export class AppointmentPaymentService {
     debtRecovery: Prisma.Decimal,
     /** ENG-210: `user_id` de MercadoPago del profesional si cobra con split. */
     splitCollectorId: string | null,
+    /**
+     * ENG-254: el `marketplace_fee` de la preferencia (la nueva o la que se
+     * reutiliza, que tiene el mismo), para que la conciliación compare contra
+     * lo que se le pidió a MercadoPago. `null` sin split.
+     */
+    marketplaceFee: number | null,
   ): Promise<{ status: string; amount: unknown; currency: string }> {
     const model = splitCollectorId ? 'SPLIT' : 'CENTRALIZADO';
     const { commission } = paymentBreakdown({
@@ -598,6 +605,7 @@ export class AppointmentPaymentService {
           commission_percent: commissionPercent,
           commission_amount: commission,
           debt_recovered_amount: debtRecovery,
+          marketplace_fee: marketplaceFee,
           model,
           collector_id: splitCollectorId,
         },
@@ -607,6 +615,7 @@ export class AppointmentPaymentService {
           commission_percent: commissionPercent,
           commission_amount: commission,
           debt_recovered_amount: debtRecovery,
+          marketplace_fee: marketplaceFee,
           model,
           collector_id: splitCollectorId,
         },

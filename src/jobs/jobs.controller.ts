@@ -27,6 +27,10 @@ import {
   type SendSummary,
 } from '../notifications/appointment-notifications.service';
 import {
+  PaymentReconciliationService,
+  type ReconciliationSummary,
+} from '../payments/payment-reconciliation.service';
+import {
   SplitActivationNoticesService,
   type SplitActivationSummary,
 } from '../notifications/split-activation-notices.service';
@@ -62,6 +66,7 @@ export class JobsController {
     private readonly refunds: CancellationRefundService,
     private readonly paymentAccounts: MercadoPagoAccountService,
     private readonly splitActivation: SplitActivationNoticesService,
+    private readonly reconciliation: PaymentReconciliationService,
   ) {}
 
   /**
@@ -169,6 +174,21 @@ export class JobsController {
   notifySplitActivation(): Promise<SplitActivationSummary | SkippedRun> {
     return this.runner.run('notify-split-activation', () =>
       this.splitActivation.notifyUnlinkedProfessionals(),
+    );
+  }
+
+  /**
+   * ENG-254: compara con MercadoPago los pagos del día anterior (y los que
+   * tienen el desglose incompleto o una diferencia abierta) y registra las
+   * diferencias en `payment_reconciliation_issues`. Completa el desglose que
+   * falta sin tocar el monto cobrado. Idempotente: una diferencia abierta no se
+   * duplica.
+   */
+  @Post('reconcile-payments')
+  @HttpCode(HttpStatus.OK)
+  reconcilePayments(): Promise<ReconciliationSummary | SkippedRun> {
+    return this.runner.run('reconcile-payments', () =>
+      this.reconciliation.reconcile(),
     );
   }
 

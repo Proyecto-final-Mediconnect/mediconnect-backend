@@ -11,6 +11,8 @@ import { AvailabilityController } from './availability.controller';
 import { ProfessionalCancellationService } from './professional-cancellation.service';
 import { UnpaidReleaseService } from './unpaid-release.service';
 
+import { AppointmentCalendarController } from './appointment-calendar.controller';
+import { AppointmentCalendarService } from './appointment-calendar.service';
 @Module({
   // PaymentsModule, para vencer el link de pago al cancelar; NotificationsModule,
   // para avisarle al profesional (ENG-69). Ninguno importa este módulo, así que
@@ -23,9 +25,14 @@ import { UnpaidReleaseService } from './unpaid-release.service';
     ProfessionalsModule,
     VideoModule,
   ],
-  controllers: [AvailabilityController, AppointmentsController],
+  controllers: [
+    AvailabilityController,
+    AppointmentsController,
+    AppointmentCalendarController,
+  ],
   providers: [
     AppointmentsService,
+    AppointmentCalendarService,
     UnpaidReleaseService,
     AppointmentClosingService,
     ProfessionalCancellationService,
