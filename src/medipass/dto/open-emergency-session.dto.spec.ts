@@ -64,17 +64,39 @@ describe('OpenEmergencySessionDto', () => {
     expect(dto.matricula).toBe('MP 12345');
   });
 
-  it('exige una matrícula con formato (ENG-139)', async () => {
-    const { codigo, nombre } = valid;
-    expect(await invalidProps({ codigo, nombre })).toContain('matricula');
-    for (const matricula of ['', 'no tengo', 'MN 12', "1' or '1"]) {
+  it('exige formato a la matrícula que viene (ENG-139)', async () => {
+    for (const matricula of [
+      'no tengo',
+      'MN 12',
+      "1' or '1",
+      '000',
+      'MN 0000',
+    ]) {
       expect(await invalidProps({ ...valid, matricula })).toContain(
         'matricula',
       );
     }
-    for (const matricula of ['123456', 'MN 123456', 'M.P. 4567', 'MP-889']) {
+    for (const matricula of [
+      '123456',
+      'MN 123456',
+      'M.P. 4567',
+      'MP-889',
+      'MN 123.456',
+      'M. P. 4567',
+      'MP-33871',
+    ]) {
       expect(await invalidProps({ ...valid, matricula })).toHaveLength(0);
     }
+  });
+
+  it('test_should_accept_without_license_given_old_web_client', async () => {
+    // Transición (ENG-139): la web anterior a web#170 no manda la matrícula
+    // cuando está vacía. Queda como no declarada en vez de cortar el acceso.
+    const { codigo, nombre } = valid;
+    expect(await invalidProps({ codigo, nombre })).toHaveLength(0);
+    const dto = instancia({ ...valid, matricula: '   ' });
+    expect(dto.matricula).toBeUndefined();
+    expect(await validate(dto)).toHaveLength(0);
   });
 
   it('rechaza una matrícula desproporcionada', async () => {

@@ -1,10 +1,12 @@
 import { Transform } from 'class-transformer';
 import {
+  IsOptional,
   IsString,
   Length,
   Matches,
   MaxLength,
   MinLength,
+  ValidateBy,
   ValidateIf,
 } from 'class-validator';
 import {
@@ -28,10 +30,23 @@ export const TARJETA_PATTERN = new RegExp(
 );
 
 /**
- * Formato de matrícula: sigla opcional ("MN", "M.P.") y de 3 a 8 dígitos. No se
- * consulta ningún registro: solo descarta lo que no puede ser una matrícula.
+ * Formato de matrícula **sin separadores**: sigla opcional de hasta 6 letras
+ * ("MN", "MP") y de 3 a 8 dígitos, no todos cero. No se consulta ningún
+ * registro: solo descarta lo que no puede ser una matrícula.
  */
-export const MATRICULA_PATTERN = /^[A-Za-z.]{0,8}[ -]?\d{3,8}$/;
+export const MATRICULA_PATTERN = /^[A-Za-z]{0,6}(?!0+$)\d{3,8}$/;
+
+/**
+ * Si el texto puede ser una matrícula. Antes de validar saca puntos, espacios y
+ * guiones, que cada jurisdicción escribe distinto: "MN 123.456", "M. P. 4567" y
+ * "MP-33871" valen. Lo que se guarda es el texto tal como lo escribieron.
+ */
+export function esMatriculaValida(value: unknown): boolean {
+  return (
+    typeof value === 'string' &&
+    MATRICULA_PATTERN.test(value.replace(/[.\s-]/g, ''))
+  );
+}
 
 /** Saca espacios y guiones: el código se dicta y se escribe "BCD2-3FGH". */
 function normalizarCodigo(value: unknown): unknown {
@@ -42,6 +57,12 @@ function normalizarCodigo(value: unknown): unknown {
 /** Recorta un string de texto libre; deja pasar el resto para que lo rechace el validador. */
 function recortar(value: unknown): unknown {
   return typeof value === 'string' ? value.trim() : value;
+}
+
+/** Como `recortar`, pero un texto vacío cuenta como no enviado. */
+function recortarOpcional(value: unknown): unknown {
+  const recortado = recortar(value);
+  return recortado === '' ? undefined : recortado;
 }
 
 /**
@@ -115,14 +136,26 @@ export class OpenEmergencySessionDto extends OpenVerifiedSessionDto {
   nombre!: string;
 
   /**
-   * Matrícula profesional. **Obligatoria** (ENG-139): se guarda como la declara
-   * quien consulta y se muestra como declarada, no verificada. El profesional
-   * con cuenta validada entra por `POST /medipass/sessions/profesional`.
+   * Matrícula profesional (ENG-139): se guarda como la declara quien consulta y
+   * se muestra como declarada, no verificada. El profesional con cuenta
+   * validada entra por `POST /medipass/sessions/profesional`.
+   *
+   * **Opcional durante la transición.** La web nueva (web#170) la exige, pero la
+   * anterior no la manda cuando está vacía: si este backend sale primero, el
+   * acceso de emergencia no puede dar 400. Sin matrícula queda como no
+   * declarada (`null`). Cuando web#170 y mobile la exijan, se puede volver
+   * obligatoria sacando `@IsOptional`. Si viene, tiene que tener formato.
    */
-  @Transform(({ value }) => recortar(value))
-  @IsString({ message: 'La matrícula es obligatoria' })
-  @Matches(MATRICULA_PATTERN, {
-    message: 'La matrícula no es válida. Ejemplo: MN 123456',
+  @IsOptional()
+  @Transform(({ value }) => recortarOpcional(value))
+  @IsString({ message: 'La matrícula no es válida. Ejemplo: MN 123456' })
+  @MaxLength(30, { message: 'La matrícula es demasiado larga' })
+  @ValidateBy({
+    name: 'esMatricula',
+    validator: {
+      validate: esMatriculaValida,
+      defaultMessage: () => 'La matrícula no es válida. Ejemplo: MN 123456',
+    },
   })
-  matricula!: string;
+  matricula?: string;
 }
