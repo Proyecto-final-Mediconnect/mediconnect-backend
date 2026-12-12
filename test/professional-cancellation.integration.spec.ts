@@ -179,6 +179,7 @@ describe('El profesional cancela un turno (integration, ENG-204)', () => {
       { refundUpdated: jest.fn() } as unknown as PatientNoticesService,
       { registerFromRefund: jest.fn() } as unknown as ProfessionalDebtsService,
       { tokenForPayment: () => Promise.resolve(undefined) } as never,
+      { notifyAdminsManualRefund: jest.fn() } as never,
     );
     service = new ProfessionalCancellationService(
       prisma as unknown as PrismaService,
@@ -351,6 +352,7 @@ describe('El profesional cancela un turno (integration, ENG-204)', () => {
       { refundUpdated: jest.fn() } as unknown as PatientNoticesService,
       { registerFromRefund: jest.fn() } as unknown as ProfessionalDebtsService,
       { tokenForPayment: () => Promise.resolve(undefined) } as never,
+      { notifyAdminsManualRefund: jest.fn() } as never,
     );
 
     await Promise.all([

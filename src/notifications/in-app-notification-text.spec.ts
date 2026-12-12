@@ -175,6 +175,86 @@ describe('avisos al profesional del ciclo del turno (ENG-208)', () => {
     expect(body).toContain('no eligió un horario nuevo a tiempo');
   });
 
+  it('cuenta de MercadoPago revocada o con error (ENG-257)', () => {
+    expect(
+      renderInAppNotification('CUENTA_MERCADOPAGO', { status: 'REVOCADA' }),
+    ).toMatchObject({ title: 'Tu cuenta de MercadoPago se desvinculó' });
+    expect(
+      renderInAppNotification('CUENTA_MERCADOPAGO', { status: 'ERROR' }).body,
+    ).toMatch(/No pudimos renovar/);
+  });
+
+  it('test_should_tell_admin_amount_patient_and_reason_given_manual_refund', () => {
+    const { title, body } = renderInAppNotification('REEMBOLSO_MANUAL', {
+      patient: 'Julián Sosa',
+      professional: 'Ana García',
+      scheduledAt: '2026-12-09T12:00:00.000Z',
+      amount: 30,
+      currency: 'ARS',
+      motivo: 'El profesional no tiene la cuenta de MercadoPago vinculada.',
+    });
+    expect(title).toBe('Reembolso para devolver a mano');
+    expect(body).toMatch(
+      /devolverle \$ 30.* a Julián Sosa \(turno con Ana García del /,
+    );
+    expect(body).toContain('no tiene la cuenta');
+  });
+
+  it('test_should_render_admin_payment_account_notice', () => {
+    const revoked = renderInAppNotification('CUENTA_MERCADOPAGO_ADMIN', {
+      status: 'REVOCADA',
+      professionalId: 'pro-1',
+      professional: 'Ana García',
+    });
+    expect(revoked.title).toBe(
+      'La cuenta de MercadoPago de Ana García se desvinculó',
+    );
+    expect(revoked.body).toContain('no puede cobrar');
+    expect(revoked.body).toContain('a mano');
+    expect(
+      renderInAppNotification('CUENTA_MERCADOPAGO_ADMIN', { status: 'ERROR' })
+        .title,
+    ).toBe('La cuenta de MercadoPago de un profesional tiene un error');
+  });
+
+  it('test_should_not_say_delisted_given_admin_error_notice', () => {
+    const { body } = renderInAppNotification('CUENTA_MERCADOPAGO_ADMIN', {
+      status: 'ERROR',
+      professional: 'Ana García',
+    });
+    expect(body).not.toMatch(/sale del catálogo/);
+    expect(body).toContain('sigue en el catálogo');
+    expect(
+      renderInAppNotification('CUENTA_MERCADOPAGO_ADMIN', {
+        status: 'REVOCADA',
+      }).body,
+    ).toContain('sale del catálogo');
+  });
+
+  it('test_should_render_summary_given_several_accounts_in_admin_notice', () => {
+    const { title, body } = renderInAppNotification(
+      'CUENTA_MERCADOPAGO_ADMIN',
+      {
+        accounts: [
+          {
+            status: 'REVOCADA',
+            professionalId: 'p1',
+            professional: 'Ana García',
+          },
+          { status: 'ERROR', professionalId: 'p2', professional: 'Juan Pérez' },
+          { status: 'ERROR', professionalId: 'p3', professional: 'Eva Díaz' },
+          { status: 'ERROR', professionalId: 'p4', professional: 'Leo Sosa' },
+        ],
+      },
+    );
+    expect(title).toBe(
+      '4 cuentas de MercadoPago de profesionales dejaron de funcionar',
+    );
+    expect(body).toContain('Ana García, Juan Pérez, Eva Díaz y 1 más.');
+    expect(body).toContain('1 se desvinculó');
+    expect(body).toContain('3 tienen un error');
+  });
+
   it('los recordatorios dicen la hora', () => {
     expect(
       renderInAppNotification('RECORDATORIO_1H', {

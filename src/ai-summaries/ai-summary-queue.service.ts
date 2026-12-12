@@ -19,6 +19,13 @@ export const ENQUEUE_GRACE_MS = 2 * 60_000;
 /** La transcripción vive 30 días después de validar o descartar (ADR-020, punto 7). */
 export const TRANSCRIPT_RETENTION_DAYS = 30;
 
+/**
+ * Un borrador que el profesional no revisó en 30 días vence: se descarta como si
+ * lo hubiera descartado él. Sin esto, la transcripción y el borrador quedarían
+ * para siempre (ADR-020, punto 7, mismo plazo que después de revisarlo).
+ */
+export const PENDING_REVIEW_EXPIRY_DAYS = 30;
+
 export interface QueueSweepSummary {
   /** Consultas grabadas que entraron a la cola en esta corrida. */
   enqueued: number;
@@ -27,6 +34,8 @@ export interface QueueSweepSummary {
 }
 
 export interface PurgeSummary {
+  /** Borradores que vencieron sin revisar. */
+  expiredDrafts: number;
   transcripts: number;
   audioChunks: number;
 }
@@ -82,14 +91,42 @@ export class AiSummaryQueueService {
   }
 
   /**
-   * Retención (ADR-020, punto 7): la transcripción 30 días después de validar o
-   * descartar, y el audio que quedó (el pipeline lo borra apenas transcribe) a
-   * las 72 h.
+   * Retención (ADR-020, punto 7):
+   * - el borrador que nadie revisó en 30 días vence (se descarta, con su
+   *   transcripción);
+   * - la transcripción, 30 días después de validar o descartar;
+   * - el audio que quedó (el pipeline lo borra apenas transcribe), a las 72 h,
+   *   aunque el resumen haya fallado. Sin audio ni transcripción, el
+   *   profesional ya no puede reintentar (`AiSummariesService.retry`).
    */
   async purge(now: Date = new Date()): Promise<PurgeSummary> {
-    const transcriptCutoff = new Date(
-      now.getTime() - TRANSCRIPT_RETENTION_DAYS * 24 * 3_600_000,
-    );
+    const expiryCutoff = daysBefore(now, PENDING_REVIEW_EXPIRY_DAYS);
+    const { count: expiredDrafts } =
+      await this.prisma.consultationSummary.updateMany({
+        where: {
+          status: 'PENDIENTE_VALIDACION',
+          pipeline_status: 'LISTO',
+          OR: [
+            { generated_at: { lt: expiryCutoff } },
+            { generated_at: null, updated_at: { lt: expiryCutoff } },
+          ],
+        },
+        // Sin `validated_by`: no lo descartó nadie, venció.
+        data: {
+          status: 'DESCARTADO',
+          summary_content: Prisma.DbNull,
+          transcript: Prisma.DbNull,
+          transcript_deleted_at: now,
+          updated_at: now,
+        },
+      });
+    if (expiredDrafts > 0) {
+      this.logger.log(
+        `${expiredDrafts} resumen(es) de IA vencieron sin revisar y se descartaron.`,
+      );
+    }
+
+    const transcriptCutoff = daysBefore(now, TRANSCRIPT_RETENTION_DAYS);
     const { count: transcripts } =
       await this.prisma.consultationSummary.updateMany({
         where: {
@@ -115,10 +152,14 @@ export class AiSummaryQueueService {
       created_at: { lt: audioCutoff },
     });
 
-    return { transcripts, audioChunks };
+    return { expiredDrafts, transcripts, audioChunks };
   }
 
   private audioBucket(): AudioBucket {
     return this.supabase.getServiceClient().storage.from(AUDIO_BUCKET);
   }
+}
+
+function daysBefore(now: Date, days: number): Date {
+  return new Date(now.getTime() - days * 24 * 3_600_000);
 }

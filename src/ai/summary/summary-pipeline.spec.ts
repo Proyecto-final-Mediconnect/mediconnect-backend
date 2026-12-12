@@ -38,7 +38,7 @@ function job(overrides: Partial<PipelineJob> = {}): PipelineJob {
     id: 'job-1',
     consultationId: 'c-1',
     patientId: 'p-1',
-    attempts: 0,
+    attempts: 1,
     hasTranscript: false,
     ...overrides,
   };
@@ -202,7 +202,7 @@ describe('SummaryPipeline', () => {
   });
 
   it('test_should_not_transcribe_again_given_transcript_from_previous_attempt', async () => {
-    const t = setup({ jobs: [job({ hasTranscript: true, attempts: 1 })] });
+    const t = setup({ jobs: [job({ hasTranscript: true, attempts: 2 })] });
 
     await run(t.pipeline);
 
@@ -250,7 +250,7 @@ describe('SummaryPipeline', () => {
 
   it('test_should_leave_error_given_last_attempt_failed', async () => {
     const t = setup({
-      jobs: [job({ attempts: 4, hasTranscript: true })],
+      jobs: [job({ attempts: 5, hasTranscript: true })],
       summarize: () =>
         Promise.reject(new PipelineError('RESUMEN_FALLO', true, '529')),
     });

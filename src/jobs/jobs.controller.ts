@@ -32,6 +32,10 @@ import {
   type SendSummary,
 } from '../notifications/appointment-notifications.service';
 import {
+  PaymentReconciliationService,
+  type ReconciliationSummary,
+} from '../payments/payment-reconciliation.service';
+import {
   SplitActivationNoticesService,
   type SplitActivationSummary,
 } from '../notifications/split-activation-notices.service';
@@ -68,6 +72,7 @@ export class JobsController {
     private readonly paymentAccounts: MercadoPagoAccountService,
     private readonly splitActivation: SplitActivationNoticesService,
     private readonly aiSummaries: AiSummaryQueueService,
+    private readonly reconciliation: PaymentReconciliationService,
   ) {}
 
   /**
@@ -179,6 +184,21 @@ export class JobsController {
   }
 
   /**
+   * ENG-254: compara con MercadoPago los pagos del día anterior (y los que
+   * tienen el desglose incompleto o una diferencia abierta) y registra las
+   * diferencias en `payment_reconciliation_issues`. Completa el desglose que
+   * falta sin tocar el monto cobrado. Idempotente: una diferencia abierta no se
+   * duplica.
+   */
+  @Post('reconcile-payments')
+  @HttpCode(HttpStatus.OK)
+  reconcilePayments(): Promise<ReconciliationSummary | SkippedRun> {
+    return this.runner.run('reconcile-payments', () =>
+      this.reconciliation.reconcile(),
+    );
+  }
+
+  /**
    * ENG-214: encola las consultas grabadas que terminaron y, si hay trabajo
    * vencido (nuevo o un reintento), dispara el workflow del pipeline de IA en
    * GitHub Actions. Idempotente: una fila por consulta.
@@ -192,8 +212,9 @@ export class JobsController {
   }
 
   /**
-   * ENG-214 (ADR-020 §7): borra las transcripciones 30 días después de validar
-   * o descartar el resumen, y el audio que quedó después de 72 h.
+   * ENG-214 (ADR-020 §7): descarta los borradores que nadie revisó en 30 días,
+   * borra las transcripciones 30 días después de validar o descartar el
+   * resumen, y el audio que quedó después de 72 h.
    */
   @Post('purge-ai-data')
   @HttpCode(HttpStatus.OK)

@@ -9,6 +9,10 @@
  * - **Tomar trabajos:** `FOR UPDATE SKIP LOCKED`, así dos corridas a la vez no
  *   procesan el mismo. El trabajo queda `PROCESANDO` con un lock que vence: si la
  *   corrida muere a la mitad, la próxima lo retoma.
+ * - **El intento se cuenta al tomarlo**, no al fallar. Si la corrida muere sin
+ *   llegar a `fail` (timeout del workflow, falta de memoria), el intento igual
+ *   cuenta, y un trabajo que siempre la tumba termina en `ERROR` en vez de
+ *   volver a mandar el audio al proveedor para siempre.
  * - **Todo lo que se guarda va cifrado** con la DEK del paciente, atado a su fila
  *   (AAD): la transcripción y el borrador.
  * - **Auditoría:** cada llamada a un proveedor deja una fila en `audit_logs`,
@@ -17,6 +21,7 @@
 import { Prisma } from '../../generated/prisma/client';
 import type { KnownIdentities } from '../ai/pseudonymization/pseudonymizer';
 import {
+  MAX_PIPELINE_ATTEMPTS,
   PipelineError,
   type PipelineErrorCode,
 } from '../ai/summary/pipeline-error';
@@ -66,10 +71,22 @@ export class PrismaPipelineStore implements PipelineStore {
     const lockedUntil = new Date(
       now.getTime() + PIPELINE_LOCK_MINUTES * 60_000,
     );
-    // `PROCESANDO` con el lock vencido es una corrida que murió: se retoma.
+    // `PROCESANDO` con el lock vencido es una corrida que murió. Si ya gastó
+    // todos sus intentos, queda en ERROR para el profesional; si no, se retoma.
+    await this.prisma.$executeRaw(Prisma.sql`
+      UPDATE consultation_summaries
+         SET pipeline_status = 'ERROR'::summary_pipeline_status,
+             last_error = 'INTERNO',
+             locked_until = NULL,
+             updated_at = ${now}
+       WHERE pipeline_status = 'PROCESANDO'::summary_pipeline_status
+         AND locked_until < ${now}
+         AND attempts >= ${MAX_PIPELINE_ATTEMPTS}
+    `);
     const rows = await this.prisma.$queryRaw<ClaimedRow[]>(Prisma.sql`
       UPDATE consultation_summaries AS s
          SET pipeline_status = 'PROCESANDO'::summary_pipeline_status,
+             attempts = s.attempts + 1,
              locked_until = ${lockedUntil},
              updated_at = ${now}
        WHERE s.id IN (
@@ -262,8 +279,8 @@ export class PrismaPipelineStore implements PipelineStore {
     await this.prisma.consultationSummary.update({
       where: { id: job.id },
       data: {
+        // El intento ya se contó al tomarlo (`claim`).
         pipeline_status: retryAt ? 'EN_COLA' : 'ERROR',
-        attempts: { increment: 1 },
         next_attempt_at: retryAt ?? now,
         last_error: code,
         locked_until: null,

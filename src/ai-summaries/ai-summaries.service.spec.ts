@@ -37,13 +37,19 @@ function summaryRow(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function setup(summary: Record<string, unknown> | null = summaryRow()) {
+function setup(
+  summary: Record<string, unknown> | null = summaryRow(),
+  audioChunks = 0,
+) {
   const consultation = {
     findFirst: jest.fn().mockResolvedValue({
       appointment: { patient_id: PATIENT },
       summary,
-      _count: { audio_chunks: 0 },
+      _count: { audio_chunks: audioChunks },
     }),
+  };
+  const clinicalRecordEntry = {
+    findFirst: jest.fn().mockResolvedValue(null),
   };
   const consultationSummary = {
     updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -52,6 +58,7 @@ function setup(summary: Record<string, unknown> | null = summaryRow()) {
   const auditLog = { create: jest.fn().mockResolvedValue({}) };
   const prisma = {
     consultation,
+    clinicalRecordEntry,
     consultationSummary,
     auditLog,
     $transaction: jest.fn((ops: Promise<unknown>[]) => Promise.all(ops)),
@@ -72,6 +79,7 @@ function setup(summary: Record<string, unknown> | null = summaryRow()) {
     service,
     consultation,
     consultationSummary,
+    clinicalRecordEntry,
     auditLog,
     addEntryAsProfessional,
     dispatch,
@@ -155,6 +163,36 @@ describe('AiSummariesService (ENG-79, ENG-153)', () => {
       const view = await t.service.get(PRO, CONSULTATION);
 
       expect(view).toMatchObject({ state: 'EN_CURSO', draft: null });
+    });
+
+    it('test_should_not_offer_retry_given_transcription_failed_and_audio_purged', async () => {
+      const t = setup(
+        summaryRow({
+          pipeline_status: 'ERROR',
+          last_error: 'TRANSCRIPCION_FALLO',
+          transcript: null,
+        }),
+        0,
+      );
+
+      const view = await t.service.get(PRO, CONSULTATION);
+
+      expect(view).toMatchObject({ state: 'ERROR', canRetry: false });
+    });
+
+    it('test_should_offer_retry_given_transcription_failed_and_audio_kept', async () => {
+      const t = setup(
+        summaryRow({
+          pipeline_status: 'ERROR',
+          last_error: 'TRANSCRIPCION_FALLO',
+          transcript: null,
+        }),
+        3,
+      );
+
+      const view = await t.service.get(PRO, CONSULTATION);
+
+      expect(view).toMatchObject({ state: 'ERROR', canRetry: true });
     });
 
     it.each([
@@ -252,6 +290,21 @@ describe('AiSummariesService (ENG-79, ENG-153)', () => {
       });
     });
 
+    it('test_should_return_409_given_consultation_already_has_entry', async () => {
+      const t = setup();
+      t.clinicalRecordEntry.findFirst.mockResolvedValue({ id: 'manual-1' });
+
+      await expect(
+        t.service.accept(PRO, CONSULTATION, accepted, NOW),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(t.clinicalRecordEntry.findFirst).toHaveBeenCalledWith({
+        where: { consultation_id: CONSULTATION },
+        select: { id: true },
+      });
+      expect(t.consultationSummary.updateMany).not.toHaveBeenCalled();
+      expect(t.addEntryAsProfessional).not.toHaveBeenCalled();
+    });
+
     it('test_should_reject_accept_given_already_discarded_summary', async () => {
       const t = setup(summaryRow({ status: 'DESCARTADO' }));
 
@@ -322,6 +375,39 @@ describe('AiSummariesService (ENG-79, ENG-153)', () => {
         t.service.retry(PRO, CONSULTATION, NOW),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(t.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('test_should_refuse_retry_given_transcription_failed_and_audio_purged', async () => {
+      const t = setup(
+        summaryRow({
+          pipeline_status: 'ERROR',
+          last_error: 'TRANSCRIPCION_FALLO',
+          transcript: null,
+        }),
+        0,
+      );
+
+      await expect(
+        t.service.retry(PRO, CONSULTATION, NOW),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(t.consultationSummary.updateMany).not.toHaveBeenCalled();
+      expect(t.dispatch).not.toHaveBeenCalled();
+    });
+
+    it('test_should_requeue_given_transcription_failed_and_audio_kept', async () => {
+      const t = setup(
+        summaryRow({
+          pipeline_status: 'ERROR',
+          last_error: 'TRANSCRIPCION_FALLO',
+          transcript: null,
+        }),
+        3,
+      );
+
+      const view = await t.service.retry(PRO, CONSULTATION, NOW);
+
+      expect(view.state).toBe('EN_CURSO');
+      expect(t.dispatch).toHaveBeenCalledWith(NOW);
     });
 
     it('test_should_refuse_retry_given_summary_not_in_error', async () => {
