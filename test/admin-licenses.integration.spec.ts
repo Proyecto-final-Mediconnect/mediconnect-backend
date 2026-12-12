@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { ConflictException } from '@nestjs/common';
 import { PrismaClient } from '../generated/prisma';
 import { AdminService } from '../src/admin/admin.service';
+import { LicenseCheckService } from '../src/admin/license-registry/license-check.service';
+import { UnavailableLicenseRegistry } from '../src/admin/license-registry/license-registry';
 import type { ProfessionalAccountNoticesService } from '../src/notifications/professional-account-notices.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
 import type { ProfessionalStatsService } from '../src/professionals/professional-stats.service';
@@ -21,6 +23,10 @@ describe('Matrículas desde el panel del administrador (integration)', () => {
       licenseDecided,
     } as unknown as ProfessionalAccountNoticesService,
     {} as unknown as ProfessionalStatsService,
+    new LicenseCheckService(
+      prisma as unknown as PrismaService,
+      new UnavailableLicenseRegistry(),
+    ),
   );
 
   const adminId: string = randomUUID();

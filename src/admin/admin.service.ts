@@ -6,6 +6,10 @@ import {
 import type { Prisma } from '../../generated/prisma/client';
 import { resolvePeriod } from '../common/time/period';
 import { ProfessionalAccountNoticesService } from '../notifications/professional-account-notices.service';
+import {
+  LicenseCheckService,
+  type LicenseRegistryCheck,
+} from './license-registry/license-check.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   DEFAULT_STATS_MONTHS,
@@ -49,6 +53,11 @@ export interface LicenseQueueItem {
    * por el seed).
    */
   decision: { at: string; reason: string | null } | null;
+  /**
+   * ENG-244: la última consulta al registro oficial (REFEPS). `null` si nunca se
+   * consultó. Es evidencia: no cambia el estado.
+   */
+  registryCheck: LicenseRegistryCheck | null;
 }
 
 /** Un profesional en el listado del administrador (ENG-241). */
@@ -142,6 +151,7 @@ export class AdminService {
     private readonly prisma: PrismaService,
     private readonly notices: ProfessionalAccountNoticesService,
     private readonly stats: ProfessionalStatsService,
+    private readonly licenseChecks: LicenseCheckService,
   ) {}
 
   async profile(userId: string): Promise<AdminProfile> {
@@ -191,6 +201,10 @@ export class AdminService {
           status,
         );
 
+    const checks = await this.licenseChecks.latest(
+      rows.map((r) => r.profile_id),
+    );
+
     const items: LicenseQueueItem[] = rows.map((row) => ({
       id: row.profile_id,
       firstName: row.first_name,
@@ -203,6 +217,7 @@ export class AdminService {
       registeredAt: row.created_at.toISOString(),
       status: row.status as LicenseQueueStatus,
       decision: decisions.get(row.profile_id) ?? null,
+      registryCheck: checks.get(row.profile_id) ?? null,
     }));
 
     if (!pending) {
