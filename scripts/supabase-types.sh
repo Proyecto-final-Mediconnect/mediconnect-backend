@@ -13,6 +13,8 @@ DB_URL="${SUPABASE_TYPES_DB_URL:-postgresql://mediconnect:mediconnect@localhost:
 OUT=src/supabase/database.types.ts
 
 # Igual que en CI: el CLI puede escribir avisos antes del código.
+# Versión del CLI: la misma que `supabase/setup-cli` en
+# `.github/workflows/migrations.yml`. Si se cambia, cambiarla en los dos.
 pnpm dlx supabase@3.5.0 gen types typescript --schema public --remote="$DB_URL" \
   | sed -n '/^export /,$p' > "$OUT.tmp"
 mv "$OUT.tmp" "$OUT"

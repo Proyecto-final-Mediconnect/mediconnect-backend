@@ -185,12 +185,11 @@ jobs:
             --exit-code
           echo "Sin drift: las migraciones producen el mismo esquema que schema.prisma."
 
-      # El deploy corre `db:setup` = `migrate deploy && db:seed`, así que el seed
-      # es parte del camino que hay que probar. Además es el que primero choca
-      # con una migración que aplicó pero dejó los datos en un estado raro.
       # ENG-248: los tipos de Supabase (`src/supabase/database.types.ts`) se
       # generan de esta misma base, recién migrada. Si una migración cambia una
       # tabla y nadie regeneró el archivo, falla acá y no en runtime.
+      # Misma versión que `scripts/supabase-types.sh`: si se cambia, cambiarla
+      # en los dos lados, o el check da falsos "desactualizado".
       - name: Instalar el CLI de Supabase
         uses: supabase/setup-cli@v3
         with:
@@ -198,6 +197,9 @@ jobs:
 
       - name: Generar los tipos de Supabase
         run: |
+          # Sin pipefail, si el CLI falla `sed` deja el archivo vacío y el
+          # error que aparece es "quedó desactualizado".
+          set -o pipefail
           # El CLI puede escribir avisos antes del código: se queda desde el
           # primer `export`.
           supabase gen types typescript --schema public \
@@ -221,6 +223,9 @@ jobs:
             exit 1
           fi
 
+      # El deploy corre `db:setup` = `migrate deploy && db:seed`, así que el seed
+      # es parte del camino que hay que probar. Además es el que primero choca
+      # con una migración que aplicó pero dejó los datos en un estado raro.
       - name: Correr el seed sobre las migraciones
         run: pnpm run db:seed
 
