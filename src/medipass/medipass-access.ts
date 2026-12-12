@@ -49,7 +49,7 @@ export const ACCESS_SELECT = {
   id: true,
   consultant_name: true,
   consultant_license: true,
-  consultant_profile_id: true,
+  consultant_verified: true,
   started_at: true,
   expires_at: true,
   emergency_card_id: true,
@@ -60,7 +60,7 @@ export type AccessSource = {
   id: string;
   consultant_name: string | null;
   consultant_license: string | null;
-  consultant_profile_id?: string | null;
+  consultant_verified?: boolean;
   started_at: Date;
   expires_at: Date;
   emergency_card_id?: string | null;
@@ -87,7 +87,7 @@ export function toMediPassAccess(
     id: row.id,
     consultante: row.consultant_name ?? CONSULTANTE_SIN_NOMBRE,
     matricula: row.consultant_license,
-    verificada: Boolean(row.consultant_profile_id),
+    verificada: row.consultant_verified === true,
     desde: row.started_at.toISOString(),
     expiraEl: row.expires_at.toISOString(),
     // `max(0, ...)` por si la fila se venció entre la consulta y el mapeo: un

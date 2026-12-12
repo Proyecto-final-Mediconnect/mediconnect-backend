@@ -198,7 +198,7 @@ export class DataExportService {
         select: {
           consultant_name: true,
           consultant_license: true,
-          consultant_profile_id: true,
+          consultant_verified: true,
           emergency_card_id: true,
           started_at: true,
           expires_at: true,
@@ -338,8 +338,11 @@ export class DataExportService {
         tarjetaDeEmergenciaActivaDesde: iso(card?.created_at),
         accesos: sessions.map((s) => ({
           consultante: s.consultant_name,
-          matricula: s.consultant_license,
-          matriculaVerificada: Boolean(s.consultant_profile_id),
+          // `matriculaDeclarada` queda con su nombre para no romper a quien ya
+          // parsea el export; `matriculaVerificada` dice si salió de una cuenta
+          // de profesional validado (ENG-139) y no de lo que escribió quien entró.
+          matriculaDeclarada: s.consultant_license,
+          matriculaVerificada: s.consultant_verified,
           entroCon: s.emergency_card_id ? 'TARJETA' : 'CODIGO',
           inicio: iso(s.started_at),
           vence: iso(s.expires_at),

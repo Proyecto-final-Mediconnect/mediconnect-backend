@@ -39,6 +39,13 @@ describe('toMediPassAccess', () => {
     });
   });
 
+  it('test_should_report_verified_given_verified_column', () => {
+    // Sale de la columna: no depende de que exista `consultant_profile_id`.
+    expect(
+      toMediPassAccess(sesion({ consultant_verified: true }), AHORA).verificada,
+    ).toBe(true);
+  });
+
   it('el id es el de la sesión, que es lo que recibe el DELETE', () => {
     // Si acá saliera el id del código en vez del de la sesión, el paciente
     // apretaría "cortar" y revocaría otra cosa, o nada.

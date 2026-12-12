@@ -68,10 +68,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
 import { PrismaClient } from '../generated/prisma/client';
-import {
-  appendEntry,
-  GENESIS_HASH,
-} from '../src/common/hash-chain/hash-chain';
+import { appendEntry, GENESIS_HASH } from '../src/common/hash-chain/hash-chain';
 
 const prisma = new PrismaClient();
 
@@ -137,8 +134,16 @@ const PROFESIONALES: ProfesionalDemo[] = [
     bio: 'Clínica médica con orientación en enfermedades crónicas. Atiendo controles, seguimiento de hipertensión y diabetes, y consultas de segunda opinión. Doce años de ejercicio, los últimos cuatro con consultorio virtual.',
     specialties: ['Clínica Médica', 'Endocrinología'],
     education: [
-      { institution: 'Universidad Nacional de Córdoba', degree: 'Medicina', year: 2012 },
-      { institution: 'Hospital Nacional de Clínicas', degree: 'Residencia en Clínica Médica', year: 2016 },
+      {
+        institution: 'Universidad Nacional de Córdoba',
+        degree: 'Medicina',
+        year: 2012,
+      },
+      {
+        institution: 'Hospital Nacional de Clínicas',
+        degree: 'Residencia en Clínica Médica',
+        year: 2016,
+      },
     ],
   },
   {
@@ -150,8 +155,16 @@ const PROFESIONALES: ProfesionalDemo[] = [
     bio: 'Pediatra. Controles de crecimiento, vacunación y consultas de urgencia leve. Trabajo con familias que viven lejos de un centro de salud, que es donde la consulta remota realmente cambia algo.',
     specialties: ['Pediatría'],
     education: [
-      { institution: 'Universidad Nacional de Córdoba', degree: 'Medicina', year: 2015 },
-      { institution: 'Hospital de Niños de Córdoba', degree: 'Residencia en Pediatría', year: 2019 },
+      {
+        institution: 'Universidad Nacional de Córdoba',
+        degree: 'Medicina',
+        year: 2015,
+      },
+      {
+        institution: 'Hospital de Niños de Córdoba',
+        degree: 'Residencia en Pediatría',
+        year: 2019,
+      },
     ],
   },
   {
@@ -163,8 +176,16 @@ const PROFESIONALES: ProfesionalDemo[] = [
     bio: 'Cardiólogo. Interpretación de estudios, ajuste de medicación antihipertensiva y seguimiento post-evento. Pido siempre los estudios previos antes de la consulta para no gastar la videollamada leyendo papeles.',
     specialties: ['Cardiología', 'Clínica Médica'],
     education: [
-      { institution: 'Universidad de Buenos Aires', degree: 'Medicina', year: 2008 },
-      { institution: 'Instituto Cardiovascular de Buenos Aires', degree: 'Especialista en Cardiología', year: 2013 },
+      {
+        institution: 'Universidad de Buenos Aires',
+        degree: 'Medicina',
+        year: 2008,
+      },
+      {
+        institution: 'Instituto Cardiovascular de Buenos Aires',
+        degree: 'Especialista en Cardiología',
+        year: 2013,
+      },
     ],
   },
   {
@@ -176,7 +197,11 @@ const PROFESIONALES: ProfesionalDemo[] = [
     bio: 'Dermatología general y estética. La consulta virtual funciona muy bien para lesiones visibles: pido fotos con buena luz antes del turno y llegamos con medio diagnóstico hecho.',
     specialties: ['Dermatología'],
     education: [
-      { institution: 'Universidad Nacional de Rosario', degree: 'Medicina', year: 2011 },
+      {
+        institution: 'Universidad Nacional de Rosario',
+        degree: 'Medicina',
+        year: 2011,
+      },
     ],
   },
   {
@@ -188,7 +213,11 @@ const PROFESIONALES: ProfesionalDemo[] = [
     bio: 'Psicólogo clínico, orientación cognitivo-conductual. Trabajo ansiedad, estrés laboral y acompañamiento en procesos de duelo. Sesiones de 50 minutos, siempre en el mismo horario semanal.',
     specialties: ['Psicología'],
     education: [
-      { institution: 'Universidad Nacional de Córdoba', degree: 'Licenciatura en Psicología', year: 2014 },
+      {
+        institution: 'Universidad Nacional de Córdoba',
+        degree: 'Licenciatura en Psicología',
+        year: 2014,
+      },
     ],
   },
   {
@@ -205,8 +234,16 @@ const PROFESIONALES: ProfesionalDemo[] = [
     bio: 'Traumatóloga. Consultas por dolor articular, lesiones deportivas y seguimiento post-quirúrgico. En la consulta virtual reviso estudios y defino si hace falta ver al paciente en persona, que muchas veces no.',
     specialties: ['Traumatología', 'Kinesiología'],
     education: [
-      { institution: 'Universidad Nacional de Córdoba', degree: 'Medicina', year: 2010 },
-      { institution: 'Sanatorio Allende', degree: 'Residencia en Traumatología', year: 2015 },
+      {
+        institution: 'Universidad Nacional de Córdoba',
+        degree: 'Medicina',
+        year: 2010,
+      },
+      {
+        institution: 'Sanatorio Allende',
+        degree: 'Residencia en Traumatología',
+        year: 2015,
+      },
     ],
   },
   {
@@ -218,7 +255,11 @@ const PROFESIONALES: ProfesionalDemo[] = [
     bio: 'Licenciada en nutrición. Planes alimentarios para patologías metabólicas y celiaquía. No trabajo con dietas de descarga ni con balanzas semanales.',
     specialties: ['Nutrición', 'Pediatría'],
     education: [
-      { institution: 'Universidad ISALUD', degree: 'Licenciatura en Nutrición', year: 2017 },
+      {
+        institution: 'Universidad ISALUD',
+        degree: 'Licenciatura en Nutrición',
+        year: 2017,
+      },
     ],
   },
 ];
@@ -298,7 +339,9 @@ const PACIENTES: PacienteDemo[] = [
  * forma de UUID.
  */
 function idDemo(clave: string): string {
-  const h = createHash('sha256').update(`mediconnect-demo:${clave}`).digest('hex');
+  const h = createHash('sha256')
+    .update(`mediconnect-demo:${clave}`)
+    .digest('hex');
 
   // Tiene que ser un UUID **v4** válido, no solo algo con forma de UUID: los
   // controllers validan los path params con `ParseUUIDPipe` en versión 4, así
@@ -310,7 +353,13 @@ function idDemo(clave: string): string {
   const version = `4${h.slice(13, 16)}`;
   const variante = `${'89ab'[parseInt(h[16], 16) % 4]}${h.slice(17, 20)}`;
 
-  return [h.slice(0, 8), h.slice(8, 12), version, variante, h.slice(20, 32)].join('-');
+  return [
+    h.slice(0, 8),
+    h.slice(8, 12),
+    version,
+    variante,
+    h.slice(20, 32),
+  ].join('-');
 }
 
 function requireEnv(name: string): string {
@@ -412,7 +461,8 @@ async function cuenta(
         password,
         user_metadata: metadata,
       });
-      if (error) throw new Error(`No se pudo actualizar ${email}: ${error.message}`);
+      if (error)
+        throw new Error(`No se pudo actualizar ${email}: ${error.message}`);
     }
     return existente;
   }
@@ -479,8 +529,12 @@ async function limpiar(
   await prisma.notification.deleteMany({
     where: { user_id: { in: [...pacientes, ...profesionales] } },
   });
-  await prisma.scheduleBlock.deleteMany({ where: { professional_id: { in: profesionales } } });
-  await prisma.scheduleRule.deleteMany({ where: { professional_id: { in: profesionales } } });
+  await prisma.scheduleBlock.deleteMany({
+    where: { professional_id: { in: profesionales } },
+  });
+  await prisma.scheduleRule.deleteMany({
+    where: { professional_id: { in: profesionales } },
+  });
   await prisma.professionalSpecialty.deleteMany({
     where: { professional_id: { in: profesionales } },
   });
@@ -512,7 +566,12 @@ async function limpiar(
       id: true,
       patient_id: true,
       professional_id: true,
-      consultation: { select: { id: true, clinical_record_entries: { select: { id: true }, take: 1 } } },
+      consultation: {
+        select: {
+          id: true,
+          clinical_record_entries: { select: { id: true }, take: 1 },
+        },
+      },
     },
   });
 
@@ -538,17 +597,25 @@ async function limpiar(
   await prisma.reviewResponse.deleteMany({
     where: { review: { appointment_id: { in: borrables } } },
   });
-  await prisma.review.deleteMany({ where: { appointment_id: { in: borrables } } });
+  await prisma.review.deleteMany({
+    where: { appointment_id: { in: borrables } },
+  });
   await prisma.refund.deleteMany({ where: { payment_id: { in: pagoIds } } });
-  await prisma.paymentWebhookEvent.deleteMany({ where: { payment_id: { in: pagoIds } } });
-  await prisma.payment.deleteMany({ where: { appointment_id: { in: borrables } } });
+  await prisma.paymentWebhookEvent.deleteMany({
+    where: { payment_id: { in: pagoIds } },
+  });
+  await prisma.payment.deleteMany({
+    where: { appointment_id: { in: borrables } },
+  });
   await prisma.consultationSummary.deleteMany({
     where: { consultation_id: { in: consultasBorrables } },
   });
   await prisma.videoSession.deleteMany({
     where: { consultation_id: { in: consultasBorrables } },
   });
-  await prisma.consultation.deleteMany({ where: { id: { in: consultasBorrables } } });
+  await prisma.consultation.deleteMany({
+    where: { id: { in: consultasBorrables } },
+  });
   await prisma.appointment.deleteMany({ where: { id: { in: borrables } } });
 
   return adoptados;
@@ -598,8 +665,17 @@ async function main(): Promise<void> {
   // Las claves de los turnos, en un solo lugar: la limpieza necesita saber
   // cuáles son "los de esta corrida" para distinguirlos de los sobrantes.
   const CLAVES_TURNO = [
-    'envivo', 'impago', 'futuro', 'pasado1', 'pasado2', 'pasado3',
-    'otro1', 'otro2', 'otro3', 'otro4', 'cancelado',
+    'envivo',
+    'impago',
+    'futuro',
+    'pasado1',
+    'pasado2',
+    'pasado3',
+    'otro1',
+    'otro2',
+    'otro3',
+    'otro4',
+    'cancelado',
   ] as const;
   const adoptados = await limpiar(
     idsPacientes,
@@ -631,7 +707,9 @@ async function main(): Promise<void> {
     });
 
     for (const nombre of p.specialties) {
-      const esp = await prisma.specialty.findUnique({ where: { name: nombre } });
+      const esp = await prisma.specialty.findUnique({
+        where: { name: nombre },
+      });
       if (!esp) throw new Error(`No existe la especialidad "${nombre}".`);
       await prisma.professionalSpecialty.create({
         data: { professional_id: id, specialty_id: esp.id },
@@ -653,7 +731,11 @@ async function main(): Promise<void> {
     // real lo decide ese ticket — no hay que citarlo como si estuviera cerrado.
     await prisma.cancellationPolicy.upsert({
       where: { professional_id: id },
-      update: { hours_full_refund: 24, hours_partial_refund: 6, partial_refund_percent: 50 },
+      update: {
+        hours_full_refund: 24,
+        hours_partial_refund: 6,
+        partial_refund_percent: 50,
+      },
       create: {
         professional_id: id,
         hours_full_refund: 24,
@@ -743,24 +825,103 @@ async function main(): Promise<void> {
     // "Entrar a la sala" está vivo desde que se abre la pantalla. Es el único
     // turno cuyo horario no cae sobre un borde de slot, a propósito: redondear
     // significaría esperar hasta media hora frente al proyector.
-    envivo: { id: idDemo('turno:envivo'), patient_id: julian, professional_id: ana, scheduled_at: enCurso, status: 'CONFIRMADO' as const, price: 18000 },
+    envivo: {
+      id: idDemo('turno:envivo'),
+      patient_id: julian,
+      professional_id: ana,
+      scheduled_at: enCurso,
+      status: 'CONFIRMADO' as const,
+      price: 18000,
+    },
     // Sin pagar: es el que se usa para mostrar el checkout.
-    impago: { id: idDemo('turno:impago'), patient_id: julian, professional_id: martin, scheduled_at: masTarde, status: 'RESERVADO_SIN_PAGAR' as const, price: 42000 },
-    futuro: { id: idDemo('turno:futuro'), patient_id: julian, professional_id: diego, scheduled_at: enCincoDias, status: 'CONFIRMADO' as const, price: 16000 },
+    impago: {
+      id: idDemo('turno:impago'),
+      patient_id: julian,
+      professional_id: martin,
+      scheduled_at: masTarde,
+      status: 'RESERVADO_SIN_PAGAR' as const,
+      price: 42000,
+    },
+    futuro: {
+      id: idDemo('turno:futuro'),
+      patient_id: julian,
+      professional_id: diego,
+      scheduled_at: enCincoDias,
+      status: 'CONFIRMADO' as const,
+      price: 16000,
+    },
     // Historial: sin turnos pasados, "Mis turnos" no tiene qué mostrar en
     // anteriores y la agenda del profesional arranca vacía.
-    pasado1: { id: turnoPasado(julian, ana, 'pasado1'), patient_id: julian, professional_id: ana, scheduled_at: haceUnaSemana, status: 'COMPLETADO' as const, price: 18000 },
-    pasado2: { id: turnoPasado(julian, martin, 'pasado2'), patient_id: julian, professional_id: martin, scheduled_at: haceDiezDias, status: 'COMPLETADO' as const, price: 42000 },
-    pasado3: { id: turnoPasado(marina, ana, 'pasado3'), patient_id: marina, professional_id: ana, scheduled_at: anteayer, status: 'COMPLETADO' as const, price: 18000 },
+    pasado1: {
+      id: turnoPasado(julian, ana, 'pasado1'),
+      patient_id: julian,
+      professional_id: ana,
+      scheduled_at: haceUnaSemana,
+      status: 'COMPLETADO' as const,
+      price: 18000,
+    },
+    pasado2: {
+      id: turnoPasado(julian, martin, 'pasado2'),
+      patient_id: julian,
+      professional_id: martin,
+      scheduled_at: haceDiezDias,
+      status: 'COMPLETADO' as const,
+      price: 42000,
+    },
+    pasado3: {
+      id: turnoPasado(marina, ana, 'pasado3'),
+      patient_id: marina,
+      professional_id: ana,
+      scheduled_at: anteayer,
+      status: 'COMPLETADO' as const,
+      price: 18000,
+    },
     // Un segundo y un tercer paciente el mismo día, para que la agenda del
     // profesional no se vea como una lista de un solo elemento.
-    otro1: { id: idDemo('turno:otro1'), patient_id: marina, professional_id: ana, scheduled_at: enMinutos(masTarde, 60), status: 'CONFIRMADO' as const, price: 18000 },
-    otro2: { id: idDemo('turno:otro2'), patient_id: ernesto, professional_id: ana, scheduled_at: enMinutos(masTarde, 120), status: 'CONFIRMADO' as const, price: 18000 },
-    otro3: { id: idDemo('turno:otro3'), patient_id: marina, professional_id: lucia, scheduled_at: enTresDias, status: 'CONFIRMADO' as const, price: 9500 },
-    otro4: { id: idDemo('turno:otro4'), patient_id: ernesto, professional_id: carolina, scheduled_at: enMinutos(enCincoDias, 90), status: 'CONFIRMADO' as const, price: 24000 },
+    otro1: {
+      id: idDemo('turno:otro1'),
+      patient_id: marina,
+      professional_id: ana,
+      scheduled_at: enMinutos(masTarde, 60),
+      status: 'CONFIRMADO' as const,
+      price: 18000,
+    },
+    otro2: {
+      id: idDemo('turno:otro2'),
+      patient_id: ernesto,
+      professional_id: ana,
+      scheduled_at: enMinutos(masTarde, 120),
+      status: 'CONFIRMADO' as const,
+      price: 18000,
+    },
+    otro3: {
+      id: idDemo('turno:otro3'),
+      patient_id: marina,
+      professional_id: lucia,
+      scheduled_at: enTresDias,
+      status: 'CONFIRMADO' as const,
+      price: 9500,
+    },
+    otro4: {
+      id: idDemo('turno:otro4'),
+      patient_id: ernesto,
+      professional_id: carolina,
+      scheduled_at: enMinutos(enCincoDias, 90),
+      status: 'CONFIRMADO' as const,
+      price: 24000,
+    },
     // Uno cancelado: el estado existe en el modelo y en la UI, y una lista donde
     // todo salió bien no muestra qué pasa cuando no.
-    cancelado: { id: idDemo('turno:cancelado'), patient_id: ernesto, professional_id: diego, scheduled_at: enDias(ahora, -4), status: 'CANCELADO' as const, price: 16000, cancellation_reason: 'El paciente reprogramó por un viaje.', cancelled_at: enDias(ahora, -6) },
+    cancelado: {
+      id: idDemo('turno:cancelado'),
+      patient_id: ernesto,
+      professional_id: diego,
+      scheduled_at: enDias(ahora, -4),
+      status: 'CANCELADO' as const,
+      price: 16000,
+      cancellation_reason: 'El paciente reprogramó por un viaje.',
+      cancelled_at: enDias(ahora, -6),
+    },
   };
 
   const turnos = Object.values(T);
@@ -798,7 +959,8 @@ async function main(): Promise<void> {
         appointment_id: t.id,
         started_at: t.scheduled_at,
         ended_at: enMinutos(t.scheduled_at, 27),
-        professional_notes: 'Consulta sin incidencias. Paciente colaborador, buena conexión.',
+        professional_notes:
+          'Consulta sin incidencias. Paciente colaborador, buena conexión.',
       },
     });
     const idConsulta = consulta.id;
@@ -839,7 +1001,8 @@ async function main(): Promise<void> {
         '[00:38] Paciente: Sí, uno por día.',
       summary_content: {
         motivo: 'Control de hipertensión arterial.',
-        evolucion: 'Registros domiciliarios en torno a 140/80. Buena adherencia al tratamiento.',
+        evolucion:
+          'Registros domiciliarios en torno a 140/80. Buena adherencia al tratamiento.',
         plan: 'Continuar enalapril 10 mg/día. Control en 30 días con registro de presión.',
       },
       status: 'VALIDADO',
@@ -869,7 +1032,9 @@ async function main(): Promise<void> {
   });
 
   // --- Historia clínica ----------------------------------------------------
-  console.log('→ Historia clínica (cadena de hash sellada con el código real)…');
+  console.log(
+    '→ Historia clínica (cadena de hash sellada con el código real)…',
+  );
 
   /**
    * Siembra la cadena de un paciente.
@@ -887,7 +1052,12 @@ async function main(): Promise<void> {
     patientId: string,
     entradas: {
       professionalId: string;
-      entryType: 'CONSULTA' | 'DIAGNOSTICO' | 'PRESCRIPCION' | 'ESTUDIO' | 'CORRECCION';
+      entryType:
+        | 'CONSULTA'
+        | 'DIAGNOSTICO'
+        | 'PRESCRIPCION'
+        | 'ESTUDIO'
+        | 'CORRECCION';
       fhirResourceType: string;
       content: unknown;
       consultationId?: string | null;
@@ -968,7 +1138,8 @@ async function main(): Promise<void> {
       createdAt: enMinutos(T.pasado1.scheduled_at, 28),
       content: {
         motivo: 'Control de hipertensión arterial.',
-        evolucion: 'Registros domiciliarios en torno a 140/80 mmHg. Refiere buena adherencia.',
+        evolucion:
+          'Registros domiciliarios en torno a 140/80 mmHg. Refiere buena adherencia.',
         diagnostico: 'Hipertensión arterial esencial, en tratamiento.',
         plan: 'Continuar enalapril 10 mg/día. Control en 30 días con registro de presión.',
       },
@@ -979,7 +1150,12 @@ async function main(): Promise<void> {
       fhirResourceType: 'Condition',
       consultationId: consultaDe.get(T.pasado1.id),
       createdAt: enMinutos(T.pasado1.scheduled_at, 29),
-      content: { codigo: 'I10', sistema: 'ICD-10', descripcion: 'Hipertensión esencial (primaria)', estado: 'activo' },
+      content: {
+        codigo: 'I10',
+        sistema: 'ICD-10',
+        descripcion: 'Hipertensión esencial (primaria)',
+        estado: 'activo',
+      },
     },
     {
       professionalId: ana,
@@ -987,7 +1163,12 @@ async function main(): Promise<void> {
       fhirResourceType: 'MedicationRequest',
       consultationId: consultaDe.get(T.pasado1.id),
       createdAt: enMinutos(T.pasado1.scheduled_at, 30),
-      content: { medicamento: 'Enalapril', dosis: '10 mg', frecuencia: 'cada 24 horas', duracion: '30 días' },
+      content: {
+        medicamento: 'Enalapril',
+        dosis: '10 mg',
+        frecuencia: 'cada 24 horas',
+        duracion: '30 días',
+      },
     },
     {
       professionalId: martin,
@@ -995,7 +1176,11 @@ async function main(): Promise<void> {
       fhirResourceType: 'DiagnosticReport',
       consultationId: consultaDe.get(T.pasado2.id),
       createdAt: enMinutos(T.pasado2.scheduled_at, 25),
-      content: { estudio: 'Electrocardiograma de reposo', hallazgos: 'Ritmo sinusal. Sin signos de isquemia aguda.', conclusion: 'ECG dentro de parámetros normales.' },
+      content: {
+        estudio: 'Electrocardiograma de reposo',
+        hallazgos: 'Ritmo sinusal. Sin signos de isquemia aguda.',
+        conclusion: 'ECG dentro de parámetros normales.',
+      },
     },
     {
       // Una corrección: ENG-100. La entrada corregida NO se toca — queda en la
@@ -1007,7 +1192,13 @@ async function main(): Promise<void> {
       consultationId: consultaDe.get(T.pasado2.id),
       createdAt: enMinutos(T.pasado2.scheduled_at, 90),
       corrige: 4,
-      content: { motivo_correccion: 'Se cargó el estudio en el paciente correcto pero con la fecha de realización equivocada.', estudio: 'Electrocardiograma de reposo', fecha_real: fechaAr(enDias(ahora, -12)), conclusion: 'ECG dentro de parámetros normales.' },
+      content: {
+        motivo_correccion:
+          'Se cargó el estudio en el paciente correcto pero con la fecha de realización equivocada.',
+        estudio: 'Electrocardiograma de reposo',
+        fecha_real: fechaAr(enDias(ahora, -12)),
+        conclusion: 'ECG dentro de parámetros normales.',
+      },
     },
   ]);
 
@@ -1018,7 +1209,12 @@ async function main(): Promise<void> {
       fhirResourceType: 'Encounter',
       consultationId: consultaDe.get(T.pasado3.id),
       createdAt: enMinutos(T.pasado3.scheduled_at, 26),
-      content: { motivo: 'Odinofagia y fiebre de tres días.', evolucion: 'Buen estado general, sin dificultad respiratoria.', diagnostico: 'Faringitis aguda probablemente viral.', plan: 'Tratamiento sintomático. Reconsultar si la fiebre persiste más de 48 h.' },
+      content: {
+        motivo: 'Odinofagia y fiebre de tres días.',
+        evolucion: 'Buen estado general, sin dificultad respiratoria.',
+        diagnostico: 'Faringitis aguda probablemente viral.',
+        plan: 'Tratamiento sintomático. Reconsultar si la fiebre persiste más de 48 h.',
+      },
     },
   ]);
 
@@ -1029,7 +1225,10 @@ async function main(): Promise<void> {
     [julian, cadenaJulian],
     [marina, cadenaMarina],
   ] as const) {
-    const foto = { head_hash: cadena.cabeza, sequence_number: BigInt(cadena.largo) };
+    const foto = {
+      head_hash: cadena.cabeza,
+      sequence_number: BigInt(cadena.largo),
+    };
     await prisma.chainHeadSnapshot.upsert({
       where: { patient_id: patientId },
       update: foto,
@@ -1040,7 +1239,17 @@ async function main(): Promise<void> {
   // --- Pagos ---------------------------------------------------------------
   console.log('→ Pagos y reembolsos…');
 
-  const pagados = [T.envivo, T.futuro, T.pasado1, T.pasado2, T.pasado3, T.otro1, T.otro2, T.otro3, T.otro4];
+  const pagados = [
+    T.envivo,
+    T.futuro,
+    T.pasado1,
+    T.pasado2,
+    T.pasado3,
+    T.otro1,
+    T.otro2,
+    T.otro3,
+    T.otro4,
+  ];
   const pagoDe = new Map<string, string>();
 
   for (const t of pagados) {
@@ -1066,21 +1275,23 @@ async function main(): Promise<void> {
 
   // El turno cancelado tenía pago, y ese pago se reembolsó. Es el único camino
   // que recorre payments → refunds, y sin él la tabla de reembolsos queda vacía.
-  const pagoCancelado = (await prisma.payment.upsert({
-    where: { appointment_id: T.cancelado.id },
-    update: {},
-    create: {
-      id: idDemo(`pago:${T.cancelado.id}`),
-      appointment_id: T.cancelado.id,
-      mercadopago_preference_id: `demo-pref-${T.cancelado.id.slice(0, 8)}`,
-      mercadopago_payment_id: `demo-pay-${T.cancelado.id.slice(0, 8)}`,
-      amount: T.cancelado.price,
-      currency: 'ARS',
-      method: 'credit_card',
-      status: 'REEMBOLSADO',
-      confirmed_at: enDias(ahora, -8),
-    },
-  })).id;
+  const pagoCancelado = (
+    await prisma.payment.upsert({
+      where: { appointment_id: T.cancelado.id },
+      update: {},
+      create: {
+        id: idDemo(`pago:${T.cancelado.id}`),
+        appointment_id: T.cancelado.id,
+        mercadopago_preference_id: `demo-pref-${T.cancelado.id.slice(0, 8)}`,
+        mercadopago_payment_id: `demo-pay-${T.cancelado.id.slice(0, 8)}`,
+        amount: T.cancelado.price,
+        currency: 'ARS',
+        method: 'credit_card',
+        status: 'REEMBOLSADO',
+        confirmed_at: enDias(ahora, -8),
+      },
+    })
+  ).id;
   await prisma.refund.upsert({
     where: { id: idDemo('reembolso:cancelado') },
     update: {},
@@ -1117,19 +1328,22 @@ async function main(): Promise<void> {
   // --- Reseñas -------------------------------------------------------------
   console.log('→ Reseñas…');
 
-  const reviewAprobada = (await prisma.review.upsert({
-    where: { appointment_id: T.pasado1.id },
-    update: {},
-    create: {
-      id: idDemo('resena:pasado1'),
-      patient_id: julian,
-      professional_id: ana,
-      appointment_id: T.pasado1.id,
-      rating: 5,
-      comment: 'Muy clara para explicar. Me mandó el resumen escrito después de la consulta y no me quedó ninguna duda de cómo tomar la medicación.',
-      status: 'APROBADA',
-    },
-  })).id;
+  const reviewAprobada = (
+    await prisma.review.upsert({
+      where: { appointment_id: T.pasado1.id },
+      update: {},
+      create: {
+        id: idDemo('resena:pasado1'),
+        patient_id: julian,
+        professional_id: ana,
+        appointment_id: T.pasado1.id,
+        rating: 5,
+        comment:
+          'Muy clara para explicar. Me mandó el resumen escrito después de la consulta y no me quedó ninguna duda de cómo tomar la medicación.',
+        status: 'APROBADA',
+      },
+    })
+  ).id;
 
   await prisma.reviewResponse.upsert({
     where: { review_id: reviewAprobada },
@@ -1166,7 +1380,8 @@ async function main(): Promise<void> {
       professional_id: martin,
       appointment_id: T.pasado2.id,
       rating: 5,
-      comment: 'Revisó los estudios que le mandé antes del turno, así que aprovechamos toda la consulta.',
+      comment:
+        'Revisó los estudios que le mandé antes del turno, así que aprovechamos toda la consulta.',
       status: 'APROBADA',
     },
   });
@@ -1174,23 +1389,59 @@ async function main(): Promise<void> {
   // --- Chat ----------------------------------------------------------------
   console.log('→ Conversaciones y mensajes…');
 
-  const conversacion = (await prisma.conversation.upsert({
-    where: { patient_id_professional_id: { patient_id: julian, professional_id: ana } },
-    update: {},
-    create: {
-      id: idDemo('conversacion:julian-ana'),
-      patient_id: julian,
-      professional_id: ana,
-    },
-  })).id;
+  const conversacion = (
+    await prisma.conversation.upsert({
+      where: {
+        patient_id_professional_id: {
+          patient_id: julian,
+          professional_id: ana,
+        },
+      },
+      update: {},
+      create: {
+        id: idDemo('conversacion:julian-ana'),
+        patient_id: julian,
+        professional_id: ana,
+      },
+    })
+  ).id;
 
   await prisma.message.createMany({
     data: [
-      { id: randomUUID(), conversation_id: conversacion, sender_id: julian, content: 'Hola doctora, una consulta: ¿el enalapril lo tomo antes o después de desayunar?', created_at: enDias(ahora, -6), read_at: enDias(ahora, -6) },
-      { id: randomUUID(), conversation_id: conversacion, sender_id: ana, content: 'Hola Julián. Podés tomarlo con el desayuno, no hay problema. Lo importante es que sea siempre a la misma hora.', created_at: enMinutos(enDias(ahora, -6), 45), read_at: enMinutos(enDias(ahora, -6), 60) },
-      { id: randomUUID(), conversation_id: conversacion, sender_id: julian, content: 'Perfecto, gracias.', created_at: enMinutos(enDias(ahora, -6), 70), read_at: enMinutos(enDias(ahora, -6), 90) },
+      {
+        id: randomUUID(),
+        conversation_id: conversacion,
+        sender_id: julian,
+        content:
+          'Hola doctora, una consulta: ¿el enalapril lo tomo antes o después de desayunar?',
+        created_at: enDias(ahora, -6),
+        read_at: enDias(ahora, -6),
+      },
+      {
+        id: randomUUID(),
+        conversation_id: conversacion,
+        sender_id: ana,
+        content:
+          'Hola Julián. Podés tomarlo con el desayuno, no hay problema. Lo importante es que sea siempre a la misma hora.',
+        created_at: enMinutos(enDias(ahora, -6), 45),
+        read_at: enMinutos(enDias(ahora, -6), 60),
+      },
+      {
+        id: randomUUID(),
+        conversation_id: conversacion,
+        sender_id: julian,
+        content: 'Perfecto, gracias.',
+        created_at: enMinutos(enDias(ahora, -6), 70),
+        read_at: enMinutos(enDias(ahora, -6), 90),
+      },
       // Sin leer: el badge de no leídos necesita algo que contar.
-      { id: randomUUID(), conversation_id: conversacion, sender_id: ana, content: 'Acordate de traer los registros de presión al control.', created_at: enDias(ahora, -1) },
+      {
+        id: randomUUID(),
+        conversation_id: conversacion,
+        sender_id: ana,
+        content: 'Acordate de traer los registros de presión al control.',
+        created_at: enDias(ahora, -1),
+      },
     ],
   });
 
@@ -1199,11 +1450,51 @@ async function main(): Promise<void> {
 
   await prisma.notification.createMany({
     data: [
-      { id: randomUUID(), user_id: julian, type: 'RECORDATORIO_1H', channel: 'IN_APP', payload: { appointmentId: T.envivo.id, professional: 'Ana García' }, sent_at: enMinutos(ahora, -56) },
-      { id: randomUUID(), user_id: julian, type: 'TURNO_RESERVADO', channel: 'EMAIL', payload: { appointmentId: T.impago.id, professional: 'Martín Olivares' }, sent_at: enDias(ahora, -1), read_at: enDias(ahora, -1) },
-      { id: randomUUID(), user_id: julian, type: 'NUEVO_MENSAJE', channel: 'PUSH', payload: { conversationId: conversacion, from: 'Ana García' }, sent_at: enDias(ahora, -1) },
-      { id: randomUUID(), user_id: julian, type: 'PAGO_CONFIRMADO', channel: 'IN_APP', payload: { appointmentId: T.futuro.id, amount: 16000 }, sent_at: enDias(ahora, -2), read_at: enDias(ahora, -2) },
-      { id: randomUUID(), user_id: ana, type: 'RECORDATORIO_24H', channel: 'IN_APP', payload: { appointmentId: T.otro1.id, patient: 'Marina Quiroga' }, sent_at: enDias(ahora, -1) },
+      {
+        id: randomUUID(),
+        user_id: julian,
+        type: 'RECORDATORIO_1H',
+        channel: 'IN_APP',
+        payload: { appointmentId: T.envivo.id, professional: 'Ana García' },
+        sent_at: enMinutos(ahora, -56),
+      },
+      {
+        id: randomUUID(),
+        user_id: julian,
+        type: 'TURNO_RESERVADO',
+        channel: 'EMAIL',
+        payload: {
+          appointmentId: T.impago.id,
+          professional: 'Martín Olivares',
+        },
+        sent_at: enDias(ahora, -1),
+        read_at: enDias(ahora, -1),
+      },
+      {
+        id: randomUUID(),
+        user_id: julian,
+        type: 'NUEVO_MENSAJE',
+        channel: 'PUSH',
+        payload: { conversationId: conversacion, from: 'Ana García' },
+        sent_at: enDias(ahora, -1),
+      },
+      {
+        id: randomUUID(),
+        user_id: julian,
+        type: 'PAGO_CONFIRMADO',
+        channel: 'IN_APP',
+        payload: { appointmentId: T.futuro.id, amount: 16000 },
+        sent_at: enDias(ahora, -2),
+        read_at: enDias(ahora, -2),
+      },
+      {
+        id: randomUUID(),
+        user_id: ana,
+        type: 'RECORDATORIO_24H',
+        channel: 'IN_APP',
+        payload: { appointmentId: T.otro1.id, patient: 'Marina Quiroga' },
+        sent_at: enDias(ahora, -1),
+      },
     ],
   });
 
@@ -1215,13 +1506,21 @@ async function main(): Promise<void> {
    *  I es exactamente el error que no se puede permitir ahí. */
   const generarCodigo = () => {
     const alfabeto = '23456789BCDFGHJKLMNPQRSTVWXZ';
-    return Array.from({ length: 8 }, () => alfabeto[Math.floor(Math.random() * alfabeto.length)]).join('');
+    return Array.from(
+      { length: 8 },
+      () => alfabeto[Math.floor(Math.random() * alfabeto.length)],
+    ).join('');
   };
 
   // Vigente: es el que muestra la pantalla de MediPass del paciente.
   const codigoVigente = randomUUID();
   await prisma.mediPassCode.create({
-    data: { id: codigoVigente, patient_id: julian, code: generarCodigo(), expires_at: enMinutos(ahora, 5) },
+    data: {
+      id: codigoVigente,
+      patient_id: julian,
+      code: generarCodigo(),
+      expires_at: enMinutos(ahora, 5),
+    },
   });
 
   // Ya usado, con la sesión que abrió: es el que da contenido al historial de
@@ -1236,7 +1535,14 @@ async function main(): Promise<void> {
 
   await prisma.mediPassCode.createMany({
     data: [
-      { id: codigoUsado, patient_id: julian, code: generarCodigo(), expires_at: enDias(ahora, -3), used_at: enDias(ahora, -3), created_at: enDias(ahora, -3) },
+      {
+        id: codigoUsado,
+        patient_id: julian,
+        code: generarCodigo(),
+        expires_at: enDias(ahora, -3),
+        used_at: enDias(ahora, -3),
+        created_at: enDias(ahora, -3),
+      },
     ],
     skipDuplicates: true,
   });
@@ -1248,6 +1554,7 @@ async function main(): Promise<void> {
         patient_id: julian,
         medipass_code_id: codigoUsado,
         consultant_profile_id: martin,
+        consultant_verified: true,
         consultant_name: 'Martín Olivares',
         consultant_license: 'MP-33871',
         started_at: enDias(ahora, -3),
@@ -1298,9 +1605,27 @@ async function main(): Promise<void> {
   await conFechasPropias(() =>
     prisma.mediPassAccessLog.createMany({
       data: [
-        { id: idDemo('medipass:acceso-alergias'), session_id: sesionCerrada, patient_id: julian, resource_accessed: 'alergias', accessed_at: enMinutos(enDias(ahora, -3), 1) },
-        { id: idDemo('medipass:acceso-medicacion'), session_id: sesionCerrada, patient_id: julian, resource_accessed: 'medicacion_activa', accessed_at: enMinutos(enDias(ahora, -3), 2) },
-        { id: idDemo('medipass:acceso-diagnosticos'), session_id: sesionCerrada, patient_id: julian, resource_accessed: 'diagnosticos', accessed_at: enMinutos(enDias(ahora, -3), 4) },
+        {
+          id: idDemo('medipass:acceso-alergias'),
+          session_id: sesionCerrada,
+          patient_id: julian,
+          resource_accessed: 'alergias',
+          accessed_at: enMinutos(enDias(ahora, -3), 1),
+        },
+        {
+          id: idDemo('medipass:acceso-medicacion'),
+          session_id: sesionCerrada,
+          patient_id: julian,
+          resource_accessed: 'medicacion_activa',
+          accessed_at: enMinutos(enDias(ahora, -3), 2),
+        },
+        {
+          id: idDemo('medipass:acceso-diagnosticos'),
+          session_id: sesionCerrada,
+          patient_id: julian,
+          resource_accessed: 'diagnosticos',
+          accessed_at: enMinutos(enDias(ahora, -3), 4),
+        },
       ],
       skipDuplicates: true,
     }),
@@ -1310,7 +1635,14 @@ async function main(): Promise<void> {
   // del ticket y sin una fila así no se puede mostrar.
   const codigoRevocado = randomUUID();
   await prisma.mediPassCode.create({
-    data: { id: codigoRevocado, patient_id: marina, code: generarCodigo(), expires_at: enDias(ahora, -9), used_at: enDias(ahora, -9), created_at: enDias(ahora, -9) },
+    data: {
+      id: codigoRevocado,
+      patient_id: marina,
+      code: generarCodigo(),
+      expires_at: enDias(ahora, -9),
+      used_at: enDias(ahora, -9),
+      created_at: enDias(ahora, -9),
+    },
   });
   await prisma.mediPassSession.create({
     data: {
@@ -1341,10 +1673,45 @@ async function main(): Promise<void> {
   await conFechasPropias(() =>
     prisma.auditLog.createMany({
       data: [
-        { id: idDemo('audit:martin-lee-julian'), actor_id: martin, action: 'CLINICAL_RECORD_READ', resource_type: 'clinical_record_entries', resource_id: julian, metadata: { role: 'PROFESIONAL', via: 'medipass', sessionId: sesionCerrada }, created_at: enDias(ahora, -3) },
-        { id: idDemo('audit:ana-crea-entrada'), actor_id: ana, action: 'CLINICAL_ENTRY_CREATED', resource_type: 'clinical_record_entries', resource_id: cadenaJulian.ids[0], metadata: { entryType: 'CONSULTA' }, created_at: enMinutos(T.pasado1.scheduled_at, 28) },
-        { id: idDemo('audit:martin-corrige-entrada'), actor_id: martin, action: 'CLINICAL_ENTRY_CORRECTED', resource_type: 'clinical_record_entries', resource_id: cadenaJulian.ids[4], metadata: { corrects: cadenaJulian.ids[3] }, created_at: enMinutos(T.pasado2.scheduled_at, 90) },
-        { id: idDemo('audit:marina-revoca-sesion'), actor_id: marina, action: 'MEDIPASS_SESSION_REVOKED', resource_type: 'medipass_sessions', metadata: { motivo: 'El paciente cortó el acceso desde la app.' }, created_at: enDias(ahora, -9) },
+        {
+          id: idDemo('audit:martin-lee-julian'),
+          actor_id: martin,
+          action: 'CLINICAL_RECORD_READ',
+          resource_type: 'clinical_record_entries',
+          resource_id: julian,
+          metadata: {
+            role: 'PROFESIONAL',
+            via: 'medipass',
+            sessionId: sesionCerrada,
+          },
+          created_at: enDias(ahora, -3),
+        },
+        {
+          id: idDemo('audit:ana-crea-entrada'),
+          actor_id: ana,
+          action: 'CLINICAL_ENTRY_CREATED',
+          resource_type: 'clinical_record_entries',
+          resource_id: cadenaJulian.ids[0],
+          metadata: { entryType: 'CONSULTA' },
+          created_at: enMinutos(T.pasado1.scheduled_at, 28),
+        },
+        {
+          id: idDemo('audit:martin-corrige-entrada'),
+          actor_id: martin,
+          action: 'CLINICAL_ENTRY_CORRECTED',
+          resource_type: 'clinical_record_entries',
+          resource_id: cadenaJulian.ids[4],
+          metadata: { corrects: cadenaJulian.ids[3] },
+          created_at: enMinutos(T.pasado2.scheduled_at, 90),
+        },
+        {
+          id: idDemo('audit:marina-revoca-sesion'),
+          actor_id: marina,
+          action: 'MEDIPASS_SESSION_REVOKED',
+          resource_type: 'medipass_sessions',
+          metadata: { motivo: 'El paciente cortó el acceso desde la app.' },
+          created_at: enDias(ahora, -9),
+        },
       ],
       skipDuplicates: true,
     }),
@@ -1354,9 +1721,15 @@ async function main(): Promise<void> {
   console.log('');
   console.log('✅ Datos de demo listos.');
   console.log('');
-  console.log(`   ${PROFESIONALES.length} profesionales validados · ${PACIENTES.length} pacientes con ficha · ${turnos.length} turnos`);
-  const hcNota = cadenaJulian.reutilizada ? ' (ya existía, no se reescribió: es append-only)' : '';
-  console.log(`   HC: ${cadenaJulian.largo} + ${cadenaMarina.largo} entradas, cadena verificable${hcNota}`);
+  console.log(
+    `   ${PROFESIONALES.length} profesionales validados · ${PACIENTES.length} pacientes con ficha · ${turnos.length} turnos`,
+  );
+  const hcNota = cadenaJulian.reutilizada
+    ? ' (ya existía, no se reescribió: es append-only)'
+    : '';
+  console.log(
+    `   HC: ${cadenaJulian.largo} + ${cadenaMarina.largo} entradas, cadena verificable${hcNota}`,
+  );
   console.log('');
   console.log('   Cuentas:');
   for (const p of [
@@ -1364,15 +1737,23 @@ async function main(): Promise<void> {
     ...PROFESIONALES.map((x) => ({ ...x, rol: 'profesional' })),
   ]) {
     // Las que no son .test conservan su propia contraseña: el script no la pisa.
-    const clave = esCuentaDeDemo(p.email) ? '' : '   ← contraseña propia, sin cambios';
+    const clave = esCuentaDeDemo(p.email)
+      ? ''
+      : '   ← contraseña propia, sin cambios';
     console.log(`     ${p.rol}  ${p.email}${clave}`);
   }
   console.log('');
   console.log('   Las @mediconnect.test usan DEMO_SEED_PASSWORD.');
   console.log('');
-  console.log(`   ▶ Videoconsulta: turno de ${PACIENTES[0].firstName} con ${PROFESIONALES[0].firstName} ${PROFESIONALES[0].lastName}`);
-  console.log(`     a las ${horaAr(enCurso)} — la sala YA está abierta (la ventana abre 10 min antes).`);
-  console.log(`   ▶ Checkout: turno con ${PROFESIONALES[2].firstName} ${PROFESIONALES[2].lastName} a las ${horaAr(masTarde)}, sin pagar.`);
+  console.log(
+    `   ▶ Videoconsulta: turno de ${PACIENTES[0].firstName} con ${PROFESIONALES[0].firstName} ${PROFESIONALES[0].lastName}`,
+  );
+  console.log(
+    `     a las ${horaAr(enCurso)} — la sala YA está abierta (la ventana abre 10 min antes).`,
+  );
+  console.log(
+    `   ▶ Checkout: turno con ${PROFESIONALES[2].firstName} ${PROFESIONALES[2].lastName} a las ${horaAr(masTarde)}, sin pagar.`,
+  );
   console.log('');
 }
 

@@ -857,6 +857,10 @@ model MediPassSession {
   consultant_profile_id String?   @db.Uuid
   consultant_name       String?
   consultant_license    String?   @db.VarChar(30)
+  /// `true` si entró con su cuenta de profesional validado (ENG-139). Es columna
+  /// y no `consultant_profile_id != null` porque esa FK es ON DELETE SET NULL:
+  /// si el profesional borra su cuenta, el acceso sigue siendo verificado.
+  consultant_verified   Boolean   @default(false)
   expires_at            DateTime  @db.Timestamptz(6)
   revoked_at            DateTime? @db.Timestamptz(6)
   revoked_by            String?   @db.Uuid

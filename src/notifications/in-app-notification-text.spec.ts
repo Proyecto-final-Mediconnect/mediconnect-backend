@@ -19,6 +19,19 @@ describe('renderInAppNotification', () => {
     );
   });
 
+  it('test_should_name_professional_given_verified_access', () => {
+    // ENG-139: con cuenta validada, nombre y matrícula salen de la base.
+    expect(
+      renderInAppNotification('MEDIPASS_ACCESO', {
+        consultante: 'Ana Gómez',
+        matricula: 'MN 5555',
+        verificada: true,
+      }).body,
+    ).toBe(
+      'Ana Gómez (matrícula MN 5555, verificada) abrió tu MediPass con tu código. Si no lo reconocés, cortale el acceso.',
+    );
+  });
+
   it('MediPass abierto con la tarjeta de emergencia: lo dice (ENG-176)', () => {
     expect(
       renderInAppNotification('MEDIPASS_ACCESO', {

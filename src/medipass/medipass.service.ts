@@ -9,6 +9,7 @@ import {
   NotFoundException,
   ForbiddenException,
 } from '@nestjs/common';
+import type { professional_status } from '../../generated/prisma/client';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -347,14 +348,19 @@ export class MediPassService {
    *
    * Todo va en una transacción porque la sesión y su primera entrada en la
    * bitácora son un solo hecho: un acceso que no quedó registrado es
-   * precisamente el que el paciente no puede auditar.
+   * precisamente el que el paciente no puede auditar. El `audit_logs` queda
+   * afuera a propósito (ver `auditAccess`).
+   *
+   * La matrícula es opcional mientras dure la transición (ENG-139): la web
+   * anterior a web#170 no la manda, y exigirla rompería el acceso anónimo si el
+   * backend sale primero. Sin matrícula queda como no declarada (`null`).
    */
   async openSession(
     dto: OpenEmergencySessionDto,
   ): Promise<EmergencySessionResponse> {
     return this.open(dto, {
       nombre: dto.nombre,
-      matricula: dto.matricula,
+      matricula: dto.matricula ?? null,
       profileId: null,
     });
   }
@@ -377,9 +383,7 @@ export class MediPassService {
       },
     });
     if (professional?.status !== 'VALIDADO') {
-      throw new ForbiddenException(
-        'Tu cuenta no tiene la matrícula validada. Completá tus datos para entrar.',
-      );
+      throw new ForbiddenException(motivoSinVerificar(professional?.status));
     }
     return this.open(dto, {
       nombre: `${professional.first_name} ${professional.last_name}`.trim(),
@@ -392,12 +396,14 @@ export class MediPassService {
     dto: OpenVerifiedSessionDto,
     consultant: {
       nombre: string;
-      matricula: string;
+      matricula: string | null;
       profileId: string | null;
     },
   ): Promise<EmergencySessionResponse> {
     const ahora = new Date();
     const credencial = await this.resolveCredential(dto, ahora);
+    const verificada = consultant.profileId !== null;
+    const origen: MediPassOrigin = credencial.cardId ? 'TARJETA' : 'CODIGO';
 
     const expiraEl = new Date(ahora.getTime() + SESSION_TTL_MS);
     const sessionId = randomUUID();
@@ -412,6 +418,7 @@ export class MediPassService {
           consultant_profile_id: consultant.profileId,
           consultant_name: consultant.nombre,
           consultant_license: consultant.matricula,
+          consultant_verified: verificada,
           expires_at: expiraEl,
         },
       });
@@ -430,23 +437,15 @@ export class MediPassService {
           resource_accessed: 'medipass.vital',
         },
       });
-
-      await tx.auditLog.create({
-        data: {
-          actor_id: consultant.profileId,
-          action: 'MEDIPASS_ACCESS_OPENED',
-          resource_type: 'medipass_sessions',
-          resource_id: sessionId,
-          metadata: {
-            patientId: credencial.patientId,
-            consultante: consultant.nombre,
-            matricula: consultant.matricula,
-            verificada: consultant.profileId !== null,
-            origen: credencial.cardId ? 'TARJETA' : 'CODIGO',
-          },
-        },
-      });
     });
+
+    await this.auditAccess(
+      sessionId,
+      consultant.profileId,
+      credencial.patientId,
+      verificada,
+      origen,
+    );
 
     // Después del commit: el acceso ya existe y quedó en la bitácora. El aviso
     // no puede frenar la ficha del médico, así que no espera ni tira (ENG-177).
@@ -456,8 +455,8 @@ export class MediPassService {
         sesionId: sessionId,
         consultante: consultant.nombre,
         matricula: consultant.matricula,
-        verificada: consultant.profileId !== null,
-        origen: credencial.cardId ? 'TARJETA' : 'CODIGO',
+        verificada,
+        origen,
       },
       ahora,
     );
@@ -657,6 +656,40 @@ export class MediPassService {
   }
 
   /**
+   * Deja constancia del acceso en `audit_logs` (ENG-139). Fuera de la
+   * transacción y sin tirar, como `auditCard`: la sesión ya quedó abierta y en
+   * `medipass_access_logs`, que es lo que ve el paciente, y un fallo del log no
+   * puede dejar al médico sin la ficha en una emergencia.
+   *
+   * La metadata no lleva nombre ni matrícula: en la ruta anónima son texto
+   * libre de un desconocido, y `audit_logs` es append-only (no se puede
+   * anonimizar). Ya están en `medipass_sessions`, a la que apunta `resource_id`.
+   */
+  private async auditAccess(
+    sessionId: string,
+    actorId: string | null,
+    patientId: string,
+    verificada: boolean,
+    origen: MediPassOrigin,
+  ): Promise<void> {
+    try {
+      await this.prisma.auditLog.create({
+        data: {
+          actor_id: actorId,
+          action: 'MEDIPASS_ACCESS_OPENED',
+          resource_type: 'medipass_sessions',
+          resource_id: sessionId,
+          metadata: { patientId, verificada, origen },
+        },
+      });
+    } catch (err) {
+      this.logger.error(
+        `No se pudo auditar MEDIPASS_ACCESS_OPENED de ${sessionId}: ${String(err)}`,
+      );
+    }
+  }
+
+  /**
    * Deja constancia en `audit_logs` (ENG-87). Fuera de la transacción y sin
    * tirar: la tarjeta ya quedó generada o desactivada, y un fallo del log no
    * puede hacerle creer al paciente que no pasó.
@@ -765,7 +798,7 @@ export class MediPassService {
         id: true,
         consultant_name: true,
         consultant_license: true,
-        consultant_profile_id: true,
+        consultant_verified: true,
         emergency_card_id: true,
         started_at: true,
         expires_at: true,
@@ -788,7 +821,7 @@ export class MediPassService {
         consultante: {
           nombre: s.consultant_name,
           matricula: s.consultant_license,
-          verificada: Boolean(s.consultant_profile_id),
+          verificada: s.consultant_verified,
         },
         origen: s.emergency_card_id ? 'TARJETA' : 'CODIGO',
         inicio: s.started_at.toISOString(),
@@ -1007,6 +1040,25 @@ export class MediPassService {
  * tener otra unique alguna vez, y reintentar con un código nuevo no arreglaría
  * una colisión en otra columna —solo la escondería detrás de tres intentos.
  */
+/**
+ * Por qué un usuario no puede entrar verificado (ENG-139). Solo el que está
+ * pendiente tiene algo para completar; al rechazado o suspendido no se le pide
+ * eso, y al que no es profesional tampoco.
+ */
+export function motivoSinVerificar(
+  status: professional_status | undefined,
+): string {
+  switch (status) {
+    case 'PENDIENTE_VALIDACION_MATRICULA':
+      return 'Tu matrícula todavía no está validada. Mientras tanto, entrá con tu nombre y matrícula.';
+    case 'RECHAZADO':
+    case 'SUSPENDIDO':
+      return 'Tu cuenta de profesional no está habilitada. Entrá con tu nombre y matrícula.';
+    default:
+      return 'Solo un profesional con cuenta validada puede entrar así. Entrá con tu nombre y matrícula.';
+  }
+}
+
 function esCodigoRepetido(error: unknown): boolean {
   if ((error as { code?: string }).code !== 'P2002') return false;
 

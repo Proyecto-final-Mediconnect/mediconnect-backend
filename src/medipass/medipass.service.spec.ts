@@ -1,5 +1,6 @@
 import {
   ConflictException,
+  ForbiddenException,
   GoneException,
   InternalServerErrorException,
   NotFoundException,
@@ -225,24 +226,113 @@ describe('MediPassService', () => {
           consultant_profile_id: 'pro-1',
           consultant_name: 'Ana Gómez',
           consultant_license: 'MN 5555',
+          consultant_verified: true,
+        }) as unknown,
+      });
+      expect(inApp.notifyMediPassAccess).toHaveBeenCalledWith(
+        PATIENT,
+        expect.objectContaining({ verificada: true }),
+        expect.any(Date),
+      );
+    });
+
+    it('test_should_audit_without_personal_data_given_verified_access', async () => {
+      // `audit_logs` es append-only: nombre y matrícula quedan en la sesión.
+      prisma.mediPassCode.findFirst.mockResolvedValue(codeVigente());
+      prisma.professional.findUnique.mockResolvedValue({
+        status: 'VALIDADO',
+        first_name: 'Ana',
+        last_name: 'Gómez',
+        license_number: 'MN 5555',
+      });
+
+      const res = await service.openVerifiedSession('pro-1', {
+        codigo: 'BCD23FGH',
+      });
+
+      expect(prisma.auditLog.create).toHaveBeenCalledWith({
+        data: {
+          actor_id: 'pro-1',
+          action: 'MEDIPASS_ACCESS_OPENED',
+          resource_type: 'medipass_sessions',
+          resource_id: res.sesionId,
+          metadata: { patientId: PATIENT, verificada: true, origen: 'CODIGO' },
+        },
+      });
+    });
+
+    it('test_should_audit_as_not_verified_given_anonymous_access', async () => {
+      prisma.mediPassCode.findFirst.mockResolvedValue(codeVigente());
+
+      await service.openSession(dto);
+
+      expect(prisma.mediPassSession.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          consultant_profile_id: null,
+          consultant_verified: false,
         }) as unknown,
       });
       expect(prisma.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
-          actor_id: 'pro-1',
-          action: 'MEDIPASS_ACCESS_OPENED',
+          actor_id: null,
+          metadata: { patientId: PATIENT, verificada: false, origen: 'CODIGO' },
         }) as unknown,
       });
     });
 
-    it('sin matrícula validada no hay acceso verificado', async () => {
-      prisma.professional.findUnique.mockResolvedValue({
-        status: 'PENDIENTE_VALIDACION_MATRICULA',
+    it('test_should_open_session_given_audit_log_failure', async () => {
+      // El audit va fuera de la transacción: si falla, el médico igual ve la ficha.
+      prisma.mediPassCode.findFirst.mockResolvedValue(codeVigente());
+      prisma.auditLog.create.mockRejectedValue(new Error('audit caído'));
+
+      const res = await service.openSession(dto);
+
+      expect(res.vital.nombre).toBe('Marina Ocampo');
+      expect(prisma.mediPassSession.create).toHaveBeenCalledTimes(1);
+      expect(inApp.notifyMediPassAccess).toHaveBeenCalledTimes(1);
+    });
+
+    it('test_should_store_null_license_given_anonymous_without_license', async () => {
+      // Transición (ENG-139): la web vieja no manda la matrícula.
+      prisma.mediPassCode.findFirst.mockResolvedValue(codeVigente());
+
+      await service.openSession({ codigo: 'BCD23FGH', nombre: 'Juan Pérez' });
+
+      expect(prisma.mediPassSession.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ consultant_license: null }) as unknown,
+      });
+    });
+
+    it.each([
+      ['PENDIENTE_VALIDACION_MATRICULA', 'todavía no está validada'],
+      ['RECHAZADO', 'no está habilitada'],
+      ['SUSPENDIDO', 'no está habilitada'],
+    ])(
+      'test_should_reject_with_403_given_professional_%s',
+      async (status, mensaje) => {
+        prisma.professional.findUnique.mockResolvedValue({ status });
+
+        const intento = service.openVerifiedSession('pro-1', {
+          codigo: 'BCD23FGH',
+        });
+
+        await expect(intento).rejects.toThrow(ForbiddenException);
+        await expect(intento).rejects.toThrow(mensaje);
+        expect(prisma.mediPassSession.create).not.toHaveBeenCalled();
+        expect(prisma.mediPassCode.findFirst).not.toHaveBeenCalled();
+      },
+    );
+
+    it('test_should_reject_with_403_given_user_without_professional_row', async () => {
+      // Un paciente (o cualquier cuenta que no es profesional).
+      prisma.professional.findUnique.mockResolvedValue(null);
+
+      const intento = service.openVerifiedSession('pac-1', {
+        codigo: 'BCD23FGH',
       });
 
-      await expect(
-        service.openVerifiedSession('pro-1', { codigo: 'BCD23FGH' }),
-      ).rejects.toThrow('matrícula validada');
+      await expect(intento).rejects.toThrow(ForbiddenException);
+      await expect(intento).rejects.toThrow('Solo un profesional');
       expect(prisma.mediPassSession.create).not.toHaveBeenCalled();
     });
 
@@ -530,6 +620,7 @@ describe('MediPassService', () => {
       id: SESSION,
       consultant_name: 'Dra. Paula Ferrer',
       consultant_license: 'MP-12345',
+      consultant_verified: false,
       started_at: inicio,
       expires_at: new Date(inicio.getTime() + 30 * 60_000),
       revoked_at: null,
@@ -630,6 +721,18 @@ describe('MediPassService', () => {
 
       expect(acceso.estado).toBe('REVOCADO');
       expect(acceso.revocadoEl).toBe(revocada.toISOString());
+    });
+
+    it('test_should_keep_verified_given_professional_account_deleted', async () => {
+      // La FK `consultant_profile_id` es ON DELETE SET NULL: "verificada" sale
+      // de la columna, no de que el profesional siga existiendo.
+      prisma.mediPassSession.findMany.mockResolvedValue([
+        sesion({ consultant_profile_id: null, consultant_verified: true }),
+      ]);
+
+      const [acceso] = (await service.getMyHistory(PATIENT, 1, NOW)).accesos;
+
+      expect(acceso.consultante.verificada).toBe(true);
     });
 
     it('sin perfil cargado avisa qué hacer', async () => {
