@@ -132,8 +132,8 @@ export class AdminController {
 
   /**
    * `GET /admin/professionals/license-reviews` (ENG-245): las matrículas
-   * validadas que el REFEPS ya no da como habilitadas y nadie revisó. Ruta fija:
-   * va antes de `professionals/:id`.
+   * validadas sobre las que el REFEPS cambió lo que informa y nadie revisó. Ruta
+   * fija: va antes de `professionals/:id`.
    */
   @Get('professionals/license-reviews')
   licenseReviewsPending(): Promise<LicenseReviewItem[]> {

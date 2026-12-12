@@ -1,3 +1,4 @@
+import { NotFoundException } from '@nestjs/common';
 import type { PrismaService } from '../../prisma/prisma.service';
 import type {
   LicenseCheckService,
@@ -8,8 +9,7 @@ import {
   LICENSE_REVIEW_DISMISSED,
   LICENSE_REVIEW_FLAGGED,
   LicenseRecheckService,
-  RECHECK_BATCH,
-  RECHECK_EVERY_DAYS,
+  RECHECK_BUDGET_MS,
   shouldFlag,
 } from './license-recheck.service';
 
@@ -34,28 +34,38 @@ function check(
 function setup(
   options: {
     enabled?: boolean;
-    professionals?: string[];
-    latest?: Map<string, LicenseRegistryCheck>;
+    due?: string[];
     results?: Record<string, LicenseRegistryCheck>;
+    matchedAt?: string;
+    flags?: { outcome: string; mismatches: string[] }[];
   } = {},
 ) {
   const prisma = {
+    $queryRaw: jest
+      .fn()
+      .mockResolvedValue((options.due ?? ['p-1']).map((id) => ({ id }))),
     professional: {
-      findMany: jest
-        .fn()
-        .mockResolvedValue(
-          (options.professionals ?? ['p-1']).map((id) => ({ profile_id: id })),
-        ),
+      findUnique: jest.fn().mockResolvedValue({ profile_id: 'p-1' }),
       update: jest.fn(),
       updateMany: jest.fn(),
     },
     auditLog: {
       create: jest.fn().mockResolvedValue({}),
-      findMany: jest.fn().mockResolvedValue([]),
+      findFirst: jest
+        .fn()
+        .mockResolvedValue(
+          options.matchedAt
+            ? { created_at: new Date(options.matchedAt) }
+            : null,
+        ),
+      findMany: jest
+        .fn()
+        .mockResolvedValue(
+          (options.flags ?? []).map((metadata) => ({ metadata })),
+        ),
     },
   };
   const checks = {
-    latest: jest.fn().mockResolvedValue(options.latest ?? new Map()),
     check: jest.fn((id: string) =>
       Promise.resolve(options.results?.[id] ?? check('COINCIDE')),
     ),
@@ -76,6 +86,8 @@ const flagged = (prisma: ReturnType<typeof setup>['prisma']) =>
     prisma.auditLog.create.mock.calls as [{ data: { action: string } }][]
   ).filter(([arg]) => arg.data.action === LICENSE_REVIEW_FLAGGED);
 
+const NOT_ENABLED = check('NO_COINCIDE', ['NO_HABILITADA']);
+
 describe('LicenseRecheckService (ENG-245)', () => {
   it('test_should_do_nothing_given_no_sisa_credentials', async () => {
     const t = setup({ enabled: false });
@@ -85,15 +97,14 @@ describe('LicenseRecheckService (ENG-245)', () => {
       checked: 0,
       flagged: 0,
       unavailable: 0,
+      failed: 0,
     });
-    expect(t.prisma.professional.findMany).not.toHaveBeenCalled();
+    expect(t.prisma.$queryRaw).not.toHaveBeenCalled();
     expect(t.checks.check).not.toHaveBeenCalled();
   });
 
   it('test_should_flag_professional_given_refeps_license_not_enabled', async () => {
-    const t = setup({
-      results: { 'p-1': check('NO_COINCIDE', ['NO_HABILITADA']) },
-    });
+    const t = setup({ results: { 'p-1': NOT_ENABLED } });
 
     const summary = await t.service.recheckDue(() => NOW);
 
@@ -115,10 +126,38 @@ describe('LicenseRecheckService (ENG-245)', () => {
     ]);
   });
 
-  it('test_should_not_change_status_given_flagged_license', async () => {
+  it('test_should_not_flag_again_given_same_result_already_flagged', async () => {
+    // Pendiente o ya revisada: la marca está, no se repite.
     const t = setup({
-      results: { 'p-1': check('NO_COINCIDE', ['NO_HABILITADA']) },
+      results: { 'p-1': NOT_ENABLED },
+      flags: [{ outcome: 'NO_COINCIDE', mismatches: ['NO_HABILITADA'] }],
     });
+
+    const summary = await t.service.recheckDue(() => NOW);
+
+    expect(summary).toMatchObject({ checked: 1, flagged: 0 });
+    expect(flagged(t.prisma)).toHaveLength(0);
+  });
+
+  it('test_should_only_count_flags_after_last_match_given_it_recovered', async () => {
+    const t = setup({ results: { 'p-1': NOT_ENABLED }, matchedAt: ago(14) });
+
+    await t.service.recheckDue(() => NOW);
+
+    expect(t.prisma.auditLog.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: {
+          resource_type: 'professionals',
+          resource_id: 'p-1',
+          action: LICENSE_REVIEW_FLAGGED,
+          created_at: { gt: new Date(ago(14)) },
+        },
+      }),
+    );
+  });
+
+  it('test_should_not_change_status_given_flagged_license', async () => {
+    const t = setup({ results: { 'p-1': NOT_ENABLED } });
 
     await t.service.recheckDue(() => NOW);
 
@@ -135,124 +174,112 @@ describe('LicenseRecheckService (ENG-245)', () => {
     expect(flagged(t.prisma)).toHaveLength(0);
   });
 
-  it('test_should_only_check_validated_with_dni', async () => {
-    const t = setup();
+  it.each(['AUTENTICACION', 'CUOTA'] as const)(
+    'test_should_stop_and_fail_run_given_%s',
+    async (reason) => {
+      const t = setup({
+        due: ['p-1', 'p-2'],
+        results: { 'p-1': { ...check('NO_DISPONIBLE'), reason } },
+      });
 
-    await t.service.recheckDue(() => NOW);
+      await expect(t.service.recheckDue(() => NOW)).rejects.toThrow(reason);
+      expect(t.checks.check).toHaveBeenCalledTimes(1);
+    },
+  );
 
-    expect(t.prisma.professional.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          status: 'VALIDADO',
-          dni: { not: null },
-          profile: { deleted_at: null },
-        },
-      }),
-    );
-  });
-
-  it('test_should_check_never_checked_and_oldest_first_given_weekly_cadence', async () => {
-    const t = setup({
-      professionals: ['reciente', 'vieja', 'nunca'],
-      latest: new Map([
-        ['reciente', check('COINCIDE', [], ago(RECHECK_EVERY_DAYS - 1))],
-        ['vieja', check('COINCIDE', [], ago(RECHECK_EVERY_DAYS + 3))],
-      ]),
-    });
-
-    await t.service.recheckDue(() => NOW);
-
-    expect(t.checks.check.mock.calls.map(([id]) => id)).toEqual([
-      'nunca',
-      'vieja',
-    ]);
-  });
-
-  it('test_should_pause_between_calls_and_cap_batch_given_many_due', async () => {
-    const ids = Array.from({ length: RECHECK_BATCH + 3 }, (_, i) => `p-${i}`);
-    const t = setup({ professionals: ids });
+  it('test_should_continue_given_one_check_throws', async () => {
+    const t = setup({ due: ['p-1', 'p-2'] });
+    t.checks.check.mockRejectedValueOnce(new Error('db'));
 
     const summary = await t.service.recheckDue(() => NOW);
 
-    expect(summary.checked).toBe(RECHECK_BATCH);
-    expect(t.sleep).toHaveBeenCalledTimes(RECHECK_BATCH - 1);
+    expect(summary).toMatchObject({ checked: 1, failed: 1 });
+    expect(t.checks.check).toHaveBeenCalledTimes(2);
+    expect(t.sleep).toHaveBeenCalledTimes(1);
+  });
+
+  it('test_should_fail_run_given_every_check_throws', async () => {
+    const t = setup();
+    t.checks.check.mockRejectedValue(new Error('db'));
+
+    await expect(t.service.recheckDue(() => NOW)).rejects.toThrow('ninguna');
+  });
+
+  it('test_should_pause_between_calls_given_many_due', async () => {
+    const t = setup({ due: ['p-1', 'p-2', 'p-3'] });
+
+    const summary = await t.service.recheckDue(() => NOW);
+
+    expect(summary.checked).toBe(3);
+    expect(t.sleep).toHaveBeenCalledTimes(2);
+  });
+
+  it('test_should_leave_the_rest_given_time_budget_exceeded', async () => {
+    const t = setup({ due: ['p-1', 'p-2', 'p-3'] });
+    let elapsed = 0;
+    t.sleep.mockImplementation(() => {
+      elapsed = RECHECK_BUDGET_MS + 1;
+      return Promise.resolve();
+    });
+
+    const summary = await t.service.recheckDue(
+      () => new Date(NOW.getTime() + elapsed),
+    );
+
+    // La segunda ya estaba en la pausa; la tercera queda para la próxima.
+    expect(summary.checked).toBe(2);
   });
 });
 
 describe('shouldFlag (ENG-245)', () => {
-  it('test_should_flag_mismatch_given_previous_check_matched', () => {
-    expect(shouldFlag(check('NO_FIGURA'), check('COINCIDE'))).toBe(true);
-    expect(
-      shouldFlag(check('NO_COINCIDE', ['JURISDICCION']), check('COINCIDE')),
-    ).toBe(true);
+  const matched = { matched: true, flagged: [] };
+  const never = { matched: false, flagged: [] };
+
+  it('test_should_flag_mismatch_given_it_matched_before', () => {
+    expect(shouldFlag(check('NO_FIGURA'), matched)).toBe(true);
+    expect(shouldFlag(check('NO_COINCIDE', ['JURISDICCION']), matched)).toBe(
+      true,
+    );
   });
 
   it('test_should_not_flag_given_jurisdiction_that_never_reported', () => {
-    // Nunca figuró: no es una baja, es una jurisdicción que no informa.
-    expect(shouldFlag(check('NO_FIGURA'), check('NO_FIGURA'))).toBe(false);
-    expect(shouldFlag(check('NO_FIGURA'), null)).toBe(false);
+    // Nunca coincidió: no es una baja, es una jurisdicción que no informa.
+    expect(shouldFlag(check('NO_FIGURA'), never)).toBe(false);
   });
 
   it('test_should_not_flag_given_match_or_unavailable', () => {
-    expect(shouldFlag(check('COINCIDE'), check('COINCIDE'))).toBe(false);
-    expect(shouldFlag(check('NO_DISPONIBLE'), check('COINCIDE'))).toBe(false);
+    expect(shouldFlag(check('COINCIDE'), matched)).toBe(false);
+    expect(shouldFlag(check('NO_DISPONIBLE'), matched)).toBe(false);
+  });
+
+  it('test_should_not_flag_given_only_unknown_state', () => {
+    expect(
+      shouldFlag(check('NO_COINCIDE', ['ESTADO_DESCONOCIDO']), matched),
+    ).toBe(false);
+    expect(
+      shouldFlag(
+        check('NO_COINCIDE', ['ESTADO_DESCONOCIDO', 'APELLIDO']),
+        matched,
+      ),
+    ).toBe(true);
+  });
+
+  it('test_should_flag_given_result_different_from_flagged', () => {
+    const history = {
+      matched: true,
+      flagged: [check('NO_COINCIDE', ['APELLIDO'])],
+    };
+    expect(shouldFlag(check('NO_FIGURA'), history)).toBe(true);
+    expect(
+      shouldFlag(
+        check('NO_COINCIDE', ['APELLIDO', 'ESTADO_DESCONOCIDO']),
+        history,
+      ),
+    ).toBe(false);
   });
 });
 
-describe('pendingReviews (ENG-245)', () => {
-  const PRO = {
-    profile_id: 'p-1',
-    first_name: 'Ana',
-    last_name: 'García',
-    license_number: 'MP 45120',
-    license_jurisdiction: 'CORDOBA',
-  };
-
-  function withFlag(resolutions: { created_at: Date }[]) {
-    const t = setup();
-    t.prisma.auditLog.findMany
-      .mockResolvedValueOnce([
-        {
-          resource_id: 'p-1',
-          created_at: new Date(ago(2)),
-          metadata: { outcome: 'NO_COINCIDE', mismatches: ['NO_HABILITADA'] },
-        },
-      ])
-      .mockResolvedValueOnce(
-        resolutions.map((r) => ({ resource_id: 'p-1', ...r })),
-      );
-    t.prisma.professional.findMany.mockResolvedValue([PRO]);
-    return t;
-  }
-
-  it('test_should_list_flagged_license_given_no_resolution', async () => {
-    const t = withFlag([]);
-
-    await expect(t.service.pendingReviews()).resolves.toEqual([
-      {
-        id: 'p-1',
-        firstName: 'Ana',
-        lastName: 'García',
-        licenseNumber: 'MP 45120',
-        licenseJurisdiction: 'CORDOBA',
-        flaggedAt: ago(2),
-        check: { outcome: 'NO_COINCIDE', mismatches: ['NO_HABILITADA'] },
-      },
-    ]);
-  });
-
-  it('test_should_hide_flag_given_later_dismissal_or_matching_check', async () => {
-    const t = withFlag([{ created_at: new Date(ago(1)) }]);
-
-    await expect(t.service.pendingReviews()).resolves.toEqual([]);
-  });
-
-  it('test_should_keep_flag_given_resolution_before_it', async () => {
-    const t = withFlag([{ created_at: new Date(ago(5)) }]);
-
-    await expect(t.service.pendingReviews()).resolves.toHaveLength(1);
-  });
-
+describe('dismiss (ENG-245)', () => {
   it('test_should_audit_dismissal_given_admin_reviewed', async () => {
     const t = setup();
 
@@ -267,5 +294,15 @@ describe('pendingReviews (ENG-245)', () => {
         created_at: NOW,
       },
     });
+  });
+
+  it('test_should_return_404_given_unknown_professional', async () => {
+    const t = setup();
+    t.prisma.professional.findUnique.mockResolvedValue(null);
+
+    await expect(t.service.dismiss('nadie', 'admin-1', NOW)).rejects.toThrow(
+      NotFoundException,
+    );
+    expect(t.prisma.auditLog.create).not.toHaveBeenCalled();
   });
 });
