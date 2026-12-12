@@ -72,6 +72,10 @@ const RETRYABLE_BY_PROFESSIONAL: ReadonlySet<string> =
 const NOT_FOUND = 'No encontramos esa consulta entre las tuyas.';
 const ALREADY_REVIEWED =
   'Este resumen ya no está pendiente de revisión. Actualizá la pantalla.';
+const ENTRY_ALREADY_EXISTS =
+  'Esta consulta ya tiene una evolución en la historia clínica. Descartá el resumen.';
+const NOTHING_TO_RETRY =
+  'El audio de esta consulta ya se borró (se guarda hasta 72 h). Escribí la evolución a mano.';
 
 const SUMMARY_SELECT = {
   id: true,
@@ -128,7 +132,7 @@ export class AiSummariesService {
         : emptyView(consultationId);
     }
 
-    const view = baseView(consultationId, summary);
+    const view = baseView(consultationId, summary, hasAudio);
     if (view.state !== 'LISTO') return view;
 
     const openValue = await this.cipher.openerFor(patientId);
@@ -181,6 +185,14 @@ export class AiSummariesService {
     ) {
       throw new ConflictException(ALREADY_REVIEWED);
     }
+    // Si el profesional ya cargó la evolución a mano, aceptar el resumen
+    // dejaría dos entradas de la misma consulta en una tabla append-only.
+    const existingEntry = await this.prisma.clinicalRecordEntry.findFirst({
+      where: { consultation_id: consultationId },
+      select: { id: true },
+    });
+    if (existingEntry) throw new ConflictException(ENTRY_ALREADY_EXISTS);
+
     const openValue = await this.cipher.openerFor(patientId);
     const proposed = parseSummaryDraft(
       openValue(summaryContentAt(summary.id), summary.summary_content),
@@ -324,7 +336,10 @@ export class AiSummariesService {
     consultationId: string,
     now: Date = new Date(),
   ): Promise<AiSummaryView> {
-    const { summary } = await this.read(professionalId, consultationId);
+    const { summary, hasAudio } = await this.read(
+      professionalId,
+      consultationId,
+    );
     if (
       !summary ||
       summary.pipeline_status !== 'ERROR' ||
@@ -338,6 +353,9 @@ export class AiSummariesService {
       throw new ConflictException(
         'Este resumen no se puede volver a generar. Escribí la evolución a mano.',
       );
+    }
+    if (!hasPipelineInput(summary, hasAudio)) {
+      throw new ConflictException(NOTHING_TO_RETRY);
     }
 
     const queued = await this.prisma.consultationSummary.updateMany({
@@ -406,7 +424,20 @@ function emptyView(consultationId: string): AiSummaryView {
   };
 }
 
-function baseView(consultationId: string, summary: SummaryRow): AiSummaryView {
+/**
+ * Si al pipeline le queda de dónde partir: la transcripción (los reintentos no
+ * la repiten) o el audio. La purga borra el audio a las 72 h aunque el resumen
+ * haya fallado (ADR-020, punto 7), y la transcripción a los 30 días.
+ */
+function hasPipelineInput(summary: SummaryRow, hasAudio: boolean): boolean {
+  return summary.transcript !== null || hasAudio;
+}
+
+function baseView(
+  consultationId: string,
+  summary: SummaryRow,
+  hasAudio: boolean,
+): AiSummaryView {
   const view: AiSummaryView = {
     ...emptyView(consultationId),
     generatedAt: summary.generated_at?.toISOString() ?? null,
@@ -423,7 +454,9 @@ function baseView(consultationId: string, summary: SummaryRow): AiSummaryView {
       ...view,
       state: 'ERROR',
       errorCode: code,
-      canRetry: RETRYABLE_BY_PROFESSIONAL.has(code),
+      canRetry:
+        RETRYABLE_BY_PROFESSIONAL.has(code) &&
+        hasPipelineInput(summary, hasAudio),
     };
   }
   return { ...view, state: 'EN_CURSO' };
