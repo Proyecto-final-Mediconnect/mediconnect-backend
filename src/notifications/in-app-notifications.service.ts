@@ -2,6 +2,8 @@ import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { toLocalDateTime } from '../common/time/argentina-time';
+import { calendarAttachment } from './appointment-calendar';
 import { renderNoticeEmail } from './appointment-emails';
 import { EmailService } from './email.service';
 import {
@@ -223,6 +225,59 @@ export class InAppNotificationsService {
       now,
       options,
     );
+    if (type === 'TURNO_REPROGRAMADO') {
+      await this.mailPatientNewTime(appointmentId, appointment);
+    }
+  }
+
+  /** El turno como evento, visto desde quien recibe el mail (ENG-193). */
+  private calendarFor(
+    appointmentId: string,
+    appointment: ProfessionalNoticeAppointment,
+    reader: 'patient' | 'professional',
+  ) {
+    const other =
+      reader === 'patient' ? appointment.professional : appointment.patient;
+    return calendarAttachment({
+      appointmentId,
+      counterpart: `${other.first_name} ${other.last_name}`.trim(),
+      scheduledAt: appointment.scheduled_at,
+      durationMinutes: appointment.duration_minutes,
+      url: this.webUrl(`/turnos/${appointmentId}`),
+      createdAt: appointment.created_at,
+      updatedAt: appointment.updated_at,
+    });
+  }
+
+  /**
+   * El paciente tiene el evento viejo en su calendario (llegó con la
+   * confirmación): se le manda el `.ics` nuevo para que lo mueva. Nunca tira.
+   */
+  private async mailPatientNewTime(
+    appointmentId: string,
+    appointment: ProfessionalNoticeAppointment,
+  ): Promise<void> {
+    if (!this.email.isConfigured()) return;
+    const { date, startTime } = toLocalDateTime(appointment.scheduled_at);
+    const [year, month, day] = date.split('-');
+    try {
+      await this.email.send({
+        to: appointment.patient.profile.email,
+        ...renderNoticeEmail({
+          greeting: `Hola ${appointment.patient.first_name}:`,
+          title: 'Reprogramaste tu turno',
+          body: `Tu turno quedó para el ${day}/${month}/${year} a las ${startTime} (hora de Argentina). Abrí el adjunto para actualizar tu calendario.`,
+          url: this.webUrl(`/turnos/${appointmentId}`),
+          label: 'Ver el turno',
+        }),
+        attachments: [this.calendarFor(appointmentId, appointment, 'patient')],
+        idempotencyKey: `${appointmentId}:REPROGRAMADO_PACIENTE:${appointment.scheduled_at.getTime()}`,
+      });
+    } catch (err) {
+      this.logger.error(
+        `No se pudo mandar el calendario del turno ${appointmentId}: ${String(err)}`,
+      );
+    }
   }
 
   private async inAppToProfessional(
@@ -310,6 +365,11 @@ export class InAppNotificationsService {
           body,
           url: this.webUrl(`/turnos/${appointmentId}`),
           label: 'Ver el turno',
+        }),
+        ...(type === 'TURNO_REPROGRAMADO' && {
+          attachments: [
+            this.calendarFor(appointmentId, appointment, 'professional'),
+          ],
         }),
         idempotencyKey: `${appointmentId}:${type}:${event}`,
       });
@@ -616,12 +676,25 @@ function payloadString(payload: unknown, key: string): string | null {
 }
 
 const PROFESSIONAL_NOTICE_SELECT = {
+  patient_id: true,
   professional_id: true,
   scheduled_at: true,
   duration_minutes: true,
-  patient: { select: { first_name: true, last_name: true } },
+  created_at: true,
+  updated_at: true,
+  patient: {
+    select: {
+      first_name: true,
+      last_name: true,
+      profile: { select: { email: true } },
+    },
+  },
   professional: {
-    select: { first_name: true, profile: { select: { email: true } } },
+    select: {
+      first_name: true,
+      last_name: true,
+      profile: { select: { email: true } },
+    },
   },
 } as const;
 

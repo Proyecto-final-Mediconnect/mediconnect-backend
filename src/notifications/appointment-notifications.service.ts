@@ -7,6 +7,11 @@ import {
   renderAppointmentEmail,
   type AppointmentEmailKind,
 } from './appointment-emails';
+import {
+  calendarAttachment,
+  googleCalendarUrl,
+  type CalendarEvent,
+} from './appointment-calendar';
 import { EmailDeliveryError, EmailService } from './email.service';
 import { APPOINTMENTS_CHANNEL_ID } from './patient-notices';
 import { PushService } from './push.service';
@@ -37,6 +42,7 @@ const APPOINTMENT_SELECT = {
   scheduled_at: true,
   duration_minutes: true,
   created_at: true,
+  updated_at: true,
   patient: {
     select: { first_name: true, profile: { select: { email: true } } },
   },
@@ -49,6 +55,7 @@ interface DueAppointment {
   scheduled_at: Date;
   duration_minutes: number;
   created_at: Date;
+  updated_at: Date;
   patient: { first_name: string; profile: { email: string } };
   professional: { first_name: string; last_name: string };
 }
@@ -406,19 +413,34 @@ export class AppointmentNotificationsService {
       throw err;
     }
 
+    const professionalName = `${appointment.professional.first_name} ${appointment.professional.last_name}`;
+    const calendar: CalendarEvent | null =
+      kind === 'TURNO_RESERVADO'
+        ? {
+            appointmentId: appointment.id,
+            counterpart: professionalName,
+            scheduledAt: appointment.scheduled_at,
+            durationMinutes: appointment.duration_minutes,
+            url: this.webUrl(`/turnos/${appointment.id}`),
+            createdAt: appointment.created_at,
+            updatedAt: appointment.updated_at,
+          }
+        : null;
     const rendered = renderAppointmentEmail(kind, {
       patientFirstName: appointment.patient.first_name,
-      professionalName: `${appointment.professional.first_name} ${appointment.professional.last_name}`,
+      professionalName,
       scheduledAt: appointment.scheduled_at,
       durationMinutes: appointment.duration_minutes,
       myAppointmentsUrl: this.myAppointmentsUrl(),
       appointmentUrl: this.webUrl(`/turnos/${appointment.id}`),
+      googleCalendarUrl: calendar ? googleCalendarUrl(calendar) : undefined,
     });
 
     try {
       await this.email.send({
         to: appointment.patient.profile.email,
         ...rendered,
+        ...(calendar && { attachments: [calendarAttachment(calendar)] }),
         idempotencyKey: `${appointment.id}:${kind}`,
       });
       await this.prisma.notification.update({
