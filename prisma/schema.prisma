@@ -851,10 +851,26 @@ model PushToken {
   token      String   @unique
   platform   String?
   created_at DateTime @default(now()) @db.Timestamptz(6)
+  /// ENG-249: último registro del token. Un receipt `DeviceNotRegistered` de
+  /// un push anterior a esta fecha no lo borra.
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
 
   user Profile @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@map("push_tokens")
+}
+
+/// ENG-249: ticket de Expo Push `ok` cuyo receipt todavía no se consultó. Lo
+/// lee el job `check-push-receipts`: un `DeviceNotRegistered` en el receipt
+/// borra el token de `push_tokens`. Se borra al resolverse o a las 24 h.
+model PushReceiptPending {
+  ticket_id  String   @id
+  token      String
+  /// Cuándo salió el push (lo pone el backend al enviarlo).
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([created_at])
+  @@map("push_receipts_pending")
 }
 
 // ===========================================================================

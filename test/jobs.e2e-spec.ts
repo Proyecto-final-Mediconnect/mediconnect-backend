@@ -118,6 +118,13 @@ describe('Jobs internos (e2e)', () => {
     expect(res.body).toEqual({ completed: 0, noShow: 0 });
   });
 
+  it('test_should_reject_job_given_missing_jobs_secret (ENG-249)', async () => {
+    await levantar(SECRET);
+    await request(app.getHttpServer())
+      .post('/internal/jobs/check-push-receipts')
+      .expect(401);
+  });
+
   it('ENG-254: la conciliación con MercadoPago también exige el secreto', async () => {
     await levantar(SECRET);
     await request(app.getHttpServer())
