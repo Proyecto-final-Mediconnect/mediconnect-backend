@@ -5,30 +5,85 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 2.0.0 - 2026-12-11
+## 2.0.0 - 2026-12-12
 
-### Security
-- Prevent privilege escalation at signup: `handle_new_user` now clamps the role
-  from client-controlled `raw_user_meta_data` to non-privileged roles
-  (PACIENTE / PROFESIONAL); MODERADOR can only be assigned by service_role (ENG-37)
-- FORCE ROW LEVEL SECURITY on profiles/patients/professionals as defense in depth,
-  mirrored in the Supabase migrations (ENG-37)
-- Rate limit `POST /auth/refresh` to 5 requests/minute per IP
-  (`@nestjs/throttler`), as a stopgap while Supabase's refresh-token
-  reuse-detection is confirmed non-functional on this project (see
-  `docs/security/refresh-token-reuse-risk-plan.md`)
-- Enable `trust proxy` so `ThrottlerGuard` keys the rate limit on the real
-  client IP behind a reverse proxy, instead of collapsing every user onto the
-  proxy IP (which would neutralize the per-IP limit and self-DoS the app)
-- `POST /auth/refresh` now maps Supabase infra failures (network / 5xx) to 503
-  without clearing the session cookies, so a transient Supabase outage no longer
-  logs the user out; only a genuinely invalid/reused token (400) clears cookies
-- `RequestLoggerMiddleware` logs the request path without its query string, so a
-  future secret-in-query route (e.g. an OAuth `?code=`) can't leak into logs
-- Strip a trailing slash from `SUPABASE_URL` when building the JWKS issuer, so a
-  `https://…/` value doesn't produce a `//auth/v1` issuer that fails JWT checks
+Covers everything merged since 1.0.0, including what was cut in the
+`release/1.2.0` branch, which never got a section of its own.
 
 ### Added
+
+#### Accounts, profiles and catalog
+- Patient profile, professional public profile with photo, education and
+  specialties taken from the catalog; license ID number and jurisdiction at
+  signup (ENG-47, ENG-48, ENG-243, ENG-252)
+- Password recovery, optional TOTP two-factor authentication, and recording of
+  terms and consent acceptance (ENG-88, ENG-140, ENG-142)
+- Public professional catalog with search and filters, and public profile
+  (ENG-49, ENG-50)
+
+#### Appointments
+- Weekly schedule, availability, booking up to two months ahead, cancellation
+  and rescheduling under the professional's cancellation policy, with platform
+  limits (ENG-53 to ENG-55, ENG-66, ENG-67, ENG-203, ENG-205)
+- Cancellation by the professional with full refund, blocking time that already
+  has bookings, no-show and technical failure handling, and closing the
+  appointment (ENG-189, ENG-204, ENG-206, ENG-237)
+- Unpaid bookings are released after 15 minutes (ENG-101)
+- Add to calendar: `.ics` download and attachment in the confirmation email
+  (ENG-193)
+
+#### Payments
+- MercadoPago Checkout Pro, automatic and retried refunds, duplicate payment
+  refunds and payment receipt (ENG-63, ENG-65, ENG-144, ENG-199)
+- Platform commission, professional debts, MercadoPago account linking and
+  payouts reports (ENG-209, ENG-210, ENG-212, ENG-213, ENG-251, ENG-256,
+  ENG-258)
+- Split payments, behind `PAYMENTS_SPLIT_ENABLED` (off by default) with a pilot
+  list in `PAYMENTS_SPLIT_PILOT_PROFESSIONALS` (ENG-210)
+- Daily reconciliation against MercadoPago and notices about the linked account
+  and the split activation (ENG-254, ENG-255, ENG-257, ENG-259)
+
+#### Video consultation
+- Daily private rooms for paid appointments, a camera and microphone test room,
+  and the patient's vital data during the call (ENG-51, ENG-56, ENG-147,
+  ENG-188, ENG-191)
+
+#### Clinical record
+- Append-only entries chained by hash, corrections, patient-provided documents,
+  IPS health summary, access history and PDF download log (ENG-57 to ENG-60,
+  ENG-100, ENG-164, ENG-165, ENG-231, ENG-246)
+- Weekly integrity check of the hash chain with an external anchor (ENG-85,
+  ENG-123)
+
+#### MediPass
+- Rotating code, emergency view and printable card, consent over what a viewer
+  sees, open access revocation, access history and notice to the patient
+  (ENG-72 to ENG-76, ENG-103, ENG-104, ENG-134, ENG-149, ENG-176, ENG-177)
+
+#### Chat, notifications and reviews
+- Patient-professional chat over Supabase Realtime with attachments, typing and
+  read receipts (ENG-70, ENG-102, ENG-184)
+- In-app notifications, push for new messages, and appointment emails. Emails
+  are only sent when `RESEND_API_KEY` and `EMAIL_FROM` are configured (ENG-68,
+  ENG-69, ENG-71, ENG-208)
+- Reviews, published on creation, with professional replies and an offensive
+  language filter (ENG-80 to ENG-82, ENG-106, ENG-107, ENG-190)
+
+#### Reports and administration
+- Patient and professional reports with CSV and Excel export (ENG-194,
+  ENG-196 to ENG-198)
+- Administrator role: license validation, professional suspension, platform
+  metrics and revenue (ENG-192, ENG-195, ENG-240, ENG-241, ENG-251)
+
+#### Platform
+- Scheduled jobs (pg_cron, with GitHub Actions as backup) with a run log, and
+  `/health` checks the database (ENG-228)
+- Sentry error monitoring and business rules served to web and mobile
+  (ENG-97, ENG-229)
+- Text pseudonymization module for future AI features; no endpoint uses it yet
+  (ENG-215)
+
+#### Authentication foundations
 - `POST /auth/mobile/login` and `POST /auth/mobile/refresh` for the mobile app
   (ENG-114): same `AuthService` flow as the web routes, but the tokens travel in
   the body (so the app can keep them in `expo-secure-store` and send them as
@@ -68,6 +123,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   expired or reused refresh tokens clear the session cookies and respond
   401; a Supabase rate limit responds 503 without touching the cookies
   (ENG-92)
+
+### Changed
+- Production does not boot when critical configuration is missing (ENG-230)
+- Session cookies use `SameSite=None` in production so the session survives
+  across the web and API origins
+
+### Security
+- Prevent privilege escalation at signup: `handle_new_user` now clamps the role
+  from client-controlled `raw_user_meta_data` to non-privileged roles
+  (PACIENTE / PROFESIONAL); MODERADOR can only be assigned by service_role (ENG-37)
+- FORCE ROW LEVEL SECURITY on profiles/patients/professionals, mirrored in the
+  Supabase migrations. It does not protect the backend's own queries, because
+  the backend connects with a role that bypasses RLS: authorization is enforced
+  in application code (ENG-37)
+- SQL script for a least-privilege runtime role that owns no tables and cannot
+  alter or delete the append-only logs. It still has `BYPASSRLS` and has to be
+  applied by hand (ENG-138)
+- New clinical record entries, patient documents and chat attachments are
+  encrypted with a per-patient key when `DATA_ENCRYPTION_KEYS` is set. Data
+  stored before that stays unencrypted (ENG-216)
+- Append-only audit and MediPass access logs with server-side timestamps
+  (ENG-87, ENG-145)
+- Personal data rights under Argentine Law 25,326: access/export, preferences
+  and account deletion (ENG-86)
+- Helmet headers, dependency audit and secret scanning in CI, rejection of PDFs
+  with active content and audit of file downloads (ENG-166, ENG-217)
+- Global rate limit of 60 requests/minute, stricter on login, refresh and other
+  sensitive routes, keyed on the real client IP (`CF-Connecting-IP`)
+  (ENG-44, ENG-84)
+- Rate limit `POST /auth/refresh` to 5 requests/minute per IP, as a stopgap
+  while Supabase's refresh-token reuse-detection is confirmed non-functional on
+  this project (see `docs/security/refresh-token-reuse-risk-plan.md`)
+- `POST /auth/refresh` now maps Supabase infra failures (network / 5xx) to 503
+  without clearing the session cookies, so a transient Supabase outage no longer
+  logs the user out; only a genuinely invalid/reused token (400) clears cookies
+- `RequestLoggerMiddleware` logs the request path without its query string, so a
+  future secret-in-query route (e.g. an OAuth `?code=`) can't leak into logs
+- Strip a trailing slash from `SUPABASE_URL` when building the JWKS issuer, so a
+  `https://…/` value doesn't produce a `//auth/v1` issuer that fails JWT checks
 
 ## 1.0.0 - 2026-07-06
 
