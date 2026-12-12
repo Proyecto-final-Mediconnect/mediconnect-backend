@@ -45,6 +45,11 @@ function passwordResetRedirectUrl(): string {
   return `${webOrigin()}/restablecer-contrasena`;
 }
 
+/** "Clínica médica" y "clinica medica" son la misma especialidad (ENG-252). */
+function normalizeName(texto: string): string {
+  return texto.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+}
+
 /** Adónde vuelve el link del mail de verificación del registro: al ingreso de
  *  la web. Sin esto Supabase usa la "Site URL" del proyecto, y si quedó en
  *  localhost el link verifica la cuenta pero termina en una página que no
@@ -125,6 +130,63 @@ export class AuthService {
     }
   }
 
+  /**
+   * La especialidad del catálogo que eligió el profesional (ENG-252).
+   *
+   * Con `specialtyId` (la web actual) tiene que existir: si no, 400 **antes**
+   * del `signUp`, igual que la aceptación legal, para no dejar una cuenta
+   * creada. Con el texto de la web anterior se busca por nombre ignorando
+   * mayúsculas y acentos; si no coincide con ninguna, el registro sigue como
+   * antes y el profesional la elige después desde su perfil.
+   */
+  private async resolveSpecialty(
+    dto: RegisterProfessionalDto,
+  ): Promise<{ id: string; name: string } | null> {
+    if (dto.specialtyId) {
+      const specialty = await this.prisma.specialty.findUnique({
+        where: { id: dto.specialtyId },
+        select: { id: true, name: true },
+      });
+      if (!specialty) {
+        throw new BadRequestException('Elegí una especialidad del listado');
+      }
+      return specialty;
+    }
+    if (!dto.specialty) return null;
+    const buscada = normalizeName(dto.specialty);
+    const catalogo = await this.prisma.specialty.findMany({
+      select: { id: true, name: true },
+    });
+    return catalogo.find((s) => normalizeName(s.name) === buscada) ?? null;
+  }
+
+  /**
+   * Vincula la especialidad al profesional recién creado. La fila de
+   * `professionals` ya existe: la crea el trigger dentro del mismo `signUp`.
+   *
+   * Igual que la aceptación legal, un fallo acá no falla el registro: la cuenta
+   * ya está creada y el profesional puede elegirla desde su perfil. Va a Sentry
+   * para notar si pasa seguido.
+   */
+  private async linkSpecialty(
+    professionalId: string,
+    specialtyId: string,
+  ): Promise<void> {
+    try {
+      await this.prisma.professionalSpecialty.createMany({
+        data: [{ professional_id: professionalId, specialty_id: specialtyId }],
+        skipDuplicates: true,
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo vincular la especialidad de ${professionalId}: ${String(error)}`,
+      );
+      Sentry.captureException(error, {
+        tags: { feature: 'eng252', operation: 'link_specialty' },
+      });
+    }
+  }
+
   /** Traduce un error de Supabase Auth (signUp/signIn) a una excepción HTTP con
    *  mensaje amigable, sin filtrar detalles crudos como "fetch failed". */
   private throwAuthError(error: { status?: number; message: string }): never {
@@ -183,6 +245,7 @@ export class AuthService {
     context: LegalAcceptanceContext,
   ): Promise<{ message: string }> {
     this.requireLegalAcceptance(dto.acceptedLegalVersion);
+    const specialty = await this.resolveSpecialty(dto);
 
     // Los datos profesionales viajan en raw_user_meta_data (options.data). El
     // trigger on_auth_user_created los consume para crear el perfil con
@@ -197,7 +260,7 @@ export class AuthService {
           role: 'PROFESIONAL',
           first_name: dto.firstName,
           last_name: dto.lastName,
-          specialty: dto.specialty,
+          specialty: specialty?.name ?? dto.specialty,
           license_number: dto.licenseNumber,
           dni: dto.dni,
           license_jurisdiction: dto.licenseJurisdiction,
@@ -221,6 +284,10 @@ export class AuthService {
     // prueba del consentimiento.
     if (data.user && dto.acceptedLegalVersion) {
       await this.recordLegalAcceptance(data.user.id, context);
+    }
+
+    if (data.user && specialty) {
+      await this.linkSpecialty(data.user.id, specialty.id);
     }
 
     return { message: GENERIC_REGISTER_MESSAGE };

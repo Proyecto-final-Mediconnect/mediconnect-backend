@@ -115,6 +115,30 @@ describe('RegisterProfessionalDto', () => {
     );
   });
 
+  describe('especialidad del catálogo (ENG-252)', () => {
+    const conId = {
+      ...valid,
+      specialty: undefined,
+      specialtyId: '11111111-1111-4111-8111-111111111111',
+    };
+
+    it('acepta solo el specialtyId, sin el texto', async () => {
+      expect(await invalidProps(conId)).toHaveLength(0);
+    });
+
+    it('rechaza un specialtyId que no es un UUID', async () => {
+      expect(
+        await invalidProps({ ...conId, specialtyId: 'cardiologia' }),
+      ).toContain('specialtyId');
+    });
+
+    it('pide la especialidad si no viene ni el id ni el texto', async () => {
+      const { specialty, ...sinEspecialidad } = valid;
+      void specialty;
+      expect(await invalidProps(sinEspecialidad)).toContain('specialty');
+    });
+  });
+
   it('rechaza matrícula con formato inválido', async () => {
     expect(await invalidProps({ ...valid, licenseNumber: 'ab' })).toContain(
       'licenseNumber',

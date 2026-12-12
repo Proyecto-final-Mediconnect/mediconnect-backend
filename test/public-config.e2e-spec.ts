@@ -49,10 +49,10 @@ describe('GET /config (e2e)', () => {
     await app.close();
   });
 
-  it('responde sin sesión, cacheable, con las constantes del backend', async () => {
+  it('responde sin sesión, revalidable, con las constantes del backend', async () => {
     const res = await request(app.getHttpServer()).get('/config').expect(200);
 
-    expect(res.headers['cache-control']).toBe('public, max-age=300');
+    expect(res.headers['cache-control']).toBe('public, no-cache');
     expect(res.body).toEqual({
       currency: 'ARS',
       legalVersion: LEGAL_VERSION,

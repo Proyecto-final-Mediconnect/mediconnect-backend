@@ -35,6 +35,10 @@ import { DecideLicenseDto } from './dto/decide-license.dto';
 import { LicenseQueueQueryDto } from './dto/license-queue-query.dto';
 import { ListProfessionalsAdminQueryDto } from './dto/list-professionals-query.dto';
 import {
+  PlatformSettingsService,
+  type PlatformSettingsView,
+} from './platform-settings.service';
+import {
   PlatformStatsService,
   type PlatformStats,
 } from './platform-stats.service';
@@ -48,6 +52,7 @@ import {
   type ReconciliationIssueView,
 } from '../payments/payment-reconciliation.service';
 import { SettleDebtDto } from './dto/settle-debt.dto';
+import { UpdatePlatformSettingsDto } from './dto/update-platform-settings.dto';
 
 /**
  * Administración de la plataforma (ENG-220): todo lo de `/admin` es solo para
@@ -65,6 +70,7 @@ export class AdminController {
     private readonly debts: ProfessionalDebtsService,
     private readonly earnings: AdminEarningsService,
     private readonly reconciliation: PaymentReconciliationService,
+    private readonly settings: PlatformSettingsService,
   ) {}
 
   /**
@@ -216,5 +222,27 @@ export class AdminController {
     @Body() dto: SettleDebtDto,
   ) {
     return this.debts.settleManually(requireAuth(req).userId, id, dto.note);
+  }
+
+  /**
+   * `GET /admin/settings` (ENG-258): la comisión y las reglas de deuda vigentes.
+   */
+  @Get('settings')
+  platformSettings(): Promise<PlatformSettingsView> {
+    return this.settings.get();
+  }
+
+  /**
+   * `PATCH /admin/settings` (ENG-258): las cambia y lo deja en la auditoría.
+   * Las comisiones rigen para las reservas nuevas y el plazo de baja, para las
+   * deudas nuevas; el tope de recupero se aplica de inmediato, también a las
+   * deudas abiertas.
+   */
+  @Patch('settings')
+  updatePlatformSettings(
+    @Req() req: Request,
+    @Body() dto: UpdatePlatformSettingsDto,
+  ): Promise<PlatformSettingsView> {
+    return this.settings.update(requireAuth(req).userId, dto);
   }
 }
