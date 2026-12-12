@@ -355,6 +355,7 @@ describe('InAppNotificationsService', () => {
             type: 'PAGO_CONFIRMADO',
             appointmentId: APPOINTMENT_ID,
             conversationId: null,
+            professionalId: null,
             createdAt: NOW.toISOString(),
             readAt: null,
             title: 'Turno nuevo con Julián Pérez',
@@ -382,6 +383,30 @@ describe('InAppNotificationsService', () => {
         conversationId: CONVERSATION_ID,
         appointmentId: null,
         body: 'Julián Pérez te escribió.',
+      });
+    });
+
+    it('el aviso de cuenta de MercadoPago al admin trae el profesional (ENG-259)', async () => {
+      prisma.notification.findMany.mockResolvedValue([
+        {
+          id: 'n-3',
+          type: 'CUENTA_MERCADOPAGO_ADMIN',
+          payload: {
+            status: 'REVOCADA',
+            professionalId: 'pro-1',
+            professional: 'Ana García',
+          },
+          appointment_id: null,
+          created_at: NOW,
+          read_at: null,
+        },
+      ]);
+
+      const { notifications } = await service.listMine(USER_ID);
+
+      expect(notifications[0]).toMatchObject({
+        professionalId: 'pro-1',
+        title: 'La cuenta de MercadoPago de Ana García se desvinculó',
       });
     });
   });

@@ -24,6 +24,59 @@ export function paymentAccountNoticeText(
       };
 }
 
+/**
+ * El aviso de ENG-259 al administrador: la cuenta de MercadoPago de un
+ * profesional quedó revocada o con error. Solo `REVOCADA` lo saca del
+ * catálogo: con `ERROR` sigue publicado.
+ */
+export function adminPaymentAccountNoticeText(
+  status: PaymentAccountProblem,
+  professional?: string,
+): InAppNotificationText {
+  const quien = professional ?? 'un profesional';
+  return status === 'REVOCADA'
+    ? {
+        title: `La cuenta de MercadoPago de ${quien} se desvinculó`,
+        body: 'Con el split activo no puede cobrar y sale del catálogo hasta que la vuelva a vincular. Los reembolsos de sus turnos se hacen a mano.',
+      }
+    : {
+        title: `La cuenta de MercadoPago de ${quien} tiene un error`,
+        body: 'No pudimos renovar el acceso a su cuenta varias veces seguidas. Por ahora sigue en el catálogo; si no se resuelve, va a tener que volver a vincularla.',
+      };
+}
+
+/** Cuántos nombres lista el resumen al administrador antes de "y N más". */
+const ADMIN_SUMMARY_MAX_NAMES = 3;
+
+/**
+ * ENG-259: el resumen al administrador cuando en la misma corrida fallaron
+ * varias cuentas (un solo aviso, no uno por cuenta).
+ */
+export function adminPaymentAccountSummaryText(
+  accounts: readonly { status: PaymentAccountProblem; professional?: string }[],
+): InAppNotificationText {
+  const names = accounts.map((a) => a.professional ?? 'un profesional');
+  const shown = names.slice(0, ADMIN_SUMMARY_MAX_NAMES).join(', ');
+  const rest = names.length - ADMIN_SUMMARY_MAX_NAMES;
+  const revoked = accounts.filter((a) => a.status === 'REVOCADA').length;
+  const failed = accounts.length - revoked;
+  const parts = [
+    `${shown}${rest > 0 ? ` y ${rest} más` : ''}.`,
+    revoked > 0
+      ? `${revoked === 1 ? '1 se desvinculó' : `${revoked} se desvincularon`}: con el split activo no cobran y salen del catálogo hasta que las vuelvan a vincular; los reembolsos de sus turnos se hacen a mano.`
+      : '',
+    failed > 0
+      ? failed === 1
+        ? '1 tiene un error al renovar el acceso: por ahora sigue en el catálogo.'
+        : `${failed} tienen un error al renovar el acceso: por ahora siguen en el catálogo.`
+      : '',
+  ];
+  return {
+    title: `${accounts.length} cuentas de MercadoPago de profesionales dejaron de funcionar`,
+    body: parts.filter(Boolean).join(' '),
+  };
+}
+
 /** Lo que se le muestra al usuario de un aviso in-app. */
 export interface InAppNotificationText {
   title: string;
@@ -153,6 +206,23 @@ export function renderInAppNotification(
         body: `Hay que devolverle ${amount ?? 'el reembolso'} a ${quien}${turno ? ` (turno ${turno})` : ''}.${motivo ? ` ${motivo}` : ''}`,
       };
     }
+    case 'CUENTA_MERCADOPAGO_ADMIN': {
+      // ENG-259: al administrador. Varias cuentas en la misma corrida: resumen.
+      const accounts = Array.isArray(p.accounts)
+        ? p.accounts.map((a) => {
+            const account = asRecord(a);
+            return {
+              status: problemOf(account.status),
+              professional: text(account.professional),
+            };
+          })
+        : [];
+      if (accounts.length > 1) return adminPaymentAccountSummaryText(accounts);
+      return adminPaymentAccountNoticeText(
+        accounts[0]?.status ?? problemOf(p.status),
+        accounts[0]?.professional ?? professional,
+      );
+    }
     case 'TURNO_RESERVADO':
       return { title: 'Turno reservado', body: 'Tenés un turno reservado.' };
     case 'RECORDATORIO_24H': {
@@ -275,6 +345,10 @@ function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+function problemOf(value: unknown): PaymentAccountProblem {
+  return value === 'REVOCADA' ? 'REVOCADA' : 'ERROR';
 }
 
 function text(value: unknown): string | undefined {

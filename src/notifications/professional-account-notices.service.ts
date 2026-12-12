@@ -9,6 +9,12 @@ import {
   type PaymentAccountProblem,
 } from './in-app-notification-text';
 
+/** ENG-259: una cuenta que cambió a revocada o con error en la corrida. */
+export interface AdminPaymentAccountProblem {
+  professionalId: string;
+  status: PaymentAccountProblem;
+}
+
 /** `7 de enero de 2027`, en hora de Argentina. */
 const LONG_DATE = new Intl.DateTimeFormat('es-AR', {
   day: 'numeric',
@@ -118,6 +124,59 @@ export class ProfessionalAccountNoticesService {
     } catch (error) {
       this.logger.warn(
         `No se pudo marcar como leído el aviso de la cuenta de MercadoPago de ${professionalId}: ${String(error)}`,
+      );
+    }
+  }
+
+  /**
+   * Avisa a los administradores (activos) que las cuentas de MercadoPago de
+   * uno o más profesionales quedaron revocadas o con error (ENG-259): **un solo
+   * aviso por administrador** por corrida del job, aunque fallen varias cuentas.
+   * Con una sola cuenta el aviso lleva al detalle del profesional; con varias,
+   * es un resumen. Mismo disparo que `paymentAccountProblem`: solo cuando el
+   * estado cambia. **Nunca tira.**
+   */
+  async notifyAdminsPaymentAccountProblems(
+    problems: readonly AdminPaymentAccountProblem[],
+    now: Date = new Date(),
+  ): Promise<void> {
+    if (problems.length === 0) return;
+    try {
+      const admins = await this.prisma.profile.findMany({
+        where: { role: 'ADMINISTRADOR', deleted_at: null },
+        select: { id: true },
+      });
+      if (admins.length === 0) return;
+      const professionals = await this.prisma.professional.findMany({
+        where: { profile_id: { in: problems.map((p) => p.professionalId) } },
+        select: { profile_id: true, first_name: true, last_name: true },
+      });
+      const names = new Map(
+        professionals.map((p) => [
+          p.profile_id,
+          `${p.first_name} ${p.last_name}`.trim(),
+        ]),
+      );
+      const accounts = problems.map((p) => ({
+        status: p.status,
+        professionalId: p.professionalId,
+        professional: names.get(p.professionalId),
+      }));
+      const payload =
+        accounts.length === 1 ? accounts[0] : { accounts: accounts };
+      // Sin `appointment_id`: cada administrador necesita su propio aviso.
+      await this.prisma.notification.createMany({
+        data: admins.map((admin) => ({
+          user_id: admin.id,
+          type: 'CUENTA_MERCADOPAGO_ADMIN' as const,
+          channel: 'IN_APP' as const,
+          payload,
+          sent_at: now,
+        })),
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo avisar a los administradores de ${problems.length} cuenta(s) de MercadoPago: ${String(error)}`,
       );
     }
   }

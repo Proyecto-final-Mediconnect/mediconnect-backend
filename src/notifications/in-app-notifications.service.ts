@@ -47,6 +47,8 @@ export interface InAppNotificationView extends InAppNotificationText {
   appointmentId: string | null;
   /** Conversación de un aviso `NUEVO_MENSAJE` (ENG-70), para que la campanita lleve al chat. */
   conversationId: string | null;
+  /** Profesional de un aviso `CUENTA_MERCADOPAGO_ADMIN` (ENG-259), para ir a su detalle. */
+  professionalId: string | null;
   createdAt: string;
   readAt: string | null;
 }
@@ -567,7 +569,8 @@ export class InAppNotificationsService {
         id: row.id,
         type: row.type,
         appointmentId: row.appointment_id,
-        conversationId: conversationIdOf(row.payload),
+        conversationId: payloadString(row.payload, 'conversationId'),
+        professionalId: payloadString(row.payload, 'professionalId'),
         createdAt: row.created_at.toISOString(),
         readAt: row.read_at?.toISOString() ?? null,
         ...renderInAppNotification(row.type, row.payload),
@@ -604,11 +607,11 @@ export class InAppNotificationsService {
   }
 }
 
-function conversationIdOf(payload: unknown): string | null {
+function payloadString(payload: unknown, key: string): string | null {
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
     return null;
   }
-  const value = (payload as Record<string, unknown>).conversationId;
+  const value = (payload as Record<string, unknown>)[key];
   return typeof value === 'string' ? value : null;
 }
 

@@ -20,7 +20,10 @@ import {
 } from './mercadopago.config';
 import { MercadoPagoService } from './mercadopago.service';
 import { MercadoPagoTokenCipher } from './mercadopago-token-cipher';
-import { ProfessionalAccountNoticesService } from '../notifications/professional-account-notices.service';
+import {
+  type AdminPaymentAccountProblem,
+  ProfessionalAccountNoticesService,
+} from '../notifications/professional-account-notices.service';
 import { splitPilotIds } from './split-rules';
 
 /** Lo que ve el profesional de su cuenta de cobro. Nunca incluye tokens. */
@@ -442,7 +445,9 @@ export class MercadoPagoAccountService {
     }
     const soon = new Date(now.getTime() + 24 * 3_600_000);
     if (row.token_expires_at && row.token_expires_at <= soon) {
-      const result = await this.refreshOne(professionalId, now);
+      const adminProblems: AdminPaymentAccountProblem[] = [];
+      const result = await this.refreshOne(professionalId, now, adminProblems);
+      await this.notices.notifyAdminsPaymentAccountProblems(adminProblems, now);
       if (result === 'refreshed') return this.readAccessToken(professionalId);
       // Una caída de MercadoPago al renovar no invalida el token actual: si
       // todavía no venció, sirve. Revocado, no.
@@ -499,16 +504,25 @@ export class MercadoPagoAccountService {
       select: { professional_id: true },
       take: 100,
     });
+    const adminProblems: AdminPaymentAccountProblem[] = [];
     for (const { professional_id } of due) {
-      const result = await this.refreshOne(professional_id, now);
+      const result = await this.refreshOne(professional_id, now, adminProblems);
       summary[result === 'refreshed' ? 'refreshed' : result] += 1;
     }
+    // ENG-259: un solo resumen a los administradores, aunque fallen varias.
+    await this.notices.notifyAdminsPaymentAccountProblems(adminProblems, now);
     return summary;
   }
 
+  /**
+   * Renueva el token de un profesional. Las cuentas que **cambian** a
+   * `REVOCADA` o `ERROR` se suman a `adminProblems`, para que quien llama les
+   * mande a los administradores un solo aviso (ENG-259).
+   */
   private async refreshOne(
     professionalId: string,
     now: Date,
+    adminProblems: AdminPaymentAccountProblem[],
   ): Promise<'refreshed' | 'revoked' | 'failed'> {
     const row = await this.prisma.professionalPaymentAccount.findUnique({
       where: { professional_id: professionalId },
@@ -550,7 +564,7 @@ export class MercadoPagoAccountService {
         },
       });
     } catch (error) {
-      return this.refreshFailed(professionalId, error, now);
+      return this.refreshFailed(professionalId, error, now, adminProblems);
     }
     if (row.status !== 'VINCULADA') {
       await this.notices.paymentAccountRestored(professionalId, now);
@@ -567,6 +581,7 @@ export class MercadoPagoAccountService {
     professionalId: string,
     error: unknown,
     now: Date,
+    adminProblems: AdminPaymentAccountProblem[],
   ): Promise<'revoked' | 'failed'> {
     const lastError = describe(error).slice(0, 200);
     const kind = refreshErrorKind(error);
@@ -594,6 +609,7 @@ export class MercadoPagoAccountService {
           'REVOCADA',
           now,
         );
+        adminProblems.push({ professionalId, status: 'REVOCADA' });
       }
       return 'revoked';
     }
@@ -612,6 +628,7 @@ export class MercadoPagoAccountService {
       });
       if (count === 1) {
         await this.notices.paymentAccountProblem(professionalId, 'ERROR', now);
+        adminProblems.push({ professionalId, status: 'ERROR' });
       }
     }
     return 'failed';

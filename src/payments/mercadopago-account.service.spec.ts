@@ -81,6 +81,7 @@ describe('MercadoPagoAccountService', () => {
   let env: Record<string, string>;
   let notices: {
     paymentAccountProblem: jest.Mock;
+    notifyAdminsPaymentAccountProblems: jest.Mock;
     paymentAccountRestored: jest.Mock;
   };
   const realFetch = global.fetch;
@@ -154,6 +155,9 @@ describe('MercadoPagoAccountService', () => {
     const mercadopago = { isSandbox: () => true };
     notices = {
       paymentAccountProblem: jest.fn().mockResolvedValue(undefined),
+      notifyAdminsPaymentAccountProblems: jest
+        .fn()
+        .mockResolvedValue(undefined),
       paymentAccountRestored: jest.fn().mockResolvedValue(undefined),
     };
     service = new MercadoPagoAccountService(
@@ -526,6 +530,9 @@ describe('MercadoPagoAccountService', () => {
 
       expect(row?.status).toBe('REVOCADA');
       expect(notices.paymentAccountProblem).toHaveBeenCalledTimes(1);
+      expect(adminNotices()).toEqual([
+        [{ professionalId: PRO, status: 'REVOCADA' }],
+      ]);
     });
 
     it('test_should_not_mark_revoked_given_400_without_invalid_grant', async () => {
@@ -577,6 +584,105 @@ describe('MercadoPagoAccountService', () => {
       expect(row?.status).toBe('VINCULADA');
       expect(row?.refresh_failures).toBe(0);
       expect(notices.paymentAccountRestored).toHaveBeenCalledWith(PRO, NOW);
+    });
+
+    /** Los avisos a los admins que llevan alguna cuenta (sin los vacíos). */
+    function adminNotices(): unknown[][] {
+      return (
+        notices.notifyAdminsPaymentAccountProblems.mock.calls as unknown[][]
+      )
+        .map(([problems]) => problems as unknown[])
+        .filter((problems) => problems.length > 0);
+    }
+
+    it('test_should_notify_admins_given_account_revoked', async () => {
+      await linked(86_400);
+      rejectWith(400, '{"error":"invalid_grant"}');
+
+      await service.refreshExpiring(NOW);
+
+      expect(notices.notifyAdminsPaymentAccountProblems).toHaveBeenCalledWith(
+        [{ professionalId: PRO, status: 'REVOCADA' }],
+        NOW,
+      );
+    });
+
+    it('test_should_notify_admins_once_given_consecutive_outages', async () => {
+      await linked(86_400);
+
+      await failRefresh(REFRESH_FAILURES_BEFORE_ERROR + 2);
+
+      expect(adminNotices()).toEqual([
+        [{ professionalId: PRO, status: 'ERROR' }],
+      ]);
+    });
+
+    it('test_should_not_notify_admins_given_config_problem', async () => {
+      await linked(86_400);
+      rejectWith(400, '{"error":"invalid_client"}');
+
+      await service.refreshExpiring(NOW);
+
+      expect(adminNotices()).toEqual([]);
+    });
+
+    it('test_should_send_single_admin_summary_given_several_accounts_fail_in_same_run', async () => {
+      await linked(86_400);
+      // Dos cuentas vinculadas que MercadoPago rechaza en la misma corrida.
+      const rows: Record<string, Record<string, unknown>> = {
+        [PRO]: { ...row },
+        [OTHER_PRO]: {
+          ...row,
+          professional_id: OTHER_PRO,
+          refresh_token_enc: cipher.encrypt(
+            OTHER_PRO,
+            'refresh_token',
+            'TG-otro',
+          ),
+        },
+      };
+      const accounts = prisma.professionalPaymentAccount;
+      accounts.findMany.mockResolvedValue([
+        { professional_id: PRO },
+        { professional_id: OTHER_PRO },
+      ]);
+      accounts.findUnique.mockImplementation(
+        ({ where }: { where: { professional_id: string } }) =>
+          Promise.resolve(rows[where.professional_id] ?? null),
+      );
+      accounts.updateMany.mockImplementation(
+        ({
+          where,
+          data,
+        }: {
+          where: { professional_id: string; status: { in: string[] } };
+          data: Record<string, unknown>;
+        }) => {
+          const target = rows[where.professional_id];
+          if (!where.status.in.includes(target.status as string)) {
+            return Promise.resolve({ count: 0 });
+          }
+          Object.assign(target, data);
+          return Promise.resolve({ count: 1 });
+        },
+      );
+      rejectWith(400, '{"error":"invalid_grant"}');
+
+      await expect(service.refreshExpiring(NOW)).resolves.toMatchObject({
+        revoked: 2,
+      });
+
+      expect(notices.paymentAccountProblem).toHaveBeenCalledTimes(2);
+      expect(notices.notifyAdminsPaymentAccountProblems).toHaveBeenCalledTimes(
+        1,
+      );
+      expect(notices.notifyAdminsPaymentAccountProblems).toHaveBeenCalledWith(
+        [
+          { professionalId: PRO, status: 'REVOCADA' },
+          { professionalId: OTHER_PRO, status: 'REVOCADA' },
+        ],
+        NOW,
+      );
     });
 
     it('test_should_mark_notice_read_given_account_relinked', async () => {
