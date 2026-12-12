@@ -4,7 +4,8 @@
  * `GET /sisa/services/rest/profesional/obtener?usuario&clave&nrodoc`. Lo que
  * hay que saber del servicio:
  * - **Los errores vienen con HTTP 200** y el resultado en el cuerpo
- *   (`resultado`). No se confía en el status.
+ *   (`resultado`). Un status que no sea 2xx no viene de SISA (proxy, caída):
+ *   429 es `CUOTA` y el resto `ERROR`.
  * - Se pide JSON (`Accept`). Si vuelve XML (la prueba del ADR lo devolvió así),
  *   se lee solo `resultado`; un `OK` en XML queda como `FORMATO` hasta probar
  *   con la cuenta real.
@@ -50,6 +51,13 @@ export class RefepsLicenseRegistry extends LicenseRegistry {
         headers: { Accept: 'application/json' },
         signal: AbortSignal.timeout(REFEPS_TIMEOUT_MS),
       });
+      if (!response.ok) {
+        // SISA responde los errores con 200: otro status es un proxy o el
+        // servidor caído, con un cuerpo que no es suyo (HTML).
+        void response.body?.cancel().catch(() => undefined);
+        this.logger.warn(`El REFEPS respondió HTTP ${response.status}.`);
+        return unavailable(response.status === 429 ? 'CUOTA' : 'ERROR');
+      }
       body = await response.text();
     } catch (error) {
       const name = (error as Error)?.name;
