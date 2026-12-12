@@ -260,11 +260,19 @@ export function renderInAppNotification(
       // tiene que regenerar si no reconoce el acceso, no el código.
       const con =
         p.origen === 'TARJETA' ? 'tu tarjeta de emergencia' : 'tu código';
-      // Nombre y matrícula los escribe quien canjea, sin verificar: se muestran
-      // como un dicho, no como un hecho.
+      // Sin cuenta, nombre y matrícula los escribe quien canjea: se muestran
+      // como un dicho, no como un hecho. Con cuenta validada salen de la base.
+      const sujeto = !quien
+        ? 'Alguien'
+        : p.verificada === true
+          ? quien
+          : `Alguien que dijo ser ${quien}`;
+      const dato = matricula
+        ? ` (matrícula ${matricula}${p.verificada === true ? ', verificada' : ''})`
+        : '';
       return {
         title: 'Abrieron tu MediPass',
-        body: `${quien ? `Alguien que dijo ser ${quien}` : 'Alguien'}${matricula ? ` (matrícula ${matricula})` : ''} abrió tu MediPass con ${con}. Si no lo reconocés, cortale el acceso.`,
+        body: `${sujeto}${dato} abrió tu MediPass con ${con}. Si no lo reconocés, cortale el acceso.`,
       };
     }
     case 'RESENA_MODERADA': {
