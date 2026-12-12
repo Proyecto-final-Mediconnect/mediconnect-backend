@@ -30,12 +30,12 @@ function ok(
   });
 }
 
-function setup(body: string | Error) {
+function setup(body: string | Error, status = 200) {
   const registry = new RefepsLicenseRegistry('usuario-sisa', 'clave-secreta');
   const fetchFn = jest.fn(() =>
     body instanceof Error
       ? Promise.reject(body)
-      : Promise.resolve(new Response(body, { status: 200 })),
+      : Promise.resolve(new Response(body, { status })),
   );
   registry.fetchFn = fetchFn;
   return { registry, fetchFn };
@@ -119,13 +119,76 @@ describe('RefepsLicenseRegistry (ENG-244)', () => {
     ).resolves.toMatchObject({ outcome: 'COINCIDE' });
   });
 
-  it('test_should_flag_for_review_given_unknown_license_state', async () => {
+  it('test_should_report_unknown_state_not_disabled_given_unknown_license_state', async () => {
     const { registry } = setup(ok({}, [{ ...MATRICULA, estado: 'X' }]));
 
     await expect(registry.check(QUERY)).resolves.toMatchObject({
-      mismatches: ['NO_HABILITADA'],
+      mismatches: ['ESTADO_DESCONOCIDO'],
     });
   });
+
+  it('test_should_report_unknown_state_given_no_estado_nor_vigente', async () => {
+    const { registry } = setup(
+      ok({}, [{ ...MATRICULA, estado: undefined, vigente: undefined }]),
+    );
+
+    await expect(registry.check(QUERY)).resolves.toMatchObject({
+      mismatches: ['ESTADO_DESCONOCIDO'],
+    });
+  });
+
+  it.each([
+    [{ estado: true }],
+    [{ estado: undefined, vigente: true }],
+    [{ estado: 'Matriculado', vigente: true }],
+    [{ estado: 'S' }],
+  ])(
+    'test_should_report_match_given_enabled_state_as_boolean_or_letter %#',
+    async (overrides) => {
+      const { registry } = setup(ok({}, [{ ...MATRICULA, ...overrides }]));
+
+      await expect(registry.check(QUERY)).resolves.toMatchObject({
+        outcome: 'COINCIDE',
+      });
+    },
+  );
+
+  it.each([
+    [{ estado: false }],
+    [{ estado: undefined, vigente: false }],
+    [{ estado: 'No vigente' }],
+    [{ estado: 'Inhabilitado' }],
+    [{ estado: 'Dado de baja' }],
+    [{ estado: 'Suspendida' }],
+  ])(
+    'test_should_report_not_enabled_given_recognized_negative_state %#',
+    async (overrides) => {
+      const { registry } = setup(ok({}, [{ ...MATRICULA, ...overrides }]));
+
+      await expect(registry.check(QUERY)).resolves.toMatchObject({
+        outcome: 'NO_COINCIDE',
+        mismatches: ['NO_HABILITADA'],
+      });
+    },
+  );
+
+  it.each([
+    ['García', 'GARCIA LOPEZ', true],
+    ['García López', 'GARCIA', true],
+    ['De la Fuente', 'FUENTE', true],
+    ['De', 'DE LA FUENTE', false],
+    ['Li', 'LOPEZ LIMA', false],
+    ['Lima', 'LI', false],
+  ])(
+    'test_should_compare_last_name_by_whole_words_given_%s_and_%s',
+    async (lastName, apellido, matches) => {
+      const { registry } = setup(ok({ apellido }));
+
+      const result = await registry.check({ ...QUERY, lastName });
+
+      expect(result.mismatches.includes('APELLIDO')).toBe(!matches);
+    },
+  );
 
   it('test_should_report_not_found_given_refeps_without_record', async () => {
     const { registry } = setup(
@@ -175,6 +238,20 @@ describe('RefepsLicenseRegistry (ENG-244)', () => {
 
     await expect(registry.check(QUERY)).resolves.toMatchObject({
       reason: 'FORMATO',
+    });
+  });
+
+  it.each([
+    [429, 'CUOTA'],
+    [502, 'ERROR'],
+    [500, 'ERROR'],
+  ])('test_should_report_unavailable_given_http_%s', async (status, reason) => {
+    const { registry } = setup('<html>Bad Gateway</html>', status);
+
+    await expect(registry.check(QUERY)).resolves.toEqual({
+      outcome: 'NO_DISPONIBLE',
+      mismatches: [],
+      reason,
     });
   });
 
