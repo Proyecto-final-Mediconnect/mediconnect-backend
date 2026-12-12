@@ -105,8 +105,17 @@ describe('Push tokens (e2e)', () => {
 
     expect(upsert).toHaveBeenCalledWith({
       where: { token: TOKEN },
-      create: { user_id: SUB, token: TOKEN, platform: 'android' },
-      update: { user_id: SUB, platform: 'android' },
+      create: {
+        user_id: SUB,
+        token: TOKEN,
+        platform: 'android',
+        updated_at: expect.any(Date) as Date,
+      },
+      update: {
+        user_id: SUB,
+        platform: 'android',
+        updated_at: expect.any(Date) as Date,
+      },
     });
   });
 
