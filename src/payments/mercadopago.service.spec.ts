@@ -194,6 +194,18 @@ describe('MercadoPagoService', () => {
       });
     });
 
+    it('test_should_allow_single_installment_given_new_preference', async () => {
+      await createPreference();
+
+      expect(bodyOf()).toMatchObject({ payment_methods: { installments: 1 } });
+    });
+
+    it('test_should_send_mediconnect_statement_descriptor_given_new_preference', async () => {
+      await createPreference();
+
+      expect(bodyOf()).toMatchObject({ statement_descriptor: 'MEDICONNECT' });
+    });
+
     // Sin external_reference, cuando llegue el webhook con un payment_id no hay
     // forma de saber qué turno confirmar.
     it('manda el external_reference y la notification_url', async () => {
