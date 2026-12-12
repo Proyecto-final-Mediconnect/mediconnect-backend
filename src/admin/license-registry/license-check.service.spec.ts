@@ -3,6 +3,7 @@ import type { PrismaService } from '../../prisma/prisma.service';
 import {
   LICENSE_REGISTRY_CHECK,
   LicenseCheckService,
+  REGISTRATION_CHECKS_PER_DAY,
 } from './license-check.service';
 import type { LicenseRegistry } from './license-registry';
 
@@ -22,8 +23,9 @@ function setup(
     professional: { findUnique: jest.fn().mockResolvedValue(professional) },
     auditLog: {
       create: jest.fn().mockResolvedValue({}),
-      findMany: jest.fn().mockResolvedValue([]),
+      count: jest.fn().mockResolvedValue(0),
     },
+    $queryRaw: jest.fn().mockResolvedValue([]),
   };
   const check = jest
     .fn()
@@ -62,6 +64,7 @@ describe('LicenseCheckService (ENG-244)', () => {
         resource_id: PRO,
         metadata: {
           source: 'refeps',
+          trigger: 'ADMIN',
           outcome: 'COINCIDE',
           mismatches: [],
           reason: null,
@@ -115,20 +118,11 @@ describe('LicenseCheckService (ENG-244)', () => {
 
   it('test_should_return_latest_check_per_professional_given_history', async () => {
     const t = setup();
-    t.prisma.auditLog.findMany.mockResolvedValue([
+    t.prisma.$queryRaw.mockResolvedValue([
       {
         resource_id: PRO,
         created_at: new Date('2026-12-10T12:00:00Z'),
         metadata: { outcome: 'NO_FIGURA', mismatches: [], reason: null },
-      },
-      {
-        resource_id: PRO,
-        created_at: new Date('2026-12-09T12:00:00Z'),
-        metadata: {
-          outcome: 'NO_DISPONIBLE',
-          mismatches: [],
-          reason: 'TIMEOUT',
-        },
       },
     ]);
 
@@ -139,6 +133,58 @@ describe('LicenseCheckService (ENG-244)', () => {
       mismatches: [],
       reason: null,
       at: '2026-12-10T12:00:00.000Z',
+    });
+  });
+
+  it('test_should_not_query_database_given_no_professionals', async () => {
+    const t = setup();
+
+    await expect(t.service.latest([])).resolves.toEqual(new Map());
+    expect(t.prisma.$queryRaw).not.toHaveBeenCalled();
+  });
+
+  it('test_should_check_and_mark_trigger_given_registration_under_daily_cap', async () => {
+    const t = setup();
+
+    t.service.checkInBackground(PRO, NOW);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(t.prisma.auditLog.count).toHaveBeenCalledWith({
+      where: expect.objectContaining({
+        action: LICENSE_REGISTRY_CHECK,
+        created_at: { gte: new Date('2026-12-09T15:00:00.000Z') },
+        metadata: { path: ['trigger'], equals: 'REGISTRO' },
+      }),
+    });
+    expect(t.check).toHaveBeenCalledTimes(1);
+    expect(t.prisma.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        actor_id: null,
+        metadata: expect.objectContaining({ trigger: 'REGISTRO' }),
+      }),
+    });
+  });
+
+  it('test_should_skip_registry_given_registration_daily_cap_reached', async () => {
+    const t = setup();
+    t.prisma.auditLog.count.mockResolvedValue(REGISTRATION_CHECKS_PER_DAY);
+
+    t.service.checkInBackground(PRO, NOW);
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(t.check).not.toHaveBeenCalled();
+    expect(t.prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
+  it('test_should_mark_admin_trigger_given_admin_actor', async () => {
+    const t = setup();
+
+    await t.service.check(PRO, ADMIN, NOW);
+
+    expect(t.prisma.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        metadata: expect.objectContaining({ trigger: 'ADMIN' }),
+      }),
     });
   });
 });

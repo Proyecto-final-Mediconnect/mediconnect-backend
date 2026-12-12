@@ -13,6 +13,18 @@ import {
 /** La acción en `audit_logs`. Solo el resumen: nunca la respuesta de SISA. */
 export const LICENSE_REGISTRY_CHECK = 'LICENSE_REGISTRY_CHECK';
 
+/**
+ * Tope de consultas disparadas por registros en 24 h. El registro no exige
+ * confirmar el email: sin tope, alguien podría gastar con DNIs inventados la
+ * cuota de SISA (no publicada) que también usan el botón y el job semanal. Los
+ * que quedan afuera aparecen en la cola sin consulta y el administrador puede
+ * pedirla con "Consultar de nuevo".
+ */
+export const REGISTRATION_CHECKS_PER_DAY = 50;
+
+/** Quién disparó la consulta. Va en la auditoría para poder contar. */
+export type LicenseCheckTrigger = 'REGISTRO' | 'ADMIN' | 'JOB';
+
 export interface LicenseRegistryCheck extends LicenseCheckResult {
   /** ISO-8601. */
   at: string;
@@ -36,12 +48,13 @@ export class LicenseCheckService {
 
   /**
    * `actorId`: el administrador que pidió "Consultar de nuevo", o `null` si la
-   * disparó el registro.
+   * disparó el registro o el job.
    */
   async check(
     professionalId: string,
     actorId: string | null,
     now: Date = new Date(),
+    trigger: LicenseCheckTrigger = actorId ? 'ADMIN' : 'JOB',
   ): Promise<LicenseRegistryCheck> {
     const professional = await this.prisma.professional.findUnique({
       where: { profile_id: professionalId },
@@ -79,6 +92,7 @@ export class LicenseCheckService {
         resource_id: professionalId,
         metadata: {
           source: this.registry.source,
+          trigger,
           outcome: result.outcome,
           mismatches: result.mismatches,
           reason: result.reason,
@@ -93,12 +107,36 @@ export class LicenseCheckService {
    * Para el registro: en segundo plano y sin lanzar. Que SISA no responda (o que
    * falle la auditoría) no puede frenar ni hacer fallar un registro.
    */
-  checkInBackground(professionalId: string): void {
-    void this.check(professionalId, null).catch((error: unknown) => {
-      this.logger.warn(
-        `No se pudo consultar la matrícula de ${professionalId} (${(error as Error)?.name}).`,
-      );
+  checkInBackground(professionalId: string, now: Date = new Date()): void {
+    void this.checkAfterRegistration(professionalId, now).catch(
+      (error: unknown) => {
+        this.logger.warn(
+          `No se pudo consultar la matrícula de ${professionalId} (${(error as Error)?.name}).`,
+        );
+      },
+    );
+  }
+
+  private async checkAfterRegistration(
+    professionalId: string,
+    now: Date,
+  ): Promise<void> {
+    const since = new Date(now.getTime() - 24 * 60 * 60_000);
+    const recent = await this.prisma.auditLog.count({
+      where: {
+        action: LICENSE_REGISTRY_CHECK,
+        resource_type: 'professionals',
+        created_at: { gte: since },
+        metadata: { path: ['trigger'], equals: 'REGISTRO' },
+      },
     });
+    if (recent >= REGISTRATION_CHECKS_PER_DAY) {
+      this.logger.warn(
+        `Tope diario de consultas al REFEPS por registro: ${professionalId} queda para "Consultar de nuevo".`,
+      );
+      return;
+    }
+    await this.check(professionalId, null, now, 'REGISTRO');
   }
 
   /** El último resultado de cada profesional, para la cola. */
@@ -108,17 +146,18 @@ export class LicenseCheckService {
     const checks = new Map<string, LicenseRegistryCheck>();
     if (professionalIds.length === 0) return checks;
 
-    const logs = await this.prisma.auditLog.findMany({
-      where: {
-        resource_type: 'professionals',
-        resource_id: { in: professionalIds },
-        action: LICENSE_REGISTRY_CHECK,
-      },
-      select: { resource_id: true, created_at: true, metadata: true },
-      orderBy: { created_at: 'desc' },
-    });
+    // Solo la última por profesional (DISTINCT ON, por el índice de
+    // `audit_logs`): el historial crece cada semana con el job (ENG-245).
+    const logs = await this.prisma.$queryRaw<
+      { resource_id: string; created_at: Date; metadata: unknown }[]
+    >`
+      select distinct on (l.resource_id) l.resource_id, l.created_at, l.metadata
+        from public.audit_logs l
+       where l.resource_type = 'professionals'
+         and l.action = ${LICENSE_REGISTRY_CHECK}
+         and l.resource_id = any(${professionalIds}::uuid[])
+       order by l.resource_id, l.created_at desc, l.id desc`;
     for (const log of logs) {
-      if (!log.resource_id || checks.has(log.resource_id)) continue;
       const check = fromMetadata(log.metadata, log.created_at);
       if (check) checks.set(log.resource_id, check);
     }
