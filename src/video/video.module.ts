@@ -26,7 +26,8 @@ import { VideoConsultationService } from './video-consultation.service';
     ConsultationAudioService,
   ],
   // `DailyService` se exporta desde ENG-51 y lo consume ENG-56 desde este mismo
-  // módulo; queda exportado para EP-07, que va a leer las grabaciones.
+  // módulo. Las grabaciones ya no salen de Daily (ENG-125, ADR-029): cada
+  // participante sube su micrófono a `ConsultationAudioService`.
   exports: [DailyService],
 })
 export class VideoModule {}

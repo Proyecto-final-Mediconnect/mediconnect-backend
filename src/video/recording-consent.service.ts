@@ -2,9 +2,12 @@ import {
   ConflictException,
   ForbiddenException,
   Injectable,
+  Logger,
   NotFoundException,
 } from '@nestjs/common';
+import { AUDIO_BUCKET, removeChunks } from '../ai-summaries/audio-store';
 import { PrismaService } from '../prisma/prisma.service';
+import { SupabaseService } from '../supabase/supabase.service';
 import { isJoinableStatus } from './consultation.config';
 import { RecordingAvailability } from './recording-availability';
 import {
@@ -34,9 +37,12 @@ export interface RecordingConsentView {
  */
 @Injectable()
 export class RecordingConsentService {
+  private readonly logger = new Logger(RecordingConsentService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly availability: RecordingAvailability,
+    private readonly supabase: SupabaseService,
   ) {}
 
   async get(
@@ -89,8 +95,35 @@ export class RecordingConsentService {
         metadata: { version: RECORDING_CONSENT_VERSION },
       },
     });
+    if (!decision.accepted) await this.discardAudio(appointmentId);
 
     return this.view(appointmentId, false);
+  }
+
+  /**
+   * Si el paciente no acepta, no queda nada de lo que ya se subió (el otro
+   * participante pudo haber entrado antes). La decisión ya quedó escrita, así
+   * que no entra audio nuevo; si el bucket falla, la cola igual no procesa la
+   * consulta (exige el consentimiento) y la purga de 72 h lo borra.
+   */
+  private async discardAudio(appointmentId: string): Promise<void> {
+    const consultation = await this.prisma.consultation.findUnique({
+      where: { appointment_id: appointmentId },
+      select: { id: true },
+    });
+    if (!consultation) return;
+    const bucket = this.supabase.getServiceClient().storage.from(AUDIO_BUCKET);
+    try {
+      while (
+        (await removeChunks(this.prisma, bucket, {
+          consultation_id: consultation.id,
+        })) > 0
+      );
+    } catch (err) {
+      this.logger.error(
+        `No se pudo borrar el audio de la consulta ${consultation.id} (${(err as Error).name}); lo levanta la purga.`,
+      );
+    }
   }
 
   private async view(
