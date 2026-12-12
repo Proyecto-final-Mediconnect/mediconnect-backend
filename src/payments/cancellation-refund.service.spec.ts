@@ -713,6 +713,88 @@ describe('CancellationRefundService', () => {
         'unapplied-mp-123',
       );
     });
+
+    describe('pago duplicado', () => {
+      /** Fila que dejó el webhook: el turno se pagó con `mp-123` y el duplicado es `mp-segundo`. */
+      const duplicado = (extra: Record<string, unknown> = {}) =>
+        pendiente(2, { reason: 'PAGO_DUPLICADO:mp-segundo', ...extra });
+
+      it('test_should_refund_duplicate_mp_payment_given_pending_duplicate_refund_retry', async () => {
+        prisma.refund.findMany.mockResolvedValueOnce([duplicado()]);
+        accounts.tokenForPayment.mockResolvedValue('token-profesional');
+
+        await service.retryPending(NOW);
+
+        expect(accounts.tokenForPayment).toHaveBeenCalledWith('pay-1');
+        expect(mercadoPago.listRefunds).toHaveBeenCalledWith(
+          'mp-segundo',
+          'token-profesional',
+        );
+        expect(mercadoPago.refundPayment).toHaveBeenCalledWith(
+          'mp-segundo',
+          15000,
+          'unapplied-mp-segundo',
+          'token-profesional',
+        );
+        expect(mercadoPago.refundPayment).not.toHaveBeenCalledWith(
+          'mp-123',
+          expect.anything(),
+          expect.anything(),
+          expect.anything(),
+        );
+      });
+
+      it('test_should_query_duplicate_mp_payment_given_duplicate_refund_already_requested', async () => {
+        prisma.refund.findMany.mockResolvedValueOnce([
+          duplicado({ mercadopago_refund_id: '555' }),
+        ]);
+        mercadoPago.getRefund.mockResolvedValue({
+          id: '555',
+          status: 'approved',
+          amount: 15000,
+        });
+
+        await service.retryPending(NOW);
+
+        expect(mercadoPago.getRefund).toHaveBeenCalledWith('mp-segundo', '555');
+        expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
+      });
+
+      it('test_should_keep_turn_payment_approved_given_duplicate_refund_processed_on_retry', async () => {
+        prisma.refund.findMany.mockResolvedValueOnce([duplicado()]);
+
+        const summary = await service.retryPending(NOW);
+
+        expect(summary.procesados).toBe(1);
+        // El primer pago sigue valiendo: el turno está confirmado.
+        expect(prisma.payment.update).not.toHaveBeenCalled();
+      });
+
+      it('test_should_give_up_given_duplicate_refund_without_mp_payment_id', async () => {
+        prisma.refund.findMany.mockResolvedValueOnce([
+          duplicado({ reason: 'PAGO_DUPLICADO' }),
+        ]);
+
+        const summary = await service.retryPending(NOW);
+
+        expect(summary.rechazados).toBe(1);
+        expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
+      });
+
+      it('test_should_refund_turn_mp_payment_given_cancellation_refund_retry', async () => {
+        prisma.refund.findMany.mockResolvedValueOnce([pendiente(2)]);
+        accounts.tokenForPayment.mockResolvedValue('token-profesional');
+
+        await service.retryPending(NOW);
+
+        expect(mercadoPago.refundPayment).toHaveBeenCalledWith(
+          'mp-123',
+          15000,
+          'refund-ref-9',
+          'token-profesional',
+        );
+      });
+    });
   });
 
   describe('refundInFull (ENG-204)', () => {
@@ -878,6 +960,20 @@ describe('CancellationRefundService', () => {
           processed_at: NOW,
         },
       });
+    });
+
+    it('test_should_refund_duplicate_mp_payment_given_first_attempt_on_split_payment', async () => {
+      accounts.tokenForPayment.mockResolvedValue('token-profesional');
+
+      await service.refundUnappliedPayment(DUPLICATE, NOW);
+
+      expect(accounts.tokenForPayment).toHaveBeenCalledWith('pay-1');
+      expect(mercadoPago.refundPayment).toHaveBeenCalledWith(
+        'mp-segundo',
+        15000,
+        'unapplied-mp-segundo',
+        'token-profesional',
+      );
     });
 
     it('el duplicado no toca la fila del turno: es del primer pago, que sigue valiendo', async () => {

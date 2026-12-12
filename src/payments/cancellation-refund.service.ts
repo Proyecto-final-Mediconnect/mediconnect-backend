@@ -109,6 +109,9 @@ const REFUNDABLE_SELECT = {
   },
 } as const;
 
+/** `reason` del reembolso de un segundo pago sobre un turno ya pagado. */
+const DUPLICATE_REASON_PREFIX = 'PAGO_DUPLICADO:';
+
 /** Violación de unicidad en Prisma. */
 const PRISMA_UNIQUE_VIOLATION = 'P2002';
 
@@ -623,7 +626,7 @@ export class CancellationRefundService {
     },
     now: Date,
   ): Promise<RefundOutcome> {
-    const mpPaymentId = row.payment.mercadopago_payment_id;
+    const mpPaymentId = mpPaymentIdToRefund(row);
     if (!mpPaymentId) {
       await this.giveUp(
         row.id,
@@ -679,7 +682,9 @@ export class CancellationRefundService {
           last_error: null,
         },
       });
-      if (status === 'PROCESADO')
+      // El duplicado no toca la fila del turno: es del primer pago, que sigue
+      // valiendo (igual que en `refundUnappliedPayment`).
+      if (status === 'PROCESADO' && !isDuplicateRefund(row.reason))
         await this.markPaymentIfFullyRefunded(row.payment, now);
       if (status === 'RECHAZADO')
         await this.alertRejected(row.id, MP_REJECTED_REASON, now);
@@ -744,7 +749,15 @@ export class CancellationRefundService {
     now: Date,
   ): Promise<void> {
     const processed = await this.prisma.refund.aggregate({
-      where: { payment_id: payment.id, status: 'PROCESADO' },
+      where: {
+        payment_id: payment.id,
+        status: 'PROCESADO',
+        // Lo devuelto de un pago duplicado no es plata de este pago.
+        OR: [
+          { reason: null },
+          { NOT: { reason: { startsWith: DUPLICATE_REASON_PREFIX } } },
+        ],
+      },
       _sum: { amount: true },
     });
     if ((processed._sum.amount ?? new Prisma.Decimal(0)).gte(payment.amount)) {
@@ -931,6 +944,27 @@ function toOutcome(mpStatus: string): RefundOutcome {
   if (mpStatus === 'approved') return 'PROCESADO';
   if (mpStatus === 'rejected' || mpStatus === 'cancelled') return 'RECHAZADO';
   return 'PENDIENTE';
+}
+
+/**
+ * El pago de MercadoPago que devuelve esta fila. Los reembolsos de un pago que
+ * no se aplicó (ENG-144) llevan su id en `reason` (`PAGO_DUPLICADO:<id>`), y en
+ * el duplicado es **otro** pago, no el del turno: usar el del turno devolvería
+ * el pago bueno. El resto devuelve el pago del turno. `null` si no se sabe
+ * cuál: no se adivina.
+ */
+function mpPaymentIdToRefund(row: {
+  reason: string | null;
+  payment: { mercadopago_payment_id: string | null };
+}): string | null {
+  if (!row.reason?.startsWith('PAGO_')) {
+    return row.payment.mercadopago_payment_id;
+  }
+  return /^PAGO_[A-Z_]+:([^\s|]+)/.exec(row.reason)?.[1] ?? null;
+}
+
+function isDuplicateRefund(reason: string | null): boolean {
+  return reason?.startsWith(DUPLICATE_REASON_PREFIX) ?? false;
 }
 
 /**
