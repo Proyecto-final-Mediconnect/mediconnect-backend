@@ -851,6 +851,9 @@ model PushToken {
   token      String   @unique
   platform   String?
   created_at DateTime @default(now()) @db.Timestamptz(6)
+  /// ENG-249: último registro del token. Un receipt `DeviceNotRegistered` de
+  /// un push anterior a esta fecha no lo borra.
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
 
   user Profile @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
@@ -863,6 +866,7 @@ model PushToken {
 model PushReceiptPending {
   ticket_id  String   @id
   token      String
+  /// Cuándo salió el push (lo pone el backend al enviarlo).
   created_at DateTime @default(now()) @db.Timestamptz(6)
 
   @@index([created_at])

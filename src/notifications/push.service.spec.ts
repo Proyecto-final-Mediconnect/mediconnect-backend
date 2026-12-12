@@ -75,8 +75,17 @@ describe('PushService', () => {
 
     expect(prisma.pushToken.upsert).toHaveBeenCalledWith({
       where: { token: A },
-      create: { user_id: USER, token: A, platform: 'android' },
-      update: { user_id: USER, platform: 'android' },
+      create: {
+        user_id: USER,
+        token: A,
+        platform: 'android',
+        updated_at: expect.any(Date) as Date,
+      },
+      update: {
+        user_id: USER,
+        platform: 'android',
+        updated_at: expect.any(Date) as Date,
+      },
     });
   });
 
@@ -162,7 +171,13 @@ describe('PushService', () => {
     await service.sendToUser(USER, MESSAGE);
 
     expect(prisma.pushReceiptPending.createMany).toHaveBeenCalledWith({
-      data: [{ ticket_id: 'ticket-a', token: A }],
+      data: [
+        {
+          ticket_id: 'ticket-a',
+          token: A,
+          created_at: expect.any(Date) as Date,
+        },
+      ],
       skipDuplicates: true,
     });
   });
@@ -184,10 +199,15 @@ describe('PushService', () => {
 
   describe('receipts (ENG-249)', () => {
     const NOW = new Date('2026-12-10T15:00:00.000Z');
+    const SENT = new Date('2026-12-10T14:30:00.000Z');
 
-    function pending(...rows: Array<[string, string]>) {
+    function pending(...rows: Array<[string, string, Date?]>) {
       prisma.pushReceiptPending.findMany.mockResolvedValue(
-        rows.map(([ticket_id, token]) => ({ ticket_id, token })),
+        rows.map(([ticket_id, token, created_at = SENT]) => ({
+          ticket_id,
+          token,
+          created_at,
+        })),
       );
     }
 
@@ -211,7 +231,7 @@ describe('PushService', () => {
       expect(url).toBe('https://exp.host/--/api/v2/push/getReceipts');
       expect(JSON.parse(init.body as string)).toEqual({ ids: ['t-a', 't-b'] });
       expect(prisma.pushToken.deleteMany).toHaveBeenCalledWith({
-        where: { token: { in: [A] } },
+        where: { OR: [{ token: A, updated_at: { lte: SENT } }] },
       });
       expect(prisma.pushReceiptPending.deleteMany).toHaveBeenLastCalledWith({
         where: { ticket_id: { in: ['t-a', 't-b'] } },
@@ -223,6 +243,30 @@ describe('PushService', () => {
         errors: 0,
         expired: 0,
       });
+    });
+
+    it('test_should_delete_only_tokens_registered_before_send_given_device_not_registered', async () => {
+      // Dos pushes al mismo token: se usa el envío más reciente, así un token
+      // registrado de nuevo después de ese envío no se borra (lo filtra la base).
+      const LATER = new Date('2026-12-10T14:40:00.000Z');
+      pending(['t-a', A, SENT], ['t-a2', A, LATER]);
+      prisma.pushToken.deleteMany.mockResolvedValue({ count: 0 });
+      const notRegistered = {
+        status: 'error',
+        details: { error: 'DeviceNotRegistered' },
+      };
+      expoAnswers({ data: { 't-a': notRegistered, 't-a2': notRegistered } });
+
+      const summary = await service.checkReceipts(NOW);
+
+      expect(prisma.pushToken.deleteMany).toHaveBeenCalledWith({
+        where: { OR: [{ token: A, updated_at: { lte: LATER } }] },
+      });
+      expect(prisma.pushReceiptPending.deleteMany).toHaveBeenLastCalledWith({
+        where: { ticket_id: { in: ['t-a', 't-a2'] } },
+      });
+      expect(summary.unregistered).toBe(0);
+      expect(summary.resolved).toBe(2);
     });
 
     it('test_should_keep_push_token_given_receipt_ok', async () => {

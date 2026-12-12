@@ -7,9 +7,9 @@
 -- hasta que el job `check-push-receipts` lo consulte (o hasta 24 h, cuando Expo
 -- ya no lo tiene).
 --
--- Aditiva: una tabla nueva y vacía. No toca `push_tokens`: el token se guarda
--- como texto, sin FK, porque el token puede borrarse antes de que se consulte
--- su receipt y eso no tiene que bloquear nada.
+-- Aditiva: una tabla nueva y vacía, y una columna con default en
+-- `push_tokens`. El token se guarda como texto, sin FK, porque el token puede
+-- borrarse antes de que se consulte su receipt y eso no tiene que bloquear nada.
 CREATE TABLE "push_receipts_pending" (
     "ticket_id"  TEXT NOT NULL,
     "token"      TEXT NOT NULL,
@@ -37,3 +37,10 @@ BEGIN
 END $$;
 
 ALTER TABLE public.push_receipts_pending ENABLE ROW LEVEL SECURITY;
+
+-- Último registro de cada token. El job solo borra un token por
+-- `DeviceNotRegistered` si no se volvió a registrar después del envío de ese
+-- ticket. Los existentes toman la fecha de la migración: todavía no hay
+-- tickets pendientes anteriores.
+ALTER TABLE "push_tokens"
+  ADD COLUMN "updated_at" TIMESTAMPTZ(6) NOT NULL DEFAULT now();

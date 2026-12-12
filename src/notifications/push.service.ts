@@ -99,16 +99,26 @@ export class PushService {
    * Guarda el token del dispositivo para el usuario. Si el token ya era de otra
    * persona (un celular compartido en el que cambió la sesión), pasa al nuevo
    * usuario: el anterior no tiene que seguir recibiendo sus avisos ahí.
+   *
+   * `updated_at` marca el último registro: un receipt `DeviceNotRegistered` de
+   * un push anterior no borra un token que se volvió a registrar después
+   * (ENG-249).
    */
   async register(
     userId: string,
     token: string,
     platform: string | undefined,
   ): Promise<void> {
+    const now = new Date();
     await this.prisma.pushToken.upsert({
       where: { token },
-      create: { user_id: userId, token, platform: platform ?? null },
-      update: { user_id: userId, platform: platform ?? null },
+      create: {
+        user_id: userId,
+        token,
+        platform: platform ?? null,
+        updated_at: now,
+      },
+      update: { user_id: userId, platform: platform ?? null, updated_at: now },
     });
   }
 
@@ -131,6 +141,9 @@ export class PushService {
       ).map((t) => t.token);
       if (tokens.length === 0) return;
 
+      // ENG-249: cuándo salió el push, para no borrar con su receipt un token
+      // que se registre de nuevo después. Mismo reloj que `register`.
+      const sentAt = new Date();
       const tickets = await this.post(
         tokens.map((to) => ({
           to,
@@ -173,7 +186,7 @@ export class PushService {
       const pending = tokens.flatMap((token, i) => {
         const ticket = tickets[i];
         return ticket?.status === 'ok' && ticket.id
-          ? [{ ticket_id: ticket.id, token }]
+          ? [{ ticket_id: ticket.id, token, created_at: sentAt }]
           : [];
       });
       if (pending.length > 0) {
@@ -214,7 +227,7 @@ export class PushService {
       where: {
         created_at: { lte: new Date(now.getTime() - RECEIPT_DELAY_MS) },
       },
-      select: { ticket_id: true, token: true },
+      select: { ticket_id: true, token: true, created_at: true },
       orderBy: { created_at: 'asc' },
       take: MAX_RECEIPTS_PER_REQUEST,
     });
@@ -230,23 +243,34 @@ export class PushService {
     const receipts = await this.getReceipts(due.map((d) => d.ticket_id));
 
     const resolved: string[] = [];
-    const unregistered = new Set<string>();
+    // Por token, el envío más reciente que Expo dio por `DeviceNotRegistered`.
+    const unregistered = new Map<string, Date>();
     const otherErrors: string[] = [];
-    for (const { ticket_id, token } of due) {
+    for (const { ticket_id, token, created_at } of due) {
       const receipt = receipts[ticket_id];
       if (!receipt) continue;
       resolved.push(ticket_id);
       if (receipt.status !== 'error') continue;
       if (receipt.details?.error === 'DeviceNotRegistered') {
-        unregistered.add(token);
+        const previous = unregistered.get(token);
+        if (!previous || created_at > previous) {
+          unregistered.set(token, created_at);
+        }
       } else {
         otherErrors.push(receipt.details?.error ?? 'sin detalle');
       }
     }
 
     if (unregistered.size > 0) {
+      // Solo si el token no se volvió a registrar después de ese envío: si la
+      // app lo registró de nuevo entre el push y el receipt, sigue vigente.
       const { count } = await this.prisma.pushToken.deleteMany({
-        where: { token: { in: [...unregistered] } },
+        where: {
+          OR: [...unregistered].map(([token, sentAt]) => ({
+            token,
+            updated_at: { lte: sentAt },
+          })),
+        },
       });
       summary.unregistered = count;
     }
