@@ -260,6 +260,64 @@ describe('InAppNotificationsService', () => {
     });
   });
 
+  describe('notifyAdminsManualRefund (ENG-256)', () => {
+    it('test_should_notify_each_admin_given_manual_refund', async () => {
+      Object.assign(prisma, {
+        refund: {
+          findUnique: jest.fn().mockResolvedValue({
+            amount: { toNumber: () => 30 },
+            payment: {
+              currency: 'ARS',
+              appointment: {
+                id: 'appt-1',
+                scheduled_at: new Date('2026-12-09T12:00:00Z'),
+                patient: { first_name: 'Julián', last_name: 'Sosa' },
+                professional: { first_name: 'Ana', last_name: 'García' },
+              },
+            },
+          }),
+        },
+        profile: {
+          findMany: jest
+            .fn()
+            .mockResolvedValue([{ id: 'admin-1' }, { id: 'admin-2' }]),
+        },
+      });
+      (prisma.notification as Record<string, jest.Mock>).createMany = jest
+        .fn()
+        .mockResolvedValue({ count: 2 });
+      const now = new Date('2026-12-08T21:00:00Z');
+
+      await service.notifyAdminsManualRefund('ref-1', 'Sin cuenta.', now);
+
+      const { data } = (prisma.notification as Record<string, jest.Mock>)
+        .createMany.mock.calls[0][0] as { data: Record<string, unknown>[] };
+      expect(data.map((n) => n.user_id)).toEqual(['admin-1', 'admin-2']);
+      expect(data[0]).toMatchObject({
+        type: 'REEMBOLSO_MANUAL',
+        channel: 'IN_APP',
+        sent_at: now,
+        payload: expect.objectContaining({
+          appointmentId: 'appt-1',
+          patient: 'Julián Sosa',
+          amount: 30,
+          motivo: 'Sin cuenta.',
+        }),
+      });
+      expect(data[0]).not.toHaveProperty('appointment_id');
+    });
+
+    it('nunca tira si falla la base', async () => {
+      Object.assign(prisma, {
+        refund: { findUnique: jest.fn().mockRejectedValue(new Error('caída')) },
+      });
+
+      await expect(
+        service.notifyAdminsManualRefund('ref-1', 'x'),
+      ).resolves.toBeUndefined();
+    });
+  });
+
   describe('listMine', () => {
     it('devuelve los avisos in-app propios con su texto y el contador de no leídos', async () => {
       prisma.notification.findMany.mockResolvedValue([

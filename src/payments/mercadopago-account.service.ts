@@ -31,6 +31,24 @@ export interface PaymentAccountView {
   linkedAt: Date | null;
   /** `false` si es una cuenta o un token de prueba. */
   liveMode: boolean | null;
+  /**
+   * Turnos pagados con split que todavía se pueden cancelar (ENG-256). Si
+   * desvincula con alguno, lo que se le devuelva al paciente le queda como deuda.
+   */
+  upcomingSplitAppointments: number;
+}
+
+/**
+ * El pago es `SPLIT` y el profesional ya no tiene una cuenta que sirva:
+ * desvinculó, MercadoPago le revocó el permiso o nunca vinculó (ENG-256).
+ * Reintentar no lo arregla, a diferencia de una caída de MercadoPago.
+ */
+export class NoPaymentAccountError extends ServiceUnavailableException {
+  constructor() {
+    super(
+      'El profesional no tiene una cuenta de MercadoPago vinculada que sirva para este pago.',
+    );
+  }
 }
 
 /** Cómo terminó la vuelta de MercadoPago: va en `?vinculacion=` de la pantalla. */
@@ -140,9 +158,21 @@ export class MercadoPagoAccountService {
       payment.appointment.professional_id,
     );
     if (!token) {
-      throw new ServiceUnavailableException(
-        'El profesional no tiene una cuenta de MercadoPago vinculada que sirva para este pago.',
-      );
+      // Sigue vinculada: falló la renovación y el token venció. Puede volver a
+      // andar, así que se reintenta. Si no, no hay con qué (ENG-256).
+      const row = await this.prisma.professionalPaymentAccount.findUnique({
+        where: { professional_id: payment.appointment.professional_id },
+        select: { status: true, access_token_enc: true },
+      });
+      if (
+        row?.access_token_enc &&
+        (row.status === 'VINCULADA' || row.status === 'ERROR')
+      ) {
+        throw new ServiceUnavailableException(
+          'No se pudo renovar el token de MercadoPago del profesional.',
+        );
+      }
+      throw new NoPaymentAccountError();
     }
     return token;
   }
@@ -157,7 +187,10 @@ export class MercadoPagoAccountService {
     );
   }
 
-  async getStatus(professionalId: string): Promise<PaymentAccountView> {
+  async getStatus(
+    professionalId: string,
+    now: Date = new Date(),
+  ): Promise<PaymentAccountView> {
     await this.assertProfessional(professionalId);
     const row = await this.prisma.professionalPaymentAccount.findUnique({
       where: { professional_id: professionalId },
@@ -175,12 +208,21 @@ export class MercadoPagoAccountService {
         ? 'SIN_VINCULAR'
         : row.status;
     const linked = status !== 'SIN_VINCULAR';
+    const upcomingSplitAppointments = await this.prisma.appointment.count({
+      where: {
+        professional_id: professionalId,
+        status: { in: ['CONFIRMADO', 'A_REPROGRAMAR'] },
+        scheduled_at: { gte: now },
+        payment: { model: 'SPLIT', status: 'APROBADO' },
+      },
+    });
     return {
       available: this.isAvailable(),
       status,
       mpUserId: linked ? (row?.mp_user_id ?? null) : null,
       linkedAt: linked ? (row?.linked_at ?? null) : null,
       liveMode: linked ? (row?.live_mode ?? null) : null,
+      upcomingSplitAppointments,
     };
   }
 
