@@ -29,6 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `https://…/` value doesn't produce a `//auth/v1` issuer that fails JWT checks
 
 ### Added
+- Chargebacks: when MercadoPago reports a payment as `charged_back`, the payment becomes
+  `CONTRACARGO` (with `charged_back_at`), every admin gets a `CONTRACARGO_ADMIN` notice and the
+  professional a `CONTRACARGO` one. Earnings, admin earnings and their Excel exports show it
+  with net 0 and a new `contracargos` total, and reconciliation treats `charged_back` as
+  matching `CONTRACARGO` (ENG-260). The chargeback also closes the payment's open refunds
+  (`PENDIENTE` ones become `RECHAZADO`; none is retried or paid back by hand), cancels the
+  professional debts they generated, and the admin notice says how many there were.
+  `chargedBack` is what was still collected (amount minus refunded), and the professional
+  notice no longer says MercadoPago holds the money on `CENTRALIZADO` payments
 - Manual refunds list for admins: `GET /admin/manual-refunds` lists the rejected
   refunds that still have to be paid back to the patient outside MercadoPago, and
   `POST /admin/manual-refunds/:id/returned` records who paid them back and how. The list includes the patient's email and

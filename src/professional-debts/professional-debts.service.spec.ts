@@ -154,6 +154,25 @@ describe('ProfessionalDebtsService (ENG-210, ADR-019 §5)', () => {
       expect(prisma.professionalDebt.create).not.toHaveBeenCalled();
     });
 
+    it('test_should_not_register_given_charged_back_payment', async () => {
+      // ENG-260: MercadoPago ya le retuvo el monto al profesional.
+      prisma.refund.findUnique.mockResolvedValue(
+        refundRow({
+          payment: {
+            model: 'SPLIT',
+            status: 'CONTRACARGO',
+            commission_percent: null,
+            appointment: { professional_id: PRO },
+          },
+        }),
+      );
+
+      await expect(service.registerFromRefund('refund-1', NOW)).resolves.toBe(
+        null,
+      );
+      expect(prisma.professionalDebt.create).not.toHaveBeenCalled();
+    });
+
     it('test_should_not_register_given_refund_not_rejected', async () => {
       prisma.refund.findUnique.mockResolvedValue(
         refundRow({ status: 'PROCESADO' }),

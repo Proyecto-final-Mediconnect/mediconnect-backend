@@ -16,6 +16,7 @@ const ESTADOS: EarningState[] = [
   'REEMBOLSO_PARCIAL',
   'REEMBOLSADO',
   'REEMBOLSO_PENDIENTE',
+  'CONTRACARGO',
 ];
 const ORDENES: EarningsOrder[] = ['RECIENTES', 'ANTIGUOS', 'MAYOR_MONTO'];
 

@@ -565,7 +565,12 @@ export class CancellationRefundService {
    */
   async retryPending(now: Date = new Date()): Promise<RefundRetrySummary> {
     const pending = await this.prisma.refund.findMany({
-      where: { status: 'PENDIENTE' },
+      // ENG-260: con un contracargo el banco ya le devolvió al paciente. El
+      // webhook cierra esos reembolsos; esto cubre una carrera con él.
+      where: {
+        status: 'PENDIENTE',
+        payment: { status: { not: 'CONTRACARGO' } },
+      },
       select: {
         id: true,
         amount: true,

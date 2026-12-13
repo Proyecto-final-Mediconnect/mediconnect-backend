@@ -19,6 +19,8 @@ const PRISMA_UNIQUE_VIOLATION = 'P2002';
 export const DEBT_AUDIT_ACTIONS = {
   registered: 'PROFESSIONAL_DEBT_REGISTERED',
   settledManually: 'PROFESSIONAL_DEBT_SETTLED_MANUALLY',
+  /** ENG-260: se cancela porque el pago terminó en contracargo. */
+  cancelledByChargeback: 'PROFESSIONAL_DEBT_CANCELLED_CHARGEBACK',
 } as const;
 
 export interface DebtRecoveryView {
@@ -132,6 +134,7 @@ export class ProfessionalDebtsService {
           payment: {
             select: {
               model: true,
+              status: true,
               commission_percent: true,
               appointment: { select: { professional_id: true } },
             },
@@ -141,7 +144,10 @@ export class ProfessionalDebtsService {
       if (
         !refund ||
         refund.status !== 'RECHAZADO' ||
-        refund.payment.model !== 'SPLIT'
+        refund.payment.model !== 'SPLIT' ||
+        // ENG-260: con un contracargo MercadoPago ya le retuvo el monto al
+        // profesional y el banco le devolvió al paciente: no hay nada que deba.
+        refund.payment.status === 'CONTRACARGO'
       ) {
         return null;
       }

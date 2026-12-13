@@ -474,6 +474,20 @@ describe('CancellationRefundService', () => {
       });
     });
 
+    it('test_should_skip_charged_back_payments_given_pending_refunds', async () => {
+      // ENG-260: con un contracargo el banco ya le devolvió al paciente.
+      await service.retryPending(NOW);
+
+      expect(prisma.refund.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            status: 'PENDIENTE',
+            payment: { status: { not: 'CONTRACARGO' } },
+          },
+        }),
+      );
+    });
+
     it('reintenta con la misma clave y, si se aprueba, lo procesa y marca el pago', async () => {
       prisma.refund.findMany
         .mockResolvedValueOnce([pendiente(2)])

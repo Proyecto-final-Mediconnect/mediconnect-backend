@@ -95,6 +95,8 @@ enum payment_status {
   APROBADO
   RECHAZADO
   REEMBOLSADO
+  /// ENG-260: el paciente desconoció el pago ante su banco y MercadoPago retuvo el monto.
+  CONTRACARGO
 }
 
 enum refund_status {
@@ -152,6 +154,10 @@ enum notification_type {
   CUENTA_MERCADOPAGO_ADMIN
   /// ENG-214: el resumen de IA de una consulta está listo para revisar.
   RESUMEN_IA_LISTO
+  /// ENG-260: al profesional, el paciente desconoció un pago ante su banco.
+  CONTRACARGO
+  /// ENG-260: al administrador, un contracargo sobre un pago.
+  CONTRACARGO_ADMIN
 }
 
 /// Estado del pipeline de IA de una consulta (ENG-214, ADR-020 punto 10). La
@@ -648,6 +654,8 @@ model Payment {
   /// retuvo MercadoPago; `debt_recovered_amount` no sirve para eso porque el
   /// webhook lo reemplaza por lo que de verdad se recuperó. `null` sin split.
   marketplace_fee           Decimal?       @db.Decimal(10, 2)
+  /// ENG-260: cuándo llegó el contracargo de MercadoPago.
+  charged_back_at           DateTime?      @db.Timestamptz(6)
 
   appointment           Appointment                  @relation(fields: [appointment_id], references: [id])
   webhook_events        PaymentWebhookEvent[]

@@ -1173,6 +1173,7 @@ export type Database = {
         Row: {
           amount: number;
           appointment_id: string;
+          charged_back_at: string | null;
           collector_id: string | null;
           commission_amount: number | null;
           commission_percent: number | null;
@@ -1195,6 +1196,7 @@ export type Database = {
         Insert: {
           amount: number;
           appointment_id: string;
+          charged_back_at?: string | null;
           collector_id?: string | null;
           commission_amount?: number | null;
           commission_percent?: number | null;
@@ -1216,6 +1218,7 @@ export type Database = {
         Update: {
           amount?: number;
           appointment_id?: string;
+          charged_back_at?: string | null;
           collector_id?: string | null;
           commission_amount?: number | null;
           commission_percent?: number | null;
@@ -2092,7 +2095,9 @@ export type Database = {
         | 'REEMBOLSO_MANUAL'
         | 'CUENTA_MERCADOPAGO'
         | 'CUENTA_MERCADOPAGO_ADMIN'
-        | 'RESUMEN_IA_LISTO';
+        | 'RESUMEN_IA_LISTO'
+        | 'CONTRACARGO'
+        | 'CONTRACARGO_ADMIN';
       patient_document_type:
         | 'ESTUDIO'
         | 'EPICRISIS'
@@ -2106,7 +2111,12 @@ export type Database = {
         | 'ERROR'
         | 'DESVINCULADA';
       payment_model: 'CENTRALIZADO' | 'SPLIT';
-      payment_status: 'PENDIENTE' | 'APROBADO' | 'RECHAZADO' | 'REEMBOLSADO';
+      payment_status:
+        | 'PENDIENTE'
+        | 'APROBADO'
+        | 'RECHAZADO'
+        | 'REEMBOLSADO'
+        | 'CONTRACARGO';
       professional_debt_status: 'ABIERTA' | 'SALDADA';
       professional_status:
         | 'PENDIENTE_VALIDACION_MATRICULA'
@@ -2295,6 +2305,8 @@ export const Constants = {
         'CUENTA_MERCADOPAGO',
         'CUENTA_MERCADOPAGO_ADMIN',
         'RESUMEN_IA_LISTO',
+        'CONTRACARGO',
+        'CONTRACARGO_ADMIN',
       ],
       patient_document_type: [
         'ESTUDIO',
@@ -2311,7 +2323,13 @@ export const Constants = {
         'DESVINCULADA',
       ],
       payment_model: ['CENTRALIZADO', 'SPLIT'],
-      payment_status: ['PENDIENTE', 'APROBADO', 'RECHAZADO', 'REEMBOLSADO'],
+      payment_status: [
+        'PENDIENTE',
+        'APROBADO',
+        'RECHAZADO',
+        'REEMBOLSADO',
+        'CONTRACARGO',
+      ],
       professional_debt_status: ['ABIERTA', 'SALDADA'],
       professional_status: [
         'PENDIENTE_VALIDACION_MATRICULA',
