@@ -1,4 +1,10 @@
-import { parseSummaryDraft, SUMMARY_FIELD_LIMITS } from './summary-draft';
+import {
+  mapSummaryDraft,
+  MAX_CORRECTION_LENGTH,
+  MAX_CORRECTIONS,
+  parseSummaryDraft,
+  SUMMARY_FIELD_LIMITS,
+} from './summary-draft';
 import { mergeTracks, parseTranscript, renderTranscript } from './transcript';
 
 describe('parseSummaryDraft', () => {
@@ -10,7 +16,54 @@ describe('parseSummaryDraft', () => {
   };
 
   it('test_should_trim_fields_given_valid_draft', () => {
-    expect(parseSummaryDraft(valid)).toEqual({ ...valid, reason: 'Control' });
+    expect(parseSummaryDraft(valid)).toEqual({
+      ...valid,
+      reason: 'Control',
+      corrections: [],
+    });
+  });
+
+  it('test_should_keep_corrections_given_draft_with_corrections', () => {
+    expect(
+      parseSummaryDraft({
+        ...valid,
+        corrections: [{ heard: ' En abril ', meant: 'enalapril' }],
+      })?.corrections,
+    ).toEqual([{ heard: 'En abril', meant: 'enalapril' }]);
+  });
+
+  it('test_should_drop_correction_given_empty_or_too_long_text', () => {
+    expect(
+      parseSummaryDraft({
+        ...valid,
+        corrections: [
+          { heard: '', meant: 'enalapril' },
+          { heard: 'x'.repeat(MAX_CORRECTION_LENGTH + 1), meant: 'y' },
+          { heard: 'bizo prolol', meant: 'bisoprolol' },
+        ],
+      })?.corrections,
+    ).toEqual([{ heard: 'bizo prolol', meant: 'bisoprolol' }]);
+  });
+
+  it('test_should_cap_corrections_given_more_than_the_limit', () => {
+    const many = Array.from({ length: MAX_CORRECTIONS + 5 }, (_, i) => ({
+      heard: `h${i}`,
+      meant: `m${i}`,
+    }));
+    expect(
+      parseSummaryDraft({ ...valid, corrections: many })?.corrections,
+    ).toHaveLength(MAX_CORRECTIONS);
+  });
+
+  it('test_should_reidentify_corrections_given_a_mapper', () => {
+    const draft = parseSummaryDraft({
+      ...valid,
+      corrections: [{ heard: '[PACIENTE]', meant: 'x' }],
+    })!;
+    expect(
+      mapSummaryDraft(draft, (t) => t.replace('[PACIENTE]', 'Rosa'))
+        .corrections,
+    ).toEqual([{ heard: 'Rosa', meant: 'x' }]);
   });
 
   it.each([
@@ -18,6 +71,11 @@ describe('parseSummaryDraft', () => {
     ['un campo de menos', { reason: 'x', findings: 'x', diagnosis: 'x' }],
     ['un campo que no es texto', { ...valid, plan: 3 }],
     ['un array', [valid]],
+    ['correcciones que no son lista', { ...valid, corrections: 'x' }],
+    [
+      'una corrección sin texto',
+      { ...valid, corrections: [{ heard: 'x', meant: 3 }] },
+    ],
     ['null', null],
     [
       'un campo más largo que el formulario',

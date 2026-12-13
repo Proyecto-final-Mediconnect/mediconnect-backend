@@ -25,8 +25,8 @@ export const MAX_AUDIO_CHUNK_BYTES = 384 * 1024;
 export const MAX_CHUNKS_PER_TRACK = 300;
 
 /**
- * Tope de bytes por pista: Whisper acepta hasta 25 MB por archivo (~2 h a 24
- * kbps). El conteo y el insert no son atómicos: dos subidas a la vez pueden
+ * Tope de bytes por pista: la API de transcripción de OpenAI acepta hasta 25 MB
+ * por archivo (~1 h 40 min a 32 kbps). El conteo y el insert no son atómicos: dos subidas a la vez pueden
  * pasarse por un fragmento, que no cambia nada.
  */
 export const MAX_TRACK_BYTES = 24 * 1024 * 1024;
