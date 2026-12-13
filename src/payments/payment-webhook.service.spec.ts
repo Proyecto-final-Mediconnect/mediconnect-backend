@@ -54,6 +54,7 @@ function mpPayment(
     mercadopagoFee: null,
     moneyReleaseDate: null,
     collectorId: null,
+    marketplaceFee: null,
     ...overrides,
   };
 }

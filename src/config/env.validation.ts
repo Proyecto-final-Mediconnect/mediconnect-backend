@@ -313,6 +313,30 @@ class EnvironmentVariables {
   @IsString()
   DATA_ENCRYPTION_KEYS?: string;
 
+  // Disparo del pipeline de IA en GitHub Actions (ENG-214). Opcionales: sin
+  // token no se dispara y el cron del workflow procesa la cola igual.
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsString()
+  AI_PIPELINE_GITHUB_TOKEN?: string;
+
+  @EmptyAsUndefined()
+  @IsOptional()
+  @Matches(/^[\w.-]+\/[\w.-]+$/, {
+    message: 'AI_PIPELINE_GITHUB_REPO debe ser <owner>/<repo>.',
+  })
+  AI_PIPELINE_GITHUB_REPO?: string;
+
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsString()
+  AI_PIPELINE_WORKFLOW?: string;
+
+  @EmptyAsUndefined()
+  @IsOptional()
+  @IsString()
+  AI_PIPELINE_REF?: string;
+
   // Cuenta SISA con permiso para el WS020 (ENG-244, ADR-021). Opcionales: sin
   // ellas la matrícula no se consulta en el REFEPS y la cola muestra "No se
   // pudo consultar". Son secretos: no van a logs.

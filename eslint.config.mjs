@@ -7,7 +7,8 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['eslint.config.mjs'],
+    // Generado por `pnpm supabase:types` (ENG-248): no se edita a mano.
+    ignores: ['eslint.config.mjs', 'src/supabase/database.types.ts'],
   },
   eslint.configs.recommended,
   ...tseslint.configs.recommendedTypeChecked,

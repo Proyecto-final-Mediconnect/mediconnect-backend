@@ -53,6 +53,17 @@ export const CLINICAL_ENTRY_RESOURCE_TYPE = 'ClinicalImpression';
 export const CORRECTION_REASON_EXTENSION =
   'urn:mediconnect:fhir:extension:correction-reason';
 
+/**
+ * URL de la extensión que marca un asiento como **asistido por IA** (ENG-214,
+ * ADR-020 punto 6): el profesional lo escribió a partir del resumen que propuso
+ * la IA, lo revisó y lo firmó. Es `urn:` por el mismo motivo que la de arriba.
+ *
+ * Solo aparece en los asientos asistidos: los demás salen sin la clave, así que
+ * su `content_hash` no cambió.
+ */
+export const AI_ASSISTED_EXTENSION =
+  'urn:mediconnect:fhir:extension:ai-assisted';
+
 /** Datos de la corrección, cuando el asiento es una (ENG-100). */
 export interface CorrectionContext {
   /** Entrada que este asiento corrige. */
@@ -77,6 +88,7 @@ export function toClinicalImpression(
   parties: { patientId: string; professionalId: string },
   effectiveAt: Date,
   correction?: CorrectionContext,
+  options: { aiAssisted?: boolean } = {},
 ): Record<string, unknown> {
   const resource: Record<string, unknown> = {
     resourceType: CLINICAL_ENTRY_RESOURCE_TYPE,
@@ -120,6 +132,13 @@ export function toClinicalImpression(
         url: CORRECTION_REASON_EXTENSION,
         valueString: correction.reason,
       },
+    ];
+  }
+
+  if (options.aiAssisted) {
+    resource.extension = [
+      ...((resource.extension as unknown[] | undefined) ?? []),
+      { url: AI_ASSISTED_EXTENSION, valueBoolean: true },
     ];
   }
 

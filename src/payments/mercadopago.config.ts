@@ -77,3 +77,11 @@ export const OAUTH_STATE_TTL_MINUTES = 10;
  * sobra para reintentar si MercadoPago falla.
  */
 export const TOKEN_REFRESH_WINDOW_DAYS = 30;
+
+/**
+ * ENG-257: renovaciones fallidas **seguidas** (timeout, 5xx) antes de marcar la
+ * cuenta `ERROR` y avisarle al profesional. Con el job diario son tres días
+ * seguidos: una caída breve de MercadoPago no avisa a nadie. Un refresh
+ * rechazado con `invalid_grant` pasa a `REVOCADA` en el primer intento.
+ */
+export const REFRESH_FAILURES_BEFORE_ERROR = 3;

@@ -194,6 +194,18 @@ describe('MercadoPagoService', () => {
       });
     });
 
+    it('test_should_allow_single_installment_given_new_preference', async () => {
+      await createPreference();
+
+      expect(bodyOf()).toMatchObject({ payment_methods: { installments: 1 } });
+    });
+
+    it('test_should_send_mediconnect_statement_descriptor_given_new_preference', async () => {
+      await createPreference();
+
+      expect(bodyOf()).toMatchObject({ statement_descriptor: 'MEDICONNECT' });
+    });
+
     // Sin external_reference, cuando llegue el webhook con un payment_id no hay
     // forma de saber qué turno confirmar.
     it('manda el external_reference y la notification_url', async () => {
@@ -364,6 +376,7 @@ describe('MercadoPagoService', () => {
         mercadopagoFee: null,
         moneyReleaseDate: null,
         collectorId: null,
+        marketplaceFee: null,
       });
     });
 
@@ -386,6 +399,8 @@ describe('MercadoPagoService', () => {
         mercadopagoFee: 980.55,
         moneyReleaseDate: '2026-09-17T12:00:00.000-03:00',
         collectorId: '555',
+        // ENG-254: la parte de la plataforma, para la conciliación del split.
+        marketplaceFee: 1500,
       });
     });
 

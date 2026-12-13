@@ -6,7 +6,6 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import type { appointment_status } from '../../generated/prisma';
 import { Prisma } from '../../generated/prisma/client';
 import { APPOINTMENT_SELECT, type AppointmentRow } from './appointment-row';
 import { resetAttendance } from './attendance-reset';
@@ -417,7 +416,7 @@ export class AppointmentClosingService {
     }
     if (!data) throw new NotFoundException('Ese turno no existe.');
 
-    const row = data as unknown as AppointmentRow;
+    const row: AppointmentRow = data;
     if (row.professional_id !== userId) {
       throw new ForbiddenException(
         'Solo el profesional del turno puede cerrarlo.',
@@ -542,7 +541,7 @@ export class AppointmentClosingService {
           where: {
             id: row.id,
             professional_id: actorId,
-            status: row.status as appointment_status,
+            status: row.status,
           },
           data: { status, updated_at: now },
         });
