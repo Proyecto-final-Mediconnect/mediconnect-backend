@@ -3,6 +3,7 @@ import type { ProfessionalAccountNoticesService } from '../notifications/profess
 import type { PrismaService } from '../prisma/prisma.service';
 import type { ProfessionalStatsService } from '../professionals/professional-stats.service';
 import { AdminService } from './admin.service';
+import type { LicenseCheckService } from './license-registry/license-check.service';
 
 const ADMIN = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const PRO = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -26,6 +27,7 @@ describe('AdminService · matrículas', () => {
   let stats: { get: jest.Mock };
   let notices: { licenseDecided: jest.Mock };
   let service: AdminService;
+  let licenseChecks: { latest: jest.Mock };
 
   const row = (
     id: string,
@@ -71,10 +73,12 @@ describe('AdminService · matrículas', () => {
     stats = {
       get: jest.fn().mockResolvedValue({ turnos: { completados: 3 } }),
     };
+    licenseChecks = { latest: jest.fn().mockResolvedValue(new Map()) };
     service = new AdminService(
       prisma as unknown as PrismaService,
       notices as unknown as ProfessionalAccountNoticesService,
       stats as unknown as ProfessionalStatsService,
+      licenseChecks as unknown as LicenseCheckService,
     );
   });
 
@@ -108,10 +112,29 @@ describe('AdminService · matrículas', () => {
           registeredAt: '2026-11-01T10:00:00.000Z',
           status: 'PENDIENTE_VALIDACION_MATRICULA',
           decision: null,
+          registryCheck: null,
         },
       ]);
       // Un pendiente no tiene decisión: no se consulta la auditoría.
       expect(prisma.auditLog.findMany).not.toHaveBeenCalled();
+    });
+
+    it('test_should_include_latest_refeps_check_given_pending_professional', async () => {
+      prisma.professional.findMany.mockResolvedValue([
+        row(PRO, '2026-11-01T10:00:00Z'),
+      ]);
+      const check = {
+        outcome: 'NO_COINCIDE',
+        mismatches: ['JURISDICCION'],
+        reason: null,
+        at: '2026-11-01T10:01:00.000Z',
+      };
+      licenseChecks.latest.mockResolvedValue(new Map([[PRO, check]]));
+
+      const cola = await service.licenseQueue('PENDIENTE_VALIDACION_MATRICULA');
+
+      expect(licenseChecks.latest).toHaveBeenCalledWith([PRO]);
+      expect(cola[0].registryCheck).toEqual(check);
     });
 
     it('los rechazados traen el motivo de la auditoría, la decisión más nueva primero', async () => {

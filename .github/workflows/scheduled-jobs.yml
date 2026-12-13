@@ -24,6 +24,8 @@ name: Scheduled Jobs (respaldo)
 #   canceló y cuyo plazo para elegir venció se reembolsan al 100 %.
 # - retry-pending-refunds (ENG-205): reintenta los reembolsos pendientes y da
 #   por perdidos, con aviso, los que pasaron 48 h.
+# - check-push-receipts (ENG-249): consulta los receipts de Expo Push y borra
+#   los tokens de los celulares dados de baja.
 #
 # Secrets que necesita (Settings → Secrets and variables → Actions):
 #   - RENDER_BACKEND_URL  el mismo que usa keepalive.yml.
@@ -136,6 +138,19 @@ jobs:
           curl -fsS --max-time 60 --retry 3 --retry-all-errors
           -X POST -H "Authorization: Bearer $JOBS_SECRET"
           "$RENDER_BACKEND_URL/internal/jobs/retry-pending-refunds"
+        env:
+          RENDER_BACKEND_URL: ${{ secrets.RENDER_BACKEND_URL }}
+          JOBS_SECRET: ${{ secrets.JOBS_SECRET }}
+
+  check-push-receipts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Consultar receipts de Expo Push
+        run: >-
+          curl -fsS --max-time 60 --retry 3 --retry-all-errors
+          -X POST -H "Authorization: Bearer $JOBS_SECRET"
+          "$RENDER_BACKEND_URL/internal/jobs/check-push-receipts"
         env:
           RENDER_BACKEND_URL: ${{ secrets.RENDER_BACKEND_URL }}
           JOBS_SECRET: ${{ secrets.JOBS_SECRET }}

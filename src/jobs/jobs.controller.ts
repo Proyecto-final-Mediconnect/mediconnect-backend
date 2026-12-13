@@ -1,4 +1,8 @@
 import {
+  LicenseRecheckService,
+  type LicenseRecheckSummary,
+} from '../admin/license-registry/license-recheck.service';
+import {
   Controller,
   Get,
   HttpCode,
@@ -31,6 +35,10 @@ import {
   AppointmentNotificationsService,
   type SendSummary,
 } from '../notifications/appointment-notifications.service';
+import {
+  PushService,
+  type ReceiptCheckSummary,
+} from '../notifications/push.service';
 import {
   PaymentReconciliationService,
   type ReconciliationSummary,
@@ -72,7 +80,9 @@ export class JobsController {
     private readonly paymentAccounts: MercadoPagoAccountService,
     private readonly splitActivation: SplitActivationNoticesService,
     private readonly aiSummaries: AiSummaryQueueService,
+    private readonly push: PushService,
     private readonly reconciliation: PaymentReconciliationService,
+    private readonly licenseRecheck: LicenseRecheckService,
   ) {}
 
   /**
@@ -184,6 +194,19 @@ export class JobsController {
   }
 
   /**
+   * ENG-249: consulta los receipts de Expo Push y borra los tokens de los
+   * celulares dados de baja (`DeviceNotRegistered`). Idempotente: un ticket ya
+   * resuelto deja de estar pendiente.
+   */
+  @Post('check-push-receipts')
+  @HttpCode(HttpStatus.OK)
+  checkPushReceipts(): Promise<ReceiptCheckSummary | SkippedRun> {
+    return this.runner.run('check-push-receipts', () =>
+      this.push.checkReceipts(),
+    );
+  }
+
+  /**
    * ENG-254: compara con MercadoPago los pagos del día anterior (y los que
    * tienen el desglose incompleto o una diferencia abierta) y registra las
    * diferencias en `payment_reconciliation_issues`. Completa el desglose que
@@ -238,5 +261,19 @@ export class JobsController {
         noShow: closed.filter((c) => c.status === 'NO_ASISTIO').length,
       };
     });
+  }
+
+  /**
+   * ENG-245 (ADR-021): vuelve a consultar en el REFEPS a los profesionales
+   * validados, de a pocos y con pausa por la cuota de SISA. Marca "a revisar"
+   * la matrícula que dejó de estar habilitada; nunca suspende. Sin credenciales
+   * SISA no hace nada.
+   */
+  @Post('recheck-validated-licenses')
+  @HttpCode(HttpStatus.OK)
+  recheckValidatedLicenses(): Promise<LicenseRecheckSummary | SkippedRun> {
+    return this.runner.run('recheck-validated-licenses', () =>
+      this.licenseRecheck.recheckDue(),
+    );
   }
 }
