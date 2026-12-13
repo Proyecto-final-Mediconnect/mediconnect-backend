@@ -170,9 +170,12 @@ enum summary_pipeline_status {
 }
 
 /// De quién es la pista de audio (ADR-020 punto 2: una pista por participante).
+/// `PACIENTE_RESPALDO` (ENG-268): la voz del paciente grabada en el navegador del
+/// profesional, tal como llega por la llamada. Se usa si falta la del paciente.
 enum audio_track {
   PROFESIONAL
   PACIENTE
+  PACIENTE_RESPALDO
 }
 
 /// Por qué un turno pasó a `A_REPROGRAMAR` sin que el profesional lo cancelara
