@@ -102,6 +102,36 @@ describe('DataExportService', () => {
     ]);
   });
 
+  it('test_should_export_verified_access_given_verified_column', async () => {
+    // ENG-139: `matriculaDeclarada` conserva su nombre y `matriculaVerificada`
+    // sale de la columna, aunque el profesional ya no tenga cuenta.
+    const inicio = new Date('2026-10-18T14:00:00.000Z');
+    prisma.mediPassSession.findMany.mockResolvedValue([
+      {
+        consultant_name: 'Ana Gómez',
+        consultant_license: 'MN 5555',
+        consultant_verified: true,
+        emergency_card_id: null,
+        started_at: inicio,
+        expires_at: new Date(inicio.getTime() + 30 * 60_000),
+        revoked_at: null,
+      },
+    ]);
+
+    const res = await service.export(USER, NOW);
+
+    expect(res).toHaveProperty('mediPass.accesos', [
+      expect.objectContaining({
+        consultante: 'Ana Gómez',
+        matriculaDeclarada: 'MN 5555',
+        matriculaVerificada: true,
+        entroCon: 'CODIGO',
+      }),
+    ]);
+    const select = prisma.mediPassSession.findMany.mock.calls[0][0].select;
+    expect(select).toHaveProperty('consultant_verified', true);
+  });
+
   it('todo se pide filtrado por quien pide', async () => {
     await service.export(USER, NOW);
 

@@ -266,7 +266,10 @@ describe('Tarjeta de emergencia del MediPass (ENG-176)', () => {
 
     it('sin código ni tarjeta también es 400', async () => {
       await expect(
-        service.openSession({ nombre: 'Dr. Pablo Rivas' }),
+        service.openSession({
+          nombre: 'Dr. Pablo Rivas',
+          matricula: 'MP 1234',
+        }),
       ).rejects.toThrow(BadRequestException);
     });
   });
