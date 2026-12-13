@@ -11,7 +11,7 @@
 //
 // Variables: DATABASE_URL, DATA_ENCRYPTION_KEYS, SUPABASE_URL,
 // SUPABASE_SERVICE_ROLE_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY. Opcionales:
-// AI_SUMMARY_MODEL, OPENAI_TRANSCRIPTION_MODEL, HF_CACHE_DIR.
+// AI_SUMMARY_MODEL, HF_CACHE_DIR.
 //
 // Si faltan las claves de los proveedores, no toma ningún trabajo: quedan en la
 // cola hasta que estén. Ningún log lleva contenido de una consulta.
@@ -35,10 +35,7 @@ import { PrismaPipelineStore } from '../src/ai-summaries/pipeline-store';
 import { ClinicalDataCipher } from '../src/common/crypto/clinical-data-cipher';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ClaudeSummarizer, DEFAULT_SUMMARY_MODEL } from './claude-summarizer';
-import {
-  DEFAULT_TRANSCRIPTION_MODEL,
-  OpenAITranscriber,
-} from './openai-transcriber';
+import { OpenAITranscriber } from './openai-transcriber';
 import { TransformersRecognizer } from './transformers-recognizer';
 
 /** Trabajos por vuelta. Se procesan de a uno; esto es cuántos se reservan. */
@@ -103,7 +100,6 @@ async function main(): Promise<number> {
     );
     const transcriber = new OpenAITranscriber(
       new OpenAI({ apiKey: process.env.OPENAI_API_KEY, ...PROVIDER_LIMITS }),
-      process.env.OPENAI_TRANSCRIPTION_MODEL || DEFAULT_TRANSCRIPTION_MODEL,
     );
     const summarizer = new ClaudeSummarizer(
       new Anthropic({
