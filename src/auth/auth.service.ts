@@ -13,6 +13,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { LoginDto } from './dto/login.dto';
+import { LicenseCheckService } from '../admin/license-registry/license-check.service';
 import { RegisterPatientDto } from './dto/register-patient.dto';
 import { RegisterProfessionalDto } from './dto/register-professional.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
@@ -66,6 +67,7 @@ export class AuthService {
     private readonly supabase: SupabaseService,
     private readonly prisma: PrismaService,
     private readonly enforcement: LegalEnforcement,
+    private readonly licenseChecks: LicenseCheckService,
   ) {}
 
   /**
@@ -288,6 +290,12 @@ export class AuthService {
 
     if (data.user && specialty) {
       await this.linkSpecialty(data.user.id, specialty.id);
+    }
+
+    // ENG-244: la matrícula se consulta en el REFEPS en segundo plano. No se
+    // espera: si SISA tarda o falla, el registro responde igual.
+    if (data.user) {
+      this.licenseChecks.checkInBackground(data.user.id);
     }
 
     return { message: GENERIC_REGISTER_MESSAGE };
