@@ -51,7 +51,9 @@ import {
   PaymentReconciliationService,
   type ReconciliationIssueView,
 } from '../payments/payment-reconciliation.service';
+import { ReturnRefundDto } from './dto/return-refund.dto';
 import { SettleDebtDto } from './dto/settle-debt.dto';
+import { ManualRefundsService } from '../payments/manual-refunds.service';
 import { UpdatePlatformSettingsDto } from './dto/update-platform-settings.dto';
 
 /**
@@ -71,6 +73,7 @@ export class AdminController {
     private readonly earnings: AdminEarningsService,
     private readonly reconciliation: PaymentReconciliationService,
     private readonly settings: PlatformSettingsService,
+    private readonly manualRefunds: ManualRefundsService,
   ) {}
 
   /**
@@ -222,6 +225,29 @@ export class AdminController {
     @Body() dto: SettleDebtDto,
   ) {
     return this.debts.settleManually(requireAuth(req).userId, id, dto.note);
+  }
+
+  /**
+   * `GET /admin/manual-refunds` (ENG-261): reembolsos que MercadoPago no pudo
+   * devolver y que falta devolverle al paciente por fuera.
+   */
+  @Get('manual-refunds')
+  listManualRefunds() {
+    return this.manualRefunds.listPending();
+  }
+
+  /** `POST /admin/manual-refunds/:id/returned`: ya se le devolvió al paciente. */
+  @Post('manual-refunds/:id/returned')
+  markRefundReturned(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: ReturnRefundDto,
+  ) {
+    return this.manualRefunds.markReturned(
+      requireAuth(req).userId,
+      id,
+      dto.note,
+    );
   }
 
   /**

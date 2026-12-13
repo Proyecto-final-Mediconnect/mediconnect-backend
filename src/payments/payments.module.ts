@@ -12,6 +12,7 @@ import {
 import { MercadoPagoAccountService } from './mercadopago-account.service';
 import { MercadoPagoService } from './mercadopago.service';
 import { MercadoPagoTokenCipher } from './mercadopago-token-cipher';
+import { ManualRefundsService } from './manual-refunds.service';
 import { PaymentReconciliationService } from './payment-reconciliation.service';
 import { PaymentWebhookService } from './payment-webhook.service';
 import { PaymentsWebhookController } from './payments-webhook.controller';
@@ -46,6 +47,7 @@ import { PaymentsWebhookController } from './payments-webhook.controller';
     MercadoPagoAccountService,
     // ENG-254: conciliación diaria con MercadoPago.
     PaymentReconciliationService,
+    ManualRefundsService,
     {
       provide: MercadoPagoTokenCipher,
       useFactory: () => MercadoPagoTokenCipher.fromEnv(),
@@ -57,6 +59,7 @@ import { PaymentsWebhookController } from './payments-webhook.controller';
     CancellationRefundService,
     MercadoPagoAccountService,
     PaymentReconciliationService,
+    ManualRefundsService,
   ],
 })
 export class PaymentsModule {}

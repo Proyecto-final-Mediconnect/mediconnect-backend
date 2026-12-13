@@ -205,18 +205,19 @@ model Profile {
   /// La confirmación del turno no entra: es parte del servicio, no publicidad.
   email_reminders Boolean   @default(true)
 
-  patient                  Patient?
-  professional             Professional?
-  notifications            Notification[]
-  push_tokens              PushToken[]
-  review_prompt_dismissals ReviewPromptDismissal[]
-  messages                 Message[]
-  moderated_reviews        Review[]                   @relation("ReviewModerator")
-  audit_logs               AuditLog[]
-  medipass_as_consultant   MediPassSession[]          @relation("MediPassConsultant")
-  medipass_revoked         MediPassSession[]          @relation("MediPassRevoker")
-  legal_acceptances        LegalAcceptance[]
-  debt_recoveries_recorded ProfessionalDebtRecovery[] @relation("DebtRecoveryRecorder")
+  patient                   Patient?
+  professional              Professional?
+  notifications             Notification[]
+  push_tokens               PushToken[]
+  review_prompt_dismissals  ReviewPromptDismissal[]
+  messages                  Message[]
+  moderated_reviews         Review[]                   @relation("ReviewModerator")
+  audit_logs                AuditLog[]
+  medipass_as_consultant    MediPassSession[]          @relation("MediPassConsultant")
+  medipass_revoked          MediPassSession[]          @relation("MediPassRevoker")
+  legal_acceptances         LegalAcceptance[]
+  debt_recoveries_recorded  ProfessionalDebtRecovery[] @relation("DebtRecoveryRecorder")
+  refunds_manually_returned Refund[]                   @relation("RefundManualReturner")
 
   @@map("profiles")
 }
@@ -716,9 +717,15 @@ model Refund {
   last_attempt_at       DateTime?     @db.Timestamptz(6)
   /// El último error de MercadoPago, para soporte. Nunca datos del paciente.
   last_error            String?
+  /// ENG-261: un RECHAZADO que alguien de MediConnect le devolvió al paciente por fuera.
+  manual_returned_at    DateTime?     @db.Timestamptz(6)
+  manual_returned_by    String?       @db.Uuid
+  /// Cómo se devolvió (p. ej. "Transferencia del 14/12, op. 123").
+  manual_return_note    String?
 
-  payment Payment           @relation(fields: [payment_id], references: [id])
-  debt    ProfessionalDebt?
+  payment        Payment           @relation(fields: [payment_id], references: [id])
+  debt           ProfessionalDebt?
+  manualReturner Profile?          @relation("RefundManualReturner", fields: [manual_returned_by], references: [id], onDelete: Restrict)
 
   @@index([payment_id])
   @@map("refunds")

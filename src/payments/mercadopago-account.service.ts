@@ -1,4 +1,5 @@
 import {
+  ConflictException,
   ForbiddenException,
   Injectable,
   Logger,
@@ -58,7 +59,17 @@ export class NoPaymentAccountError extends ServiceUnavailableException {
 }
 
 /** Cómo terminó la vuelta de MercadoPago: va en `?vinculacion=` de la pantalla. */
-export type LinkOutcome = 'ok' | 'cancelado' | 'vencido' | 'en-uso' | 'error';
+/**
+ * `turnos-pendientes` (ENG-261): quiso cambiar a otra cuenta teniendo turnos
+ * pagados con la actual que todavía se pueden cancelar.
+ */
+export type LinkOutcome =
+  | 'ok'
+  | 'cancelado'
+  | 'vencido'
+  | 'en-uso'
+  | 'turnos-pendientes'
+  | 'error';
 
 /** Respuesta de `POST /oauth/token`. */
 interface OAuthTokenResponse {
@@ -216,14 +227,10 @@ export class MercadoPagoAccountService {
         ? 'SIN_VINCULAR'
         : row.status;
     const linked = status !== 'SIN_VINCULAR';
-    const upcomingSplitAppointments = await this.prisma.appointment.count({
-      where: {
-        professional_id: professionalId,
-        status: { in: ['CONFIRMADO', 'A_REPROGRAMAR'] },
-        scheduled_at: { gte: now },
-        payment: { model: 'SPLIT', status: 'APROBADO' },
-      },
-    });
+    const upcomingSplitAppointments = await this.countUpcomingSplit(
+      professionalId,
+      now,
+    );
     return {
       available: this.isAvailable(),
       status,
@@ -232,6 +239,21 @@ export class MercadoPagoAccountService {
       liveMode: linked ? (row?.live_mode ?? null) : null,
       upcomingSplitAppointments,
     };
+  }
+
+  /**
+   * Turnos por venir cobrados con split: si se cancelan, el reembolso sale de
+   * la cuenta de MercadoPago del profesional con su token.
+   */
+  private countUpcomingSplit(professionalId: string, now: Date) {
+    return this.prisma.appointment.count({
+      where: {
+        professional_id: professionalId,
+        status: { in: ['CONFIRMADO', 'A_REPROGRAMAR'] },
+        scheduled_at: { gte: now },
+        payment: { model: 'SPLIT', status: 'APROBADO' },
+      },
+    });
   }
 
   /** Paso 1: la URL de autorización de MercadoPago. */
@@ -355,6 +377,18 @@ export class MercadoPagoAccountService {
     if (taken) {
       return this.returnUrl(origen, 'en-uso');
     }
+    // ENG-261: los turnos pagados con split se reembolsan con el token de la
+    // cuenta que cobró. Si se reemplaza por otra, esos reembolsos ya no salen
+    // por MercadoPago. Una cuenta revocada o desvinculada sí se puede cambiar:
+    // con ella tampoco se podía devolver nada.
+    if (
+      row.mp_user_id &&
+      row.mp_user_id !== mpUserId &&
+      (row.status === 'VINCULADA' || row.status === 'ERROR') &&
+      (await this.countUpcomingSplit(professionalId, now)) > 0
+    ) {
+      return this.returnUrl(origen, 'turnos-pendientes');
+    }
 
     await this.prisma.$transaction([
       this.prisma.professionalPaymentAccount.update({
@@ -386,9 +420,26 @@ export class MercadoPagoAccountService {
     return this.returnUrl(origen, 'ok');
   }
 
-  /** Desvincula: borra los tokens y deja registro. La fila queda como historial. */
-  async unlink(professionalId: string): Promise<PaymentAccountView> {
+  /**
+   * Desvincula: borra los tokens y deja registro. La fila queda como historial.
+   *
+   * ENG-261: no deja desvincular con turnos pagados con split que todavía se
+   * pueden cancelar. Sin el token, su reembolso no sale por MercadoPago y hay que
+   * devolverlo a mano (ENG-256). Con el turno ya atendido o cancelado, sí.
+   */
+  async unlink(
+    professionalId: string,
+    now: Date = new Date(),
+  ): Promise<PaymentAccountView> {
     await this.assertProfessional(professionalId);
+    const pendientes = await this.countUpcomingSplit(professionalId, now);
+    if (pendientes > 0) {
+      throw new ConflictException(
+        pendientes === 1
+          ? 'Tenés 1 turno pagado que todavía se puede cancelar. Vas a poder desvincular la cuenta cuando ese turno pase o se cancele.'
+          : `Tenés ${pendientes} turnos pagados que todavía se pueden cancelar. Vas a poder desvincular la cuenta cuando esos turnos pasen o se cancelen.`,
+      );
+    }
     const row = await this.prisma.professionalPaymentAccount.findUnique({
       where: { professional_id: professionalId },
       select: { status: true, mp_user_id: true },

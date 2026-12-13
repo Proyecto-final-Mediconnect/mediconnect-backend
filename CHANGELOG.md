@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `https://…/` value doesn't produce a `//auth/v1` issuer that fails JWT checks
 
 ### Added
+- Manual refunds list for admins: `GET /admin/manual-refunds` lists the rejected
+  refunds that still have to be paid back to the patient outside MercadoPago, and
+  `POST /admin/manual-refunds/:id/returned` records who paid them back and how (ENG-261)
+- A professional can no longer unlink or switch their MercadoPago account while they
+  have upcoming split-paid appointments, because those refunds need that account (ENG-261)
 - `POST /auth/mobile/login` and `POST /auth/mobile/refresh` for the mobile app
   (ENG-114): same `AuthService` flow as the web routes, but the tokens travel in
   the body (so the app can keep them in `expo-secure-store` and send them as
