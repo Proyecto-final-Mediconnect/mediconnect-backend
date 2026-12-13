@@ -491,7 +491,7 @@ export class AppointmentsService {
       );
     }
 
-    return this.toViews((data ?? []) as unknown as AppointmentRow[], userId);
+    return this.toViews(data ?? [], userId);
   }
 
   /**
@@ -687,7 +687,7 @@ export class AppointmentsService {
       throw new NotFoundException('Ese turno no existe.');
     }
 
-    const row = data as unknown as AppointmentRow;
+    const row: AppointmentRow = data;
 
     // El profesional SÍ ve el turno (la policy de select cubre los dos roles),
     // pero el criterio de aceptación dice "el paciente puede cancelar". Que el
@@ -773,9 +773,8 @@ export class AppointmentsService {
       throw new NotFoundException('Ese turno no existe.');
     }
 
-    const row = data as unknown as AppointmentRow & {
-      created_at: string;
-    } & FrozenPolicyColumns;
+    const row: AppointmentRow & { created_at: string } & FrozenPolicyColumns =
+      data;
 
     if (row.patient_id !== userId) {
       throw new ForbiddenException(
@@ -1286,13 +1285,7 @@ export class AppointmentsService {
       );
     }
 
-    const rows = (
-      (data ?? []) as unknown as {
-        id: string;
-        scheduled_at: string;
-        duration_minutes: number;
-      }[]
-    ).filter(
+    const rows = (data ?? []).filter(
       (row) =>
         excludeAppointmentId === undefined || row.id !== excludeAppointmentId,
     );

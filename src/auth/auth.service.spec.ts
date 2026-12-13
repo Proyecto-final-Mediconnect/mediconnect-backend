@@ -1,3 +1,4 @@
+import type { LicenseCheckService } from '../admin/license-registry/license-check.service';
 import {
   BadRequestException,
   HttpException,
@@ -60,6 +61,7 @@ describe('AuthService', () => {
   let findUniqueSpecialty: jest.Mock;
   let findManySpecialties: jest.Mock;
   let linkSpecialty: jest.Mock;
+  let checkInBackground: jest.Mock;
   const CLINICA = {
     id: '11111111-1111-4111-8111-111111111111',
     name: 'Clínica Médica',
@@ -107,7 +109,10 @@ describe('AuthService', () => {
     const enforcementMock = {
       isEnabled: () => legalEnforcementEnabled,
     } as unknown as LegalEnforcement;
-    service = new AuthService(supabaseMock, prismaMock, enforcementMock);
+    checkInBackground = jest.fn();
+    service = new AuthService(supabaseMock, prismaMock, enforcementMock, {
+      checkInBackground,
+    } as unknown as LicenseCheckService);
   });
 
   describe('aceptación legal (ENG-140)', () => {
@@ -315,6 +320,28 @@ describe('AuthService', () => {
       constructor: ServiceUnavailableException,
       message: expect.not.stringContaining('fetch failed'),
     });
+  });
+
+  it('test_should_check_license_in_background_given_new_professional', async () => {
+    signUp.mockResolvedValue({
+      data: { user: { id: 'pro-1', identities: [{ id: 'abc' }] } },
+      error: null,
+    });
+
+    await service.registerProfessional(proDto, ctx);
+
+    expect(checkInBackground).toHaveBeenCalledWith('pro-1');
+  });
+
+  it('test_should_not_check_license_given_email_already_registered', async () => {
+    signUp.mockResolvedValue({
+      data: { user: { id: 'pro-1', identities: [] } },
+      error: null,
+    });
+
+    await service.registerProfessional(proDto, ctx);
+
+    expect(checkInBackground).not.toHaveBeenCalled();
   });
 
   it('registra un profesional enviando role y datos en options.data', async () => {

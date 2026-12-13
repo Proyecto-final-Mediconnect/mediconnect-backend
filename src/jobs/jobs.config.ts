@@ -26,8 +26,16 @@ export const JOBS = {
   'refresh-mercadopago-tokens': { everyMinutes: 1440 },
   /** ENG-255: avisa a quien no vinculó su cuenta cuándo se prende el split. */
   'notify-split-activation': { everyMinutes: 1440 },
+  /** ENG-214: encola las consultas grabadas y dispara el pipeline de IA. */
+  'enqueue-ai-summaries': { everyMinutes: 1 },
+  /** ENG-214 (ADR-020 §7): transcripciones a los 30 días y audio a las 72 h. */
+  'purge-ai-data': { everyMinutes: 1440 },
+  /** ENG-249: los receipts de Expo Push se consultan 15 min después del envío. */
+  'check-push-receipts': { everyMinutes: 15 },
   /** ENG-254: concilia los pagos del día anterior con MercadoPago. */
   'reconcile-payments': { everyMinutes: 1440 },
+  /** ENG-245 (ADR-021): de a pocos, cada validado una vez por semana. */
+  'recheck-validated-licenses': { everyMinutes: 60 },
 } as const satisfies Record<string, { everyMinutes: number }>;
 
 export type JobName = keyof typeof JOBS;

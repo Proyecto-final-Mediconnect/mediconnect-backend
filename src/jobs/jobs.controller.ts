@@ -1,4 +1,8 @@
 import {
+  LicenseRecheckService,
+  type LicenseRecheckSummary,
+} from '../admin/license-registry/license-recheck.service';
+import {
   Controller,
   Get,
   HttpCode,
@@ -7,6 +11,11 @@ import {
   ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
+import {
+  AiSummaryQueueService,
+  type PurgeSummary,
+  type QueueSweepSummary,
+} from '../ai-summaries/ai-summary-queue.service';
 import { AppointmentClosingService } from '../appointments/appointment-closing.service';
 import {
   ProfessionalCancellationService,
@@ -26,6 +35,10 @@ import {
   AppointmentNotificationsService,
   type SendSummary,
 } from '../notifications/appointment-notifications.service';
+import {
+  PushService,
+  type ReceiptCheckSummary,
+} from '../notifications/push.service';
 import {
   PaymentReconciliationService,
   type ReconciliationSummary,
@@ -66,7 +79,10 @@ export class JobsController {
     private readonly refunds: CancellationRefundService,
     private readonly paymentAccounts: MercadoPagoAccountService,
     private readonly splitActivation: SplitActivationNoticesService,
+    private readonly aiSummaries: AiSummaryQueueService,
+    private readonly push: PushService,
     private readonly reconciliation: PaymentReconciliationService,
+    private readonly licenseRecheck: LicenseRecheckService,
   ) {}
 
   /**
@@ -178,6 +194,19 @@ export class JobsController {
   }
 
   /**
+   * ENG-249: consulta los receipts de Expo Push y borra los tokens de los
+   * celulares dados de baja (`DeviceNotRegistered`). Idempotente: un ticket ya
+   * resuelto deja de estar pendiente.
+   */
+  @Post('check-push-receipts')
+  @HttpCode(HttpStatus.OK)
+  checkPushReceipts(): Promise<ReceiptCheckSummary | SkippedRun> {
+    return this.runner.run('check-push-receipts', () =>
+      this.push.checkReceipts(),
+    );
+  }
+
+  /**
    * ENG-254: compara con MercadoPago los pagos del día anterior (y los que
    * tienen el desglose incompleto o una diferencia abierta) y registra las
    * diferencias en `payment_reconciliation_issues`. Completa el desglose que
@@ -190,6 +219,30 @@ export class JobsController {
     return this.runner.run('reconcile-payments', () =>
       this.reconciliation.reconcile(),
     );
+  }
+
+  /**
+   * ENG-214: encola las consultas grabadas que terminaron y, si hay trabajo
+   * vencido (nuevo o un reintento), dispara el workflow del pipeline de IA en
+   * GitHub Actions. Idempotente: una fila por consulta.
+   */
+  @Post('enqueue-ai-summaries')
+  @HttpCode(HttpStatus.OK)
+  enqueueAiSummaries(): Promise<QueueSweepSummary | SkippedRun> {
+    return this.runner.run('enqueue-ai-summaries', () =>
+      this.aiSummaries.sweep(),
+    );
+  }
+
+  /**
+   * ENG-214 (ADR-020 §7): descarta los borradores que nadie revisó en 30 días,
+   * borra las transcripciones 30 días después de validar o descartar el
+   * resumen, y el audio que quedó después de 72 h.
+   */
+  @Post('purge-ai-data')
+  @HttpCode(HttpStatus.OK)
+  purgeAiData(): Promise<PurgeSummary | SkippedRun> {
+    return this.runner.run('purge-ai-data', () => this.aiSummaries.purge());
   }
 
   /**
@@ -208,5 +261,19 @@ export class JobsController {
         noShow: closed.filter((c) => c.status === 'NO_ASISTIO').length,
       };
     });
+  }
+
+  /**
+   * ENG-245 (ADR-021): vuelve a consultar en el REFEPS a los profesionales
+   * validados, de a pocos y con pausa por la cuota de SISA. Marca "a revisar"
+   * la matrícula que dejó de estar habilitada; nunca suspende. Sin credenciales
+   * SISA no hace nada.
+   */
+  @Post('recheck-validated-licenses')
+  @HttpCode(HttpStatus.OK)
+  recheckValidatedLicenses(): Promise<LicenseRecheckSummary | SkippedRun> {
+    return this.runner.run('recheck-validated-licenses', () =>
+      this.licenseRecheck.recheckDue(),
+    );
   }
 }

@@ -19,6 +19,19 @@ describe('renderInAppNotification', () => {
     );
   });
 
+  it('test_should_name_professional_given_verified_access', () => {
+    // ENG-139: con cuenta validada, nombre y matrícula salen de la base.
+    expect(
+      renderInAppNotification('MEDIPASS_ACCESO', {
+        consultante: 'Ana Gómez',
+        matricula: 'MN 5555',
+        verificada: true,
+      }).body,
+    ).toBe(
+      'Ana Gómez (matrícula MN 5555, verificada) abrió tu MediPass con tu código. Si no lo reconocés, cortale el acceso.',
+    );
+  });
+
   it('MediPass abierto con la tarjeta de emergencia: lo dice (ENG-176)', () => {
     expect(
       renderInAppNotification('MEDIPASS_ACCESO', {
@@ -294,6 +307,26 @@ describe('aviso de activación del cobro con split (ENG-255)', () => {
   it('test_should_render_split_activation_without_date_given_missing_payload', () => {
     expect(renderInAppNotification('ACTIVACION_COBRO_SPLIT', {}).body).toMatch(
       /^Pronto /,
+    );
+  });
+});
+
+describe('aviso de resumen con IA listo (ENG-214)', () => {
+  it('test_should_render_ready_summary_with_patient_and_date', () => {
+    const { title, body } = renderInAppNotification('RESUMEN_IA_LISTO', {
+      patient: 'Rosa Paz',
+      scheduledAt: '2026-12-10T13:30:00.000Z',
+    });
+    expect(title).toBe('Resumen listo para revisar');
+    expect(body).toMatch(
+      /^El resumen de la consulta con Rosa Paz del jueves, 10 de diciembre a las 10:30 está listo\./,
+    );
+    expect(body).toContain('antes de guardarlo en la historia clínica');
+  });
+
+  it('test_should_render_ready_summary_given_missing_payload', () => {
+    expect(renderInAppNotification('RESUMEN_IA_LISTO', {}).body).toMatch(
+      /^El resumen de la consulta está listo\./,
     );
   });
 });

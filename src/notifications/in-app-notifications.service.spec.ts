@@ -424,6 +424,26 @@ describe('InAppNotificationsService', () => {
         title: 'La cuenta de MercadoPago de Ana García se desvinculó',
       });
     });
+
+    it('test_should_include_consultation_given_ready_ai_summary_notice', async () => {
+      prisma.notification.findMany.mockResolvedValue([
+        {
+          id: 'n-3',
+          type: 'RESUMEN_IA_LISTO',
+          payload: { consultationId: 'c-1', appointmentId: APPOINTMENT_ID },
+          appointment_id: APPOINTMENT_ID,
+          created_at: NOW,
+          read_at: null,
+        },
+      ]);
+
+      const { notifications } = await service.listMine(USER_ID);
+
+      expect(notifications[0]).toMatchObject({
+        consultationId: 'c-1',
+        title: 'Resumen listo para revisar',
+      });
+    });
   });
 
   describe('notifyMediPassAccess (ENG-177)', () => {
@@ -465,6 +485,42 @@ describe('InAppNotificationsService', () => {
       await service.notifyMediPassAccess('paciente-1', ACCESO, NOW_AVISO);
 
       expect(prisma.notification.create).toHaveBeenCalledTimes(1);
+    });
+
+    // ENG-139: con los datos públicos de un profesional validado, un anónimo no
+    // puede entrar sin que el paciente se entere (ni al revés).
+    it.each([
+      [true, false],
+      [false, true],
+    ])(
+      'no confunde verificada=%s con verificada=%s del mismo consultante',
+      async (anterior, actual) => {
+        prisma.notification.findMany.mockResolvedValue([
+          { payload: { ...ACCESO, verificada: anterior } },
+        ]);
+
+        await service.notifyMediPassAccess(
+          'paciente-1',
+          { ...ACCESO, verificada: actual },
+          NOW_AVISO,
+        );
+
+        expect(prisma.notification.create).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('omite el aviso repetido de un acceso verificado', async () => {
+      prisma.notification.findMany.mockResolvedValue([
+        { payload: { ...ACCESO, verificada: true } },
+      ]);
+
+      await service.notifyMediPassAccess(
+        'paciente-1',
+        { ...ACCESO, verificada: true },
+        NOW_AVISO,
+      );
+
+      expect(prisma.notification.create).not.toHaveBeenCalled();
     });
 
     it('si falla, no tira: la ficha del médico no puede depender del aviso', async () => {
