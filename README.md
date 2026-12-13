@@ -336,7 +336,8 @@ backend las sigue leyendo, pero no están protegidas en la base.
 - **Es idempotente**, y antes de escribir cada entrada comprueba que el
   cifrado se pueda abrir y dé el contenido original.
 - Deja en `audit_logs` una fila `CLINICAL_RECORD_ENCRYPTED_AT_REST` por
-  paciente, con cuántas entradas se cifraron.
+  entrada cifrada (`resource_id` = paciente, `metadata.entry_id`), en la misma
+  transacción que el UPDATE: si la corrida se corta, lo ya cifrado tiene su fila.
 
 Procedimiento (en producción, con el OK del equipo):
 

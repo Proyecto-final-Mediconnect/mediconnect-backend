@@ -200,7 +200,71 @@ describe('Cifrar la HC que quedó en claro (integration)', () => {
         },
         select: { metadata: true },
       }),
-    ).resolves.toEqual([{ metadata: { entries: 2 } }]);
+    ).resolves.toEqual(
+      expect.arrayContaining(
+        after.map((row) => ({ metadata: { entry_id: row.id } })),
+      ),
+    );
+    await expect(
+      prisma.auditLog.count({
+        where: {
+          resource_id: patientId,
+          action: CLINICAL_RECORD_ENCRYPTED_AT_REST,
+        },
+      }),
+    ).resolves.toBe(2);
+  });
+
+  it('test_should_keep_security_definer_and_search_path_given_migration', async () => {
+    // Regresión (review de #193): `create or replace` sin repetir los atributos
+    // deshacía el endurecimiento de ENG-126.
+    await installAppendOnlyTrigger();
+
+    const [fn] = await prisma.$queryRaw<
+      { prosecdef: boolean; proconfig: string[] | null }[]
+    >`
+      select prosecdef, proconfig
+        from pg_proc
+       where oid = 'public.clinical_record_entries_block_mutation()'::regprocedure`;
+
+    expect(fn.prosecdef).toBe(true);
+    expect(fn.proconfig).toEqual(['search_path=public, pg_temp']);
+  });
+
+  it('test_should_leave_audit_for_each_encrypted_entry_given_run_cut_midway', async () => {
+    // Regresión (review de #193): si la corrida se cortaba, lo ya cifrado
+    // quedaba sin fila en audit_logs.
+    const patientId = await createPatientWithPlainHistory();
+    await installAppendOnlyTrigger();
+    let calls = 0;
+    const failing = Object.create(encrypted) as ClinicalDataCipher;
+    failing.sealJson = (
+      ...args: Parameters<ClinicalDataCipher['sealJson']>
+    ) => {
+      calls += 1;
+      if (calls === 2) return Promise.reject(new Error('se cortó'));
+      return encrypted.sealJson(...args);
+    };
+
+    await expect(
+      encryptExistingEntries(db, failing, { apply: true }),
+    ).rejects.toThrow('se cortó');
+
+    const sealedIds = (await rawEntries(patientId))
+      .filter((row) => Object.keys(row.content as object).includes('$enc'))
+      .map((row) => row.id);
+    const audited = await prisma.auditLog.findMany({
+      where: {
+        resource_id: patientId,
+        action: CLINICAL_RECORD_ENCRYPTED_AT_REST,
+      },
+      select: { metadata: true },
+    });
+    expect(
+      audited
+        .map((row) => (row.metadata as { entry_id: string }).entry_id)
+        .sort(),
+    ).toEqual([...sealedIds].sort());
   });
 
   it('test_should_skip_already_encrypted_entries_given_second_run', async () => {

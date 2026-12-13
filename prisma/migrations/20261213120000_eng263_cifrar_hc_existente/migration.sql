@@ -18,10 +18,19 @@
 -- a hashear. Un sobre que no corresponda al contenido original (alguien que use
 -- esta excepción para otra cosa) no descifra o da otro hash: queda detectado,
 -- igual que cualquier otra manipulación.
+--
+-- `create or replace` reemplaza todos los atributos de la función: se repiten
+-- `security definer` y `set search_path = public, pg_temp` de ENG-126 (punto 1).
+-- Sin eso la función volvería a SECURITY INVOKER y resolvería `?`, `-`, `=`,
+-- `jsonb_object_keys` y `to_jsonb` con el search_path de quien hace el UPDATE.
 
 --;;
 create or replace function clinical_record_entries_block_mutation()
-returns trigger as $$
+returns trigger
+language plpgsql
+security definer
+set search_path = public, pg_temp
+as $$
 begin
   if tg_op = 'UPDATE'
      and current_setting('mediconnect.encrypt_existing', true) = 'on'
@@ -39,4 +48,4 @@ begin
     tg_op
     using errcode = '42501';
 end;
-$$ language plpgsql;
+$$;

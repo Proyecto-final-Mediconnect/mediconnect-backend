@@ -6,7 +6,10 @@ import type {
 } from '../common/crypto/clinical-data-cipher';
 import { clinicalContentAt } from '../common/crypto/data-encryption';
 
-/** Queda en `audit_logs`, una por paciente: cuántas entradas se cifraron. */
+/**
+ * Queda en `audit_logs`, una por entrada cifrada, en la misma transacción que el
+ * UPDATE: si la corrida se corta, cada entrada cifrada ya tiene su fila.
+ */
 export const CLINICAL_RECORD_ENCRYPTED_AT_REST =
   'CLINICAL_RECORD_ENCRYPTED_AT_REST';
 
@@ -40,6 +43,9 @@ interface PlainRow {
  * - El hash de la cadena no cambia (se calcula sobre el contenido en claro) y
  *   el trigger append-only solo deja pasar este cambio con
  *   `mediconnect.encrypt_existing` (migración ENG-263).
+ * - La fila de auditoría de cada entrada se escribe en la misma transacción
+ *   que su UPDATE: no hay entrada cifrada sin rastro (Ley 26.529), aunque la
+ *   corrida se corte a la mitad.
  * - Nunca imprime contenido ni claves.
  */
 export async function encryptExistingEntries(
@@ -57,7 +63,7 @@ export async function encryptExistingEntries(
     skipped: 0,
     patients: 0,
   };
-  const perPatient = new Map<string, number>();
+  const patients = new Set<string>();
   const openers = new Map<string, PatientOpener>();
 
   let cursor = '00000000-0000-0000-0000-000000000000';
@@ -92,36 +98,34 @@ export async function encryptExistingEntries(
 
       const updated = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`select set_config('mediconnect.encrypt_existing', 'on', true)`;
-        return tx.$executeRaw`
+        const count = await tx.$executeRaw`
           update public.clinical_record_entries
              set content = ${JSON.stringify(sealed)}::jsonb
            where id = ${row.id}::uuid
              and not (jsonb_typeof(content) = 'object' and content ? '$enc')`;
+        if (count === 1) {
+          await tx.auditLog.create({
+            data: {
+              actor_id: null,
+              action: CLINICAL_RECORD_ENCRYPTED_AT_REST,
+              resource_type: 'patients',
+              resource_id: row.patient_id,
+              metadata: { entry_id: row.id },
+            },
+          });
+        }
+        return count;
       });
       if (updated === 1) {
         summary.encrypted += 1;
-        perPatient.set(
-          row.patient_id,
-          (perPatient.get(row.patient_id) ?? 0) + 1,
-        );
+        patients.add(row.patient_id);
       } else {
         summary.skipped += 1;
       }
     }
   }
 
-  for (const [patientId, entries] of perPatient) {
-    await prisma.auditLog.create({
-      data: {
-        actor_id: null,
-        action: CLINICAL_RECORD_ENCRYPTED_AT_REST,
-        resource_type: 'patients',
-        resource_id: patientId,
-        metadata: { entries },
-      },
-    });
-  }
-  summary.patients = perPatient.size;
+  summary.patients = patients.size;
   return summary;
 }
 
