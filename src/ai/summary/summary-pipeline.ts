@@ -81,12 +81,14 @@ export interface PipelineStore {
   ): Promise<void>;
 }
 
-/** Una pista entera, ya descifrada y con los fragmentos unidos en orden. */
+/** Una grabación entera, ya descifrada y con los fragmentos unidos en orden. */
 export interface AudioTrack {
   speaker: Speaker;
   audio: Buffer;
   /** Para el nombre del archivo que espera el proveedor (`webm`, `ogg`). */
   extension: string;
+  /** Cuántos segundos después de la primera grabación de la consulta empezó. */
+  offsetSec?: number;
 }
 
 export interface AudioSource {
@@ -224,9 +226,37 @@ export class SummaryPipeline {
     }
 
     const bySpeaker: Partial<Record<Speaker, TrackSegment[]>> = {};
+    let skipped: PipelineError | null = null;
     for (const track of tracks) {
       const started = Date.now();
-      bySpeaker[track.speaker] = await this.transcriber.transcribe(track);
+      let segments: TrackSegment[];
+      try {
+        segments = await this.transcriber.transcribe(track);
+      } catch (err) {
+        // Una grabación que el proveedor rechaza (un fragmento corrupto, una
+        // de menos de 0,1 s tras recargar) no tira las demás: se omite. Una
+        // caída sí corta, para reintentar todo antes de borrar el audio.
+        if (!(err instanceof PipelineError) || err.retryable) throw err;
+        skipped = err;
+        this.logger.error(
+          `Resumen ${job.id}: se omite una grabación de ${track.speaker} (${err.code}).`,
+        );
+        await this.store.audit(job, 'AI_TRANSCRIPTION_CALL', {
+          provider: this.transcriber.name,
+          track: track.speaker,
+          bytes: track.audio.length,
+          durationMs: Date.now() - started,
+          skipped: true,
+        });
+        continue;
+      }
+      bySpeaker[track.speaker] = [
+        ...(bySpeaker[track.speaker] ?? []),
+        ...segments.map((segment) => ({
+          ...segment,
+          startSec: segment.startSec + (track.offsetSec ?? 0),
+        })),
+      ];
       await this.store.audit(job, 'AI_TRANSCRIPTION_CALL', {
         provider: this.transcriber.name,
         track: track.speaker,
@@ -237,6 +267,8 @@ export class SummaryPipeline {
 
     const transcript = mergeTracks(bySpeaker);
     if (transcript.segments.length === 0) {
+      // Si no se pudo transcribir ninguna, el error es ese y no "audio vacío".
+      if (skipped && !Object.keys(bySpeaker).length) throw skipped;
       throw new PipelineError('AUDIO_VACIO', false);
     }
 

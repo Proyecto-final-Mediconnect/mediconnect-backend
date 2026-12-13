@@ -50,7 +50,7 @@ describe('consultationRoomProperties', () => {
   const EXP = 1_800_000_000;
 
   it('cierra la sala y expulsa a todos al expirar', () => {
-    const props = consultationRoomProperties(EXP, 'off');
+    const props = consultationRoomProperties(EXP);
 
     expect(props.exp).toBe(EXP);
     // Sin `eject_at_room_exp`, `exp` solo impide entrar: los que ya están adentro
@@ -59,23 +59,17 @@ describe('consultationRoomProperties', () => {
   });
 
   it('limita la sala a dos participantes', () => {
-    expect(consultationRoomProperties(EXP, 'off').max_participants).toBe(2);
+    expect(consultationRoomProperties(EXP).max_participants).toBe(2);
   });
 
   it('apaga el chat del Prebuilt', () => {
     // El chat de la sala es efímero: lo que se escriba ahí no queda en la
     // historia clínica. El chat persistente del producto es EP-08.
-    expect(consultationRoomProperties(EXP, 'off').enable_chat).toBe(false);
+    expect(consultationRoomProperties(EXP).enable_chat).toBe(false);
   });
 
-  it('deja la grabación apagada por defecto', () => {
-    expect(consultationRoomProperties(EXP, 'off').enable_recording).toBe(false);
-  });
-
-  it('pide grabación de solo audio cuando el entorno la habilita', () => {
-    expect(
-      consultationRoomProperties(EXP, 'cloud-audio-only').enable_recording,
-    ).toBe('cloud-audio-only');
+  it('nunca graba en Daily: el audio lo graba el navegador', () => {
+    expect(consultationRoomProperties(EXP).enable_recording).toBe(false);
   });
 });
 
