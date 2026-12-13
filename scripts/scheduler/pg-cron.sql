@@ -120,6 +120,8 @@ select cron.schedule('mediconnect-resolve-reprogram-deadlines', '3-59/5 * * * *'
   $$select scheduler.trigger_job('resolve-reprogram-deadlines')$$);
 select cron.schedule('mediconnect-retry-pending-refunds', '4-59/15 * * * *',
   $$select scheduler.trigger_job('retry-pending-refunds')$$);
+select cron.schedule('mediconnect-check-push-receipts', '9-59/15 * * * *',
+  $$select scheduler.trigger_job('check-push-receipts')$$);
 select cron.schedule('mediconnect-refresh-mercadopago-tokens', '37 4 * * *',
   $$select scheduler.trigger_job('refresh-mercadopago-tokens')$$);
 select cron.schedule('mediconnect-notify-split-activation', '0 11 * * *',
@@ -132,6 +134,9 @@ select cron.schedule('mediconnect-purge-ai-data', '47 4 * * *',
 -- ENG-254: 6:15 de Argentina, con el día anterior ya cerrado.
 select cron.schedule('mediconnect-reconcile-payments', '15 9 * * *',
   $$select scheduler.trigger_job('reconcile-payments')$$);
+-- ENG-245: de a pocos por la cuota de SISA; cada validado, una vez por semana.
+select cron.schedule('mediconnect-recheck-validated-licenses', '23 * * * *',
+  $$select scheduler.trigger_job('recheck-validated-licenses')$$);
 
 -- Limpieza: la bitácora no crece sin control.
 select cron.schedule('mediconnect-purge-job-runs', '17 3 * * *',

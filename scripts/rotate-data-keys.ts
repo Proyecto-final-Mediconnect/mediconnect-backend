@@ -14,7 +14,8 @@
 //        node --env-file=.env --import tsx scripts/rotate-data-keys.ts
 //   3. Si da OK, aplicar:
 //        node --env-file=.env --import tsx scripts/rotate-data-keys.ts --apply
-//   4. Cuando el dry run diga "0 por rotar", sacar k1 de la variable.
+//   4. Antes de sacar k1, confirmar que ningún token de MercadoPago la use: este
+//      script no los re-cifra (ver README, "Rotar la clave maestra").
 //
 // Cada fila se actualiza con un UPDATE condicionado al `kid` viejo: si el backend
 // u otra corrida la cambió en el medio, no se pisa. Es idempotente: correrlo dos
@@ -62,7 +63,7 @@ async function main(): Promise<number> {
     );
     if (total === 0) {
       console.log(
-        'OK Nada para rotar. Ya se pueden sacar las claves viejas de la variable.',
+        'OK Nada para rotar en las claves de datos. Antes de sacar una clave vieja, revisá los tokens de MercadoPago (README, "Rotar la clave maestra").',
       );
       return 0;
     }

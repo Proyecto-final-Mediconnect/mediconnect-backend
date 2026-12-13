@@ -1574,6 +1574,7 @@ async function main(): Promise<void> {
         patient_id: julian,
         medipass_code_id: codigoUsado,
         consultant_profile_id: martin,
+        consultant_verified: true,
         consultant_name: 'Martín Olivares',
         consultant_license: 'MP-33871',
         started_at: enDias(ahora, -3),

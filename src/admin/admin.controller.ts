@@ -2,6 +2,8 @@ import {
   Body,
   Controller,
   Get,
+  HttpCode,
+  HttpStatus,
   Post,
   Param,
   ParseUUIDPipe,
@@ -12,6 +14,7 @@ import {
   StreamableFile,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -32,6 +35,11 @@ import {
 } from './admin.service';
 import { AccountReasonDto } from './dto/account-reason.dto';
 import { DecideLicenseDto } from './dto/decide-license.dto';
+import { LicenseCheckService } from './license-registry/license-check.service';
+import {
+  LicenseRecheckService,
+  type LicenseReviewItem,
+} from './license-registry/license-recheck.service';
 import { LicenseQueueQueryDto } from './dto/license-queue-query.dto';
 import { ListProfessionalsAdminQueryDto } from './dto/list-professionals-query.dto';
 import {
@@ -71,6 +79,8 @@ export class AdminController {
     private readonly earnings: AdminEarningsService,
     private readonly reconciliation: PaymentReconciliationService,
     private readonly settings: PlatformSettingsService,
+    private readonly licenseChecks: LicenseCheckService,
+    private readonly licenseReviews: LicenseRecheckService,
   ) {}
 
   /**
@@ -132,6 +142,30 @@ export class AdminController {
     return this.admin.licenseQueue(
       query.status ?? 'PENDIENTE_VALIDACION_MATRICULA',
     );
+  }
+
+  /**
+   * `GET /admin/professionals/license-reviews` (ENG-245): las matrículas
+   * validadas sobre las que el REFEPS cambió lo que informa y nadie revisó. Ruta
+   * fija: va antes de `professionals/:id`.
+   */
+  @Get('professionals/license-reviews')
+  licenseReviewsPending(): Promise<LicenseReviewItem[]> {
+    return this.licenseReviews.pendingReviews();
+  }
+
+  /**
+   * `POST /admin/professionals/:id/license-review/dismissal` (ENG-245): "Ya lo
+   * revisé", la matrícula sigue validada. Para sacarlo de la plataforma está la
+   * suspensión.
+   */
+  @Post('professionals/:id/license-review/dismissal')
+  @HttpCode(HttpStatus.NO_CONTENT)
+  dismissLicenseReview(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ): Promise<void> {
+    return this.licenseReviews.dismiss(id, requireAuth(req).userId);
   }
 
   /**
@@ -200,6 +234,20 @@ export class AdminController {
     @Body() dto: DecideLicenseDto,
   ) {
     return this.admin.decideLicense(requireAuth(req).userId, id, dto);
+  }
+
+  /**
+   * `POST /admin/professionals/:id/license/registry-check` (ENG-244): vuelve a
+   * consultar la matrícula en el REFEPS. Solo informa: no valida ni rechaza.
+   * Con límite, porque la cuenta SISA tiene cuota.
+   */
+  @Post('professionals/:id/license/registry-check')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  checkLicenseRegistry(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.licenseChecks.check(id, requireAuth(req).userId);
   }
 
   /**

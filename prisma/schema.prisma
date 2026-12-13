@@ -915,10 +915,26 @@ model PushToken {
   token      String   @unique
   platform   String?
   created_at DateTime @default(now()) @db.Timestamptz(6)
+  /// ENG-249: último registro del token. Un receipt `DeviceNotRegistered` de
+  /// un push anterior a esta fecha no lo borra.
+  updated_at DateTime @default(now()) @db.Timestamptz(6)
 
   user Profile @relation(fields: [user_id], references: [id], onDelete: Cascade)
 
   @@map("push_tokens")
+}
+
+/// ENG-249: ticket de Expo Push `ok` cuyo receipt todavía no se consultó. Lo
+/// lee el job `check-push-receipts`: un `DeviceNotRegistered` en el receipt
+/// borra el token de `push_tokens`. Se borra al resolverse o a las 24 h.
+model PushReceiptPending {
+  ticket_id  String   @id
+  token      String
+  /// Cuándo salió el push (lo pone el backend al enviarlo).
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([created_at])
+  @@map("push_receipts_pending")
 }
 
 // ===========================================================================
@@ -962,6 +978,10 @@ model MediPassSession {
   consultant_profile_id String?   @db.Uuid
   consultant_name       String?
   consultant_license    String?   @db.VarChar(30)
+  /// `true` si entró con su cuenta de profesional validado (ENG-139). Es columna
+  /// y no `consultant_profile_id != null` porque esa FK es ON DELETE SET NULL:
+  /// si el profesional borra su cuenta, el acceso sigue siendo verificado.
+  consultant_verified   Boolean   @default(false)
   expires_at            DateTime  @db.Timestamptz(6)
   revoked_at            DateTime? @db.Timestamptz(6)
   revoked_by            String?   @db.Uuid
@@ -1077,6 +1097,9 @@ model AuditLog {
 
   /// Historial de accesos a la HC (ENG-165): filtro por recurso y acción, orden por fecha.
   @@index([resource_id, action, created_at(sort: Desc), id(sort: Desc)])
+  /// Por acción sin recurso (ENG-244/245): matrículas a revisar y tope diario de
+  /// consultas por registro.
+  @@index([action, created_at(sort: Desc)])
   @@map("audit_logs")
 }
 
