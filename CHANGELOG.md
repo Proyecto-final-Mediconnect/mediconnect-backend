@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## 2.0.0 - 2026-12-12
+## 2.0.0 - 2026-12-13
 
 Covers everything merged since 1.0.0, including what was cut in the
 `release/1.2.0` branch, which never got a section of its own.
@@ -74,14 +74,25 @@ Covers everything merged since 1.0.0, including what was cut in the
   ENG-196 to ENG-198)
 - Administrator role: license validation, professional suspension, platform
   metrics and revenue (ENG-192, ENG-195, ENG-240, ENG-241, ENG-251)
+- REFEPS lookup at professional signup and in the license review queue, and a
+  weekly recheck of validated licenses that flags differences for review. It
+  never validates, rejects or suspends on its own, and requires `SISA_USER` and
+  `SISA_PASSWORD` (ENG-244, ENG-245)
+
+#### AI consultation summaries
+- Queue, pipeline on GitHub Actions (transcription, pseudonymization and
+  summary) and review by the professional: accept with edits into the clinical
+  record, discard or retry. Audio is purged after 72 hours and transcripts after
+  30 days. Nothing on `main` captures consultation audio yet, so no summary is
+  produced until that ships (ENG-214, ENG-215)
 
 #### Platform
 - Scheduled jobs (pg_cron, with GitHub Actions as backup) with a run log, and
   `/health` checks the database (ENG-228)
 - Sentry error monitoring and business rules served to web and mobile
   (ENG-97, ENG-229)
-- Text pseudonymization module for future AI features; no endpoint uses it yet
-  (ENG-215)
+- Expo Push receipts are checked and unregistered device tokens are deleted
+  (ENG-249)
 
 #### Authentication foundations
 - `POST /auth/mobile/login` and `POST /auth/mobile/refresh` for the mobile app
@@ -128,6 +139,7 @@ Covers everything merged since 1.0.0, including what was cut in the
 - Production does not boot when critical configuration is missing (ENG-230)
 - Session cookies use `SameSite=None` in production so the session survives
   across the web and API origins
+- Supabase client types are generated from the database schema (ENG-248)
 
 ### Security
 - Prevent privilege escalation at signup: `handle_new_user` now clamps the role
@@ -143,6 +155,10 @@ Covers everything merged since 1.0.0, including what was cut in the
 - New clinical record entries, patient documents and chat attachments are
   encrypted with a per-patient key when `DATA_ENCRYPTION_KEYS` is set. Data
   stored before that stays unencrypted (ENG-216)
+- Whoever opens a MediPass record is identified: a name is required and the
+  license number, if sent, is validated for format. Professionals with a
+  validated license can enter with their account and are marked as verified, and
+  each access is written to the audit log (ENG-139)
 - Append-only audit and MediPass access logs with server-side timestamps
   (ENG-87, ENG-145)
 - Personal data rights under Argentine Law 25,326: access/export, preferences
