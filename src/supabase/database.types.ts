@@ -323,41 +323,104 @@ export type Database = {
           },
         ];
       };
-      consultation_summaries: {
+      consultation_audio_chunks: {
         Row: {
           consultation_id: string;
           created_at: string;
-          generated_at: string | null;
           id: string;
-          incorporated_entry_id: string | null;
-          status: Database['public']['Enums']['summary_status'];
-          summary_content: Json | null;
-          transcription_text: string | null;
-          validated_at: string | null;
-          validated_by: string | null;
+          object_path: string;
+          sequence: number;
+          size_bytes: number;
+          track: Database['public']['Enums']['audio_track'];
         };
         ComputedFields: never;
         Insert: {
           consultation_id: string;
           created_at?: string;
+          id?: string;
+          object_path: string;
+          sequence: number;
+          size_bytes: number;
+          track: Database['public']['Enums']['audio_track'];
+        };
+        Update: {
+          consultation_id?: string;
+          created_at?: string;
+          id?: string;
+          object_path?: string;
+          sequence?: number;
+          size_bytes?: number;
+          track?: Database['public']['Enums']['audio_track'];
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'consultation_audio_chunks_consultation_id_fkey';
+            columns: ['consultation_id'];
+            isOneToOne: false;
+            referencedRelation: 'consultations';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      consultation_summaries: {
+        Row: {
+          attempts: number;
+          audio_deleted_at: string | null;
+          consultation_id: string;
+          created_at: string;
+          generated_at: string | null;
+          id: string;
+          incorporated_entry_id: string | null;
+          last_error: string | null;
+          locked_until: string | null;
+          next_attempt_at: string;
+          pipeline_status: Database['public']['Enums']['summary_pipeline_status'];
+          status: Database['public']['Enums']['summary_status'];
+          summary_content: Json | null;
+          transcript: Json | null;
+          transcript_deleted_at: string | null;
+          updated_at: string;
+          validated_at: string | null;
+          validated_by: string | null;
+        };
+        ComputedFields: never;
+        Insert: {
+          attempts?: number;
+          audio_deleted_at?: string | null;
+          consultation_id: string;
+          created_at?: string;
           generated_at?: string | null;
           id?: string;
           incorporated_entry_id?: string | null;
+          last_error?: string | null;
+          locked_until?: string | null;
+          next_attempt_at?: string;
+          pipeline_status?: Database['public']['Enums']['summary_pipeline_status'];
           status?: Database['public']['Enums']['summary_status'];
           summary_content?: Json | null;
-          transcription_text?: string | null;
+          transcript?: Json | null;
+          transcript_deleted_at?: string | null;
+          updated_at?: string;
           validated_at?: string | null;
           validated_by?: string | null;
         };
         Update: {
+          attempts?: number;
+          audio_deleted_at?: string | null;
           consultation_id?: string;
           created_at?: string;
           generated_at?: string | null;
           id?: string;
           incorporated_entry_id?: string | null;
+          last_error?: string | null;
+          locked_until?: string | null;
+          next_attempt_at?: string;
+          pipeline_status?: Database['public']['Enums']['summary_pipeline_status'];
           status?: Database['public']['Enums']['summary_status'];
           summary_content?: Json | null;
-          transcription_text?: string | null;
+          transcript?: Json | null;
+          transcript_deleted_at?: string | null;
+          updated_at?: string;
           validated_at?: string | null;
           validated_by?: string | null;
         };
@@ -683,6 +746,7 @@ export type Database = {
           consultant_license: string | null;
           consultant_name: string | null;
           consultant_profile_id: string | null;
+          consultant_verified: boolean;
           emergency_card_id: string | null;
           expires_at: string;
           id: string;
@@ -698,6 +762,7 @@ export type Database = {
           consultant_license?: string | null;
           consultant_name?: string | null;
           consultant_profile_id?: string | null;
+          consultant_verified?: boolean;
           emergency_card_id?: string | null;
           expires_at: string;
           id?: string;
@@ -712,6 +777,7 @@ export type Database = {
           consultant_license?: string | null;
           consultant_name?: string | null;
           consultant_profile_id?: string | null;
+          consultant_verified?: boolean;
           emergency_card_id?: string | null;
           expires_at?: string;
           id?: string;
@@ -1949,6 +2015,7 @@ export type Database = {
         | 'NO_ASISTIO'
         | 'LIBERADO'
         | 'A_REPROGRAMAR';
+      audio_track: 'PROFESIONAL' | 'PACIENTE';
       debt_recovery_source: 'COBRO' | 'PAGO_MANUAL';
       entry_type:
         | 'CONSULTA'
@@ -1980,7 +2047,8 @@ export type Database = {
         | 'ACTIVACION_COBRO_SPLIT'
         | 'REEMBOLSO_MANUAL'
         | 'CUENTA_MERCADOPAGO'
-        | 'CUENTA_MERCADOPAGO_ADMIN';
+        | 'CUENTA_MERCADOPAGO_ADMIN'
+        | 'RESUMEN_IA_LISTO';
       patient_document_type:
         | 'ESTUDIO'
         | 'EPICRISIS'
@@ -2003,6 +2071,7 @@ export type Database = {
         | 'SUSPENDIDO';
       refund_status: 'PENDIENTE' | 'PROCESADO' | 'RECHAZADO';
       review_status: 'PENDIENTE_MODERACION' | 'APROBADA' | 'RECHAZADA';
+      summary_pipeline_status: 'EN_COLA' | 'PROCESANDO' | 'LISTO' | 'ERROR';
       summary_status: 'PENDIENTE_VALIDACION' | 'VALIDADO' | 'DESCARTADO';
       user_role: 'PACIENTE' | 'PROFESIONAL' | 'ADMINISTRADOR';
       video_session_status: 'CREADA' | 'EN_CURSO' | 'FINALIZADA';
@@ -2147,6 +2216,7 @@ export const Constants = {
         'LIBERADO',
         'A_REPROGRAMAR',
       ],
+      audio_track: ['PROFESIONAL', 'PACIENTE'],
       debt_recovery_source: ['COBRO', 'PAGO_MANUAL'],
       entry_type: [
         'CONSULTA',
@@ -2180,6 +2250,7 @@ export const Constants = {
         'REEMBOLSO_MANUAL',
         'CUENTA_MERCADOPAGO',
         'CUENTA_MERCADOPAGO_ADMIN',
+        'RESUMEN_IA_LISTO',
       ],
       patient_document_type: [
         'ESTUDIO',
@@ -2206,6 +2277,7 @@ export const Constants = {
       ],
       refund_status: ['PENDIENTE', 'PROCESADO', 'RECHAZADO'],
       review_status: ['PENDIENTE_MODERACION', 'APROBADA', 'RECHAZADA'],
+      summary_pipeline_status: ['EN_COLA', 'PROCESANDO', 'LISTO', 'ERROR'],
       summary_status: ['PENDIENTE_VALIDACION', 'VALIDADO', 'DESCARTADO'],
       user_role: ['PACIENTE', 'PROFESIONAL', 'ADMINISTRADOR'],
       video_session_status: ['CREADA', 'EN_CURSO', 'FINALIZADA'],
