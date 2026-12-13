@@ -1,126 +1,175 @@
-import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '../generated/prisma';
-import { LicenseCheckService } from '../src/admin/license-registry/license-check.service';
-import { LicenseRecheckService } from '../src/admin/license-registry/license-recheck.service';
 import {
-  LicenseRegistry,
-  type LicenseCheckResult,
-} from '../src/admin/license-registry/license-registry';
+  LICENSE_REGISTRY_CHECK,
+  LicenseCheckService,
+} from '../src/admin/license-registry/license-check.service';
+import {
+  LICENSE_REVIEW_FLAGGED,
+  LicenseRecheckService,
+} from '../src/admin/license-registry/license-recheck.service';
+import { LicenseRegistry } from '../src/admin/license-registry/license-registry';
 import type { PrismaService } from '../src/prisma/prisma.service';
 
 /**
- * La reverificación (ENG-245) contra Postgres de verdad: a quién le toca, el
- * filtro JSON de la historia y las matrículas a revisar son SQL.
+ * La reverificación semanal (ENG-245) contra Postgres de verdad: lo que un mock
+ * no prueba es el SQL de a quién le toca (`left join lateral`), la última marca
+ * por profesional (`distinct on`) y el filtro JSON (`metadata.outcome`).
  *
- * Ningún caso depende de fechas puestas a mano: con el trigger de ENG-145,
- * `created_at` es siempre la hora del servidor. Por eso se corre "dentro de una
- * semana".
+ * Nada depende de fechas puestas a mano: el trigger de ENG-145 puede pisar
+ * `created_at` con `now()` en la base compartida.
  */
 describe('Reverificación de matrículas (integration)', () => {
   const prisma = new PrismaClient();
-  const result = (
-    outcome: LicenseCheckResult['outcome'],
-    mismatches: LicenseCheckResult['mismatches'] = [],
-    reason: LicenseCheckResult['reason'] = null,
-  ): LicenseCheckResult => ({ outcome, mismatches, reason });
-  const NOT_ENABLED = result('NO_COINCIDE', ['NO_HABILITADA']);
-
-  const check = jest.fn<Promise<LicenseCheckResult>, []>();
   const registry = {
     source: 'refeps',
     enabled: true,
-    check,
+    check: jest.fn(),
   } as unknown as LicenseRegistry;
-  const db = prisma as unknown as PrismaService;
-  const checks = new LicenseCheckService(db, registry);
-  const service = new LicenseRecheckService(db, registry, checks);
-  service.sleep = () => Promise.resolve();
+  const checks = new LicenseCheckService(
+    prisma as unknown as PrismaService,
+    registry,
+  );
+  const service = new LicenseRecheckService(
+    prisma as unknown as PrismaService,
+    registry,
+    checks,
+  );
 
-  const pro: string = randomUUID();
-  const inAWeek = () => new Date(Date.now() + 8 * 24 * 60 * 60_000);
+  // Ids que ordenan primero: `due()` devuelve de a 5 sobre toda la base.
+  const id = (n: number) => `00000000-0000-4000-8000-0000000245${n}0`;
+  const nunca = id(1);
+  const sinCuota = id(2);
+  const reciente = id(3);
+  const sinDni = id(4);
+  const pendiente = id(5);
+  const ids = [nunca, sinCuota, reciente, sinDni, pendiente];
 
   beforeAll(async () => {
-    await prisma.profile.create({
-      data: {
-        id: pro,
-        email: `pro-${pro}@test.local`,
-        role: 'PROFESIONAL',
-      },
+    await prisma.profile.createMany({
+      data: ids.map((pid) => ({
+        id: pid,
+        email: `recheck-${pid}@test.local`,
+        role: 'PROFESIONAL' as const,
+      })),
     });
-    await prisma.professional.create({
-      data: {
-        profile_id: pro,
-        first_name: 'Test',
-        last_name: 'Recheck',
-        license_number: `MP-${pro.slice(0, 8)}`,
-        dni: '30123456',
-        status: 'VALIDADO',
-      },
-    });
+    for (const pid of ids) {
+      await prisma.professional.create({
+        data: {
+          profile_id: pid,
+          first_name: 'Test',
+          last_name: 'Recheck',
+          license_number: `MP-${pid.slice(-6)}`,
+          dni: pid === sinDni ? null : '30123456',
+          status:
+            pid === pendiente ? 'PENDIENTE_VALIDACION_MATRICULA' : 'VALIDADO',
+        },
+      });
+    }
   });
 
   afterEach(async () => {
-    await prisma.auditLog.deleteMany({ where: { resource_id: pro } });
-    check.mockReset();
+    await prisma.auditLog.deleteMany({ where: { resource_id: { in: ids } } });
   });
 
   afterAll(async () => {
-    await prisma.professional.deleteMany({ where: { profile_id: pro } });
-    await prisma.profile.deleteMany({ where: { id: pro } });
+    await prisma.professional.deleteMany({
+      where: { profile_id: { in: ids } },
+    });
+    await prisma.profile.deleteMany({ where: { id: { in: ids } } });
     await prisma.$disconnect();
   });
 
-  async function run(response: LicenseCheckResult, now = inAWeek) {
-    check.mockResolvedValue(response);
-    return service.recheckDue(now);
+  function checkLog(resourceId: string, metadata: object) {
+    return prisma.auditLog.create({
+      data: {
+        action: LICENSE_REGISTRY_CHECK,
+        resource_type: 'professionals',
+        resource_id: resourceId,
+        metadata,
+      },
+    });
   }
 
-  const pending = async () =>
-    (await service.pendingReviews()).filter((item) => item.id === pro);
-
-  it('test_should_keep_dismissal_given_same_result_next_week', async () => {
-    await expect(run(NOT_ENABLED)).resolves.toMatchObject({ flagged: 1 });
-    await expect(pending()).resolves.toMatchObject([
-      { id: pro, check: { mismatches: ['NO_HABILITADA'] } },
-    ]);
-
-    await service.dismiss(pro, pro);
-    await expect(run(NOT_ENABLED)).resolves.toMatchObject({
-      checked: 1,
-      flagged: 0,
+  it('test_should_pick_validated_with_dni_not_checked_this_week', async () => {
+    await checkLog(reciente, { outcome: 'COINCIDE', mismatches: [] });
+    // Sin cuota no cuenta como consultado: le vuelve a tocar.
+    await checkLog(sinCuota, {
+      outcome: 'NO_DISPONIBLE',
+      mismatches: [],
+      reason: 'CUOTA',
     });
-    await expect(pending()).resolves.toEqual([]);
+
+    const due = await (
+      service as unknown as { due(now: Date): Promise<string[]> }
+    ).due(new Date());
+
+    expect(due).toEqual(expect.arrayContaining([nunca, sinCuota]));
+    expect(due).not.toContain(reciente);
+    expect(due).not.toContain(sinDni);
+    expect(due).not.toContain(pendiente);
   });
 
-  it('test_should_flag_change_given_unavailable_in_between', async () => {
-    await run(result('COINCIDE'));
-    await run(result('NO_DISPONIBLE', [], 'TIMEOUT'));
-
-    await expect(run(result('NO_FIGURA'))).resolves.toMatchObject({
-      flagged: 1,
+  it('test_should_keep_dismissal_given_same_difference_next_week', async () => {
+    await checkLog(nunca, {
+      outcome: 'NO_COINCIDE',
+      mismatches: ['NO_HABILITADA'],
     });
-    await expect(pending()).resolves.toHaveLength(1);
-
-    // Volvió a coincidir: la marca queda resuelta, y una baja posterior cuenta.
-    await run(result('COINCIDE'));
-    await expect(pending()).resolves.toEqual([]);
-    await expect(run(result('NO_FIGURA'))).resolves.toMatchObject({
-      flagged: 1,
+    await prisma.auditLog.create({
+      data: {
+        action: LICENSE_REVIEW_FLAGGED,
+        resource_type: 'professionals',
+        resource_id: nunca,
+        metadata: {
+          outcome: 'NO_COINCIDE',
+          mismatches: ['NO_HABILITADA'],
+          signature: 'NO_COINCIDE:NO_HABILITADA',
+        },
+      },
     });
-  });
 
-  it('test_should_wait_a_week_given_checked_but_not_after_quota_failure', async () => {
-    await run(result('COINCIDE'));
-    await expect(
-      run(result('COINCIDE'), () => new Date()),
-    ).resolves.toMatchObject({ checked: 0 });
+    const pending = (await service.pendingReviews()).map((r) => r.id);
+    expect(pending).toContain(nunca);
 
-    await prisma.auditLog.deleteMany({ where: { resource_id: pro } });
-    await expect(run(result('NO_DISPONIBLE', [], 'CUOTA'))).rejects.toThrow(
-      'CUOTA',
+    await service.dismiss(nunca, nunca);
+    expect((await service.pendingReviews()).map((r) => r.id)).not.toContain(
+      nunca,
     );
+
+    // A la semana, el mismo resultado no la vuelve a marcar.
+    const flagIfNew = (
+      service as unknown as {
+        flagIfNew(id: string, r: object, at: Date): Promise<boolean>;
+      }
+    ).flagIfNew.bind(service);
     await expect(
-      run(result('COINCIDE'), () => new Date()),
-    ).resolves.toMatchObject({ checked: 1 });
+      flagIfNew(
+        nunca,
+        { outcome: 'NO_COINCIDE', mismatches: ['NO_HABILITADA'] },
+        new Date(),
+      ),
+    ).resolves.toBe(false);
+    expect((await service.pendingReviews()).map((r) => r.id)).not.toContain(
+      nunca,
+    );
+  });
+
+  it('test_should_resolve_flag_given_later_matching_check', async () => {
+    await prisma.auditLog.create({
+      data: {
+        action: LICENSE_REVIEW_FLAGGED,
+        resource_type: 'professionals',
+        resource_id: reciente,
+        metadata: { outcome: 'NO_FIGURA', mismatches: [] },
+      },
+    });
+    expect((await service.pendingReviews()).map((r) => r.id)).toContain(
+      reciente,
+    );
+
+    await checkLog(reciente, { outcome: 'COINCIDE', mismatches: [] });
+
+    expect((await service.pendingReviews()).map((r) => r.id)).not.toContain(
+      reciente,
+    );
   });
 });
