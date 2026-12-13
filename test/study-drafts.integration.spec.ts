@@ -97,9 +97,11 @@ describe('Borradores de HC desde un PDF (integration)', () => {
   let patientId: string;
   let proA: string;
   let proB: string;
+  const createdProfiles: string[] = [];
 
   async function profile(role: 'PACIENTE' | 'PROFESIONAL') {
     const id = randomUUID();
+    createdProfiles.push(id);
     await prisma.profile.create({
       data: { id, email: `${role}-${id}@test.local`, role },
     });
@@ -202,7 +204,32 @@ describe('Borradores de HC desde un PDF (integration)', () => {
   });
 
   afterAll(async () => {
-    await prisma.$disconnect();
+    // Las suites comparten la base y corren en serie en cualquier orden: lo que
+    // quede acá rompe a otras (p. ej. `professional.deleteMany()` del catálogo
+    // choca con las FK de turnos, entradas y auditoría).
+    const ids = createdProfiles;
+    try {
+      await prisma.studyAiDraft.deleteMany({
+        where: { patient_id: { in: ids } },
+      });
+      await prisma.clinicalRecordEntry.deleteMany({
+        where: { patient_id: { in: ids } },
+      });
+      await prisma.patientDocument.deleteMany({
+        where: { patient_id: { in: ids } },
+      });
+      await prisma.appointment.deleteMany({
+        where: { patient_id: { in: ids } },
+      });
+      await prisma.auditLog.deleteMany({ where: { actor_id: { in: ids } } });
+      await prisma.patient.deleteMany({ where: { profile_id: { in: ids } } });
+      await prisma.professional.deleteMany({
+        where: { profile_id: { in: ids } },
+      });
+      await prisma.profile.deleteMany({ where: { id: { in: ids } } });
+    } finally {
+      await prisma.$disconnect();
+    }
   });
 
   it('test_should_run_full_flow_and_sign_entry_with_provenance', async () => {
