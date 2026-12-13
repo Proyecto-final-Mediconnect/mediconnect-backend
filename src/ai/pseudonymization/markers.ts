@@ -16,7 +16,9 @@ export type MarkerKind =
   | 'AFILIADO'
   | 'MATRICULA'
   | 'URL'
-  | 'NUMERO';
+  | 'NUMERO'
+  /** Nº de protocolo, de orden o de muestra de un estudio. */
+  | 'PROTOCOLO';
 
 const NUMERIC: ReadonlySet<MarkerKind> = new Set([
   'DNI',
@@ -25,6 +27,7 @@ const NUMERIC: ReadonlySet<MarkerKind> = new Set([
   'AFILIADO',
   'MATRICULA',
   'NUMERO',
+  'PROTOCOLO',
 ]);
 
 /** Cualquier marcador que pueda haber armado este módulo. */
