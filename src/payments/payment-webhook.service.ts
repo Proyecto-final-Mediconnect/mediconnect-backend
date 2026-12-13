@@ -348,12 +348,15 @@ export class PaymentWebhookService {
         appointmentId: payment.appointment_id,
         openRefunds: closed.count,
         refundInMercadoPago: closed.inMercadoPago,
+        returnedManually: closed.returnedManually,
       },
     });
     await this.inApp.notifyAdminsChargeback(payment.id, now, {
       openRefunds: closed.count,
       openRefundsAmount: closed.amount.toNumber(),
       refundInMercadoPago: closed.inMercadoPago,
+      returnedManually: closed.returnedManually,
+      returnedManuallyAmount: closed.returnedManuallyAmount.toNumber(),
     });
     await this.inApp.notifyProfessional(
       payment.appointment_id,
@@ -378,6 +381,13 @@ export class PaymentWebhookService {
    *
    * El reembolso de un pago duplicado (ENG-144) es de otro pago de
    * MercadoPago: ese sigue abierto.
+   *
+   * Uno que ya se le devolvió a mano (ENG-261) no estaba abierto: queda como
+   * está, con su nota, porque el paciente cobró dos veces (por transferencia y
+   * por el banco) y eso lo absorbe MediConnect. Su deuda también se cancela: el
+   * profesional ya perdió el monto con el contracargo, y cobrársela sería
+   * sacárselo dos veces. Se cuenta aparte para que el aviso al administrador
+   * diga cuánto hay que reclamarle al paciente.
    */
   private async closeOpenRefunds(
     tx: Prisma.TransactionClient,
@@ -387,8 +397,10 @@ export class PaymentWebhookService {
     count: number;
     amount: Prisma.Decimal;
     inMercadoPago: boolean;
+    returnedManually: number;
+    returnedManuallyAmount: Prisma.Decimal;
   }> {
-    const open = await tx.refund.findMany({
+    const affected = await tx.refund.findMany({
       where: {
         payment_id: paymentId,
         status: { in: ['PENDIENTE', 'RECHAZADO'] },
@@ -402,33 +414,47 @@ export class PaymentWebhookService {
         amount: true,
         status: true,
         mercadopago_refund_id: true,
+        manual_returned_at: true,
       },
     });
-    const amount = open.reduce(
-      (sum, r) => sum.plus(r.amount),
-      new Prisma.Decimal(0),
-    );
-    if (open.length === 0) {
-      return { count: 0, amount, inMercadoPago: false };
+    const open = affected.filter((r) => r.manual_returned_at === null);
+    const returned = affected.filter((r) => r.manual_returned_at !== null);
+    const sum = (rows: typeof affected) =>
+      rows.reduce((acc, r) => acc.plus(r.amount), new Prisma.Decimal(0));
+    const result = {
+      count: open.length,
+      amount: sum(open),
+      // Uno ya pedido en MercadoPago lo puede acreditar igual: que lo revisen.
+      inMercadoPago: open.some(
+        (r) => r.status === 'PENDIENTE' && r.mercadopago_refund_id !== null,
+      ),
+      returnedManually: returned.length,
+      returnedManuallyAmount: sum(returned),
+    };
+    if (affected.length === 0) return result;
+
+    if (open.length > 0) {
+      const ids = open.map((r) => r.id);
+      // `reason` no se toca: es la clave con la que se buscan algunas filas.
+      await tx.refund.updateMany({
+        where: { id: { in: ids }, status: 'PENDIENTE' },
+        data: {
+          status: 'RECHAZADO',
+          processed_at: now,
+          last_error: CHARGEBACK_REFUND_NOTE,
+        },
+      });
+      await tx.refund.updateMany({
+        where: { id: { in: ids }, status: 'RECHAZADO' },
+        data: { last_error: CHARGEBACK_REFUND_NOTE },
+      });
     }
 
-    const ids = open.map((r) => r.id);
-    // `reason` no se toca: es la clave con la que se buscan algunas filas.
-    await tx.refund.updateMany({
-      where: { id: { in: ids }, status: 'PENDIENTE' },
-      data: {
-        status: 'RECHAZADO',
-        processed_at: now,
-        last_error: CHARGEBACK_REFUND_NOTE,
-      },
-    });
-    await tx.refund.updateMany({
-      where: { id: { in: ids }, status: 'RECHAZADO' },
-      data: { last_error: CHARGEBACK_REFUND_NOTE },
-    });
-
     const debts = await tx.professionalDebt.findMany({
-      where: { refund_id: { in: ids }, status: 'ABIERTA' },
+      where: {
+        refund_id: { in: affected.map((r) => r.id) },
+        status: 'ABIERTA',
+      },
       select: { id: true, refund_id: true, amount: true, balance: true },
     });
     for (const debt of debts) {
@@ -454,14 +480,7 @@ export class PaymentWebhookService {
       });
     }
 
-    return {
-      count: open.length,
-      amount,
-      // Uno ya pedido en MercadoPago lo puede acreditar igual: que lo revisen.
-      inMercadoPago: open.some(
-        (r) => r.status === 'PENDIENTE' && r.mercadopago_refund_id !== null,
-      ),
-    };
+    return result;
   }
 
   private async approve(

@@ -240,9 +240,20 @@ export function renderInAppNotification(
         open > 0
           ? ` Tenía ${open === 1 ? 'un reembolso abierto' : `${open} reembolsos abiertos`}${openAmount ? ` (${openAmount})` : ''}: ${open === 1 ? 'se cerró' : 'se cerraron'} y no hay que devolverlo a mano.${p.refundInMercadoPago === true ? ' Uno ya estaba pedido en MercadoPago: revisá que no se acredite.' : ''}`
           : '';
+      // ENG-261: si ya se le había devuelto a mano, cobró dos veces.
+      const returned =
+        typeof p.returnedManually === 'number' ? p.returnedManually : 0;
+      const returnedAmount = formatAmount(
+        p.returnedManuallyAmount,
+        text(p.currency),
+      );
+      const devueltos =
+        returned > 0
+          ? ` Ojo: ya le habíamos devuelto${returnedAmount ? ` ${returnedAmount}` : ''} a mano, así que cobró dos veces. Reclamale esa devolución al paciente; al profesional no se le cobra.`
+          : '';
       return {
         title: 'Contracargo de un pago',
-        body: `${patient ?? 'Un paciente'} desconoció ante su banco el pago${amount ? ` de ${amount}` : ''}${turno ? ` (turno ${turno})` : ''}. El pago quedó como contracargo.${reembolsos}`,
+        body: `${patient ?? 'Un paciente'} desconoció ante su banco el pago${amount ? ` de ${amount}` : ''}${turno ? ` (turno ${turno})` : ''}. El pago quedó como contracargo.${reembolsos}${devueltos}`,
       };
     }
     case 'CUENTA_MERCADOPAGO_ADMIN': {

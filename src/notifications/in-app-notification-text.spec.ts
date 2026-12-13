@@ -367,6 +367,21 @@ describe('avisos de contracargo (ENG-260)', () => {
     expect(body).toContain('revisá que no se acredite');
   });
 
+  it('test_should_tell_admin_to_reclaim_given_refund_returned_manually', () => {
+    const { body } = renderInAppNotification('CONTRACARGO_ADMIN', {
+      ...base,
+      amount: 15000,
+      openRefunds: 0,
+      openRefundsAmount: 0,
+      refundInMercadoPago: false,
+      returnedManually: 1,
+      returnedManuallyAmount: 9000,
+    });
+    expect(body).toContain('ya le habíamos devuelto $ 9.000 a mano');
+    expect(body).toContain('Reclamale esa devolución al paciente');
+    expect(body).not.toContain('reembolso abierto');
+  });
+
   it('test_should_not_mention_refunds_given_no_open_refunds', () => {
     expect(
       renderInAppNotification('CONTRACARGO_ADMIN', { ...base, amount: 15000 })

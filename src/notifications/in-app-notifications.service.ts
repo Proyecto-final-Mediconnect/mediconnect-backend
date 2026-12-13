@@ -180,6 +180,9 @@ export class InAppNotificationsService {
       openRefunds: number;
       openRefundsAmount: number;
       refundInMercadoPago: boolean;
+      /** Ya devueltos a mano (ENG-261): el paciente cobró dos veces. */
+      returnedManually?: number;
+      returnedManuallyAmount?: number;
     } = { openRefunds: 0, openRefundsAmount: 0, refundInMercadoPago: false },
   ): Promise<void> {
     try {
