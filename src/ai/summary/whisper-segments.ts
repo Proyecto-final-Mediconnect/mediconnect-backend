@@ -1,5 +1,9 @@
 /**
- * Ajustes de la transcripción con Whisper (`whisper-1`).
+ * Ajustes de la transcripción con OpenAI.
+ *
+ * Con `gpt-4o-transcribe-diarize` (el modelo por defecto) solo aplica
+ * `keepReadableSegments`: ese modelo no acepta prompt ni devuelve los
+ * indicadores de silencio. El resto es para `whisper-1`, que queda de respaldo.
  *
  * - `TRANSCRIPTION_PROMPT`: Whisper lo toma como el texto que vino antes del
  *   audio. Le marca el contexto (consulta médica en español rioplatense) y el
@@ -71,15 +75,40 @@ function echoesPrompt(text: string): boolean {
   );
 }
 
-export function keepSpokenSegments(segments: WhisperSegment[]): TrackSegment[] {
+/** Texto que se puede leer: no vacío y sin letras de otro alfabeto. */
+function isReadable(text: string): boolean {
+  return text.trim() !== '' && !hasForeignScript(text);
+}
+
+/** Lo mínimo que se filtra con cualquier modelo. */
+export function keepReadableSegments(
+  segments: { start: number; text: string }[],
+): TrackSegment[] {
   return segments
-    .filter(
+    .filter((segment) => isReadable(segment.text))
+    .map((segment) => ({ startSec: segment.start, text: segment.text }));
+}
+
+export function keepSpokenSegments(segments: WhisperSegment[]): TrackSegment[] {
+  return keepReadableSegments(
+    segments.filter(
       (segment) =>
-        segment.text.trim() !== '' &&
         !isSilence(segment) &&
         segment.compression_ratio <= COMPRESSION_RATIO_THRESHOLD &&
-        !hasForeignScript(segment.text) &&
         !echoesPrompt(segment.text),
-    )
-    .map((segment) => ({ startSec: segment.start, text: segment.text }));
+    ),
+  );
+}
+
+/** Los tramos de `diarized_json`; el SDK tipa la respuesta como `json`. */
+export function diarizedSegments(
+  result: unknown,
+): { start: number; text: string }[] {
+  const segments = (result as { segments?: unknown }).segments;
+  if (!Array.isArray(segments)) return [];
+  return segments.flatMap((segment: { start?: unknown; text?: unknown }) =>
+    typeof segment.start === 'number' && typeof segment.text === 'string'
+      ? [{ start: segment.start, text: segment.text }]
+      : [],
+  );
 }
