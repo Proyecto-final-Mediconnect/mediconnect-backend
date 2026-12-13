@@ -1,5 +1,6 @@
 import { canonicalJson } from '../common/hash-chain/hash-chain';
 import {
+  AI_ASSISTED_EXTENSION,
   CLINICAL_ENTRY_RESOURCE_TYPE,
   CORRECTION_REASON_EXTENSION,
   toClinicalImpression,
@@ -207,6 +208,44 @@ describe('toClinicalImpression', () => {
           }),
         ),
       );
+    });
+  });
+
+  describe('asistida por IA (ENG-214)', () => {
+    it('test_should_mark_entry_as_ai_assisted_given_option', () => {
+      const resource = toClinicalImpression(dto(), PARTIES, AT, undefined, {
+        aiAssisted: true,
+      });
+
+      expect(resource.extension).toEqual([
+        { url: AI_ASSISTED_EXTENSION, valueBoolean: true },
+      ]);
+    });
+
+    it('test_should_keep_resource_unchanged_given_entry_without_ai', () => {
+      const before = canonicalJson(toClinicalImpression(dto(), PARTIES, AT));
+      const after = canonicalJson(
+        toClinicalImpression(dto(), PARTIES, AT, undefined, {
+          aiAssisted: false,
+        }),
+      );
+
+      expect(after).toBe(before);
+    });
+
+    it('test_should_keep_correction_reason_given_ai_assisted_correction', () => {
+      const resource = toClinicalImpression(
+        dto(),
+        PARTIES,
+        AT,
+        { correctsEntryId: PATIENT, reason: 'Dosis mal' },
+        { aiAssisted: true },
+      );
+
+      expect(resource.extension).toEqual([
+        { url: CORRECTION_REASON_EXTENSION, valueString: 'Dosis mal' },
+        { url: AI_ASSISTED_EXTENSION, valueBoolean: true },
+      ]);
     });
   });
 });

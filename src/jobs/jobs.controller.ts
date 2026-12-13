@@ -1,4 +1,8 @@
 import {
+  LicenseRecheckService,
+  type LicenseRecheckSummary,
+} from '../admin/license-registry/license-recheck.service';
+import {
   Controller,
   Get,
   HttpCode,
@@ -7,6 +11,11 @@ import {
   ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
+import {
+  AiSummaryQueueService,
+  type PurgeSummary,
+  type QueueSweepSummary,
+} from '../ai-summaries/ai-summary-queue.service';
 import { AppointmentClosingService } from '../appointments/appointment-closing.service';
 import {
   ProfessionalCancellationService,
@@ -70,8 +79,10 @@ export class JobsController {
     private readonly refunds: CancellationRefundService,
     private readonly paymentAccounts: MercadoPagoAccountService,
     private readonly splitActivation: SplitActivationNoticesService,
+    private readonly aiSummaries: AiSummaryQueueService,
     private readonly push: PushService,
     private readonly reconciliation: PaymentReconciliationService,
+    private readonly licenseRecheck: LicenseRecheckService,
   ) {}
 
   /**
@@ -211,6 +222,30 @@ export class JobsController {
   }
 
   /**
+   * ENG-214: encola las consultas grabadas que terminaron y, si hay trabajo
+   * vencido (nuevo o un reintento), dispara el workflow del pipeline de IA en
+   * GitHub Actions. Idempotente: una fila por consulta.
+   */
+  @Post('enqueue-ai-summaries')
+  @HttpCode(HttpStatus.OK)
+  enqueueAiSummaries(): Promise<QueueSweepSummary | SkippedRun> {
+    return this.runner.run('enqueue-ai-summaries', () =>
+      this.aiSummaries.sweep(),
+    );
+  }
+
+  /**
+   * ENG-214 (ADR-020 §7): descarta los borradores que nadie revisó en 30 días,
+   * borra las transcripciones 30 días después de validar o descartar el
+   * resumen, y el audio que quedó después de 72 h.
+   */
+  @Post('purge-ai-data')
+  @HttpCode(HttpStatus.OK)
+  purgeAiData(): Promise<PurgeSummary | SkippedRun> {
+    return this.runner.run('purge-ai-data', () => this.aiSummaries.purge());
+  }
+
+  /**
    * ENG-189: cierra los turnos confirmados cuya sala ya cerró, según quién
    * entró. No toca los turnos a los que el profesional no entró.
    */
@@ -226,5 +261,19 @@ export class JobsController {
         noShow: closed.filter((c) => c.status === 'NO_ASISTIO').length,
       };
     });
+  }
+
+  /**
+   * ENG-245 (ADR-021): vuelve a consultar en el REFEPS a los profesionales
+   * validados, de a pocos y con pausa por la cuota de SISA. Marca "a revisar"
+   * la matrícula que dejó de estar habilitada; nunca suspende. Sin credenciales
+   * SISA no hace nada.
+   */
+  @Post('recheck-validated-licenses')
+  @HttpCode(HttpStatus.OK)
+  recheckValidatedLicenses(): Promise<LicenseRecheckSummary | SkippedRun> {
+    return this.runner.run('recheck-validated-licenses', () =>
+      this.licenseRecheck.recheckDue(),
+    );
   }
 }

@@ -1,0 +1,85 @@
+name: Resúmenes con IA
+
+# ENG-214 — Corre el pipeline de IA (ADR-020, opción A): transcribe, seudonimiza,
+# resume y deja el borrador cifrado para que el profesional lo revise.
+#
+# No corre en Render: el modelo de entidades pide más memoria que la instancia.
+# Lo dispara el backend cuando encola trabajo (`AiPipelineDispatcher`, con
+# AI_PIPELINE_GITHUB_TOKEN) y, de respaldo, este cron. Sin trabajo pendiente
+# termina antes de la instalación pesada.
+#
+# Secrets: DATABASE_URL, DATA_ENCRYPTION_KEYS, SUPABASE_URL,
+# SUPABASE_SERVICE_ROLE_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY.
+# Variables (opcionales): AI_SUMMARY_MODEL, OPENAI_TRANSCRIPTION_MODEL.
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/15 * * * *'
+
+# Una corrida a la vez. La cola ya evita que dos tomen el mismo trabajo
+# (FOR UPDATE SKIP LOCKED), pero así no se pagan dos instalaciones.
+concurrency:
+  group: ai-summaries
+  cancel-in-progress: false
+
+jobs:
+  run:
+    name: Procesar la cola
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+
+    env:
+      HF_CACHE_DIR: ${{ github.workspace }}/ai-pipeline/.model-cache
+      ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v5.0.0
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: pnpm
+
+      - name: Dependencias del backend
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: pnpm exec prisma generate
+
+      - name: Dependencias del pipeline
+        working-directory: ai-pipeline
+        run: npm ci --no-audit --no-fund
+
+      - name: Caché del modelo
+        uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ai-pipeline/.model-cache
+          key: ner-model-distilbert-multilingual-cased-ner-hrl-q8
+
+      - name: Procesar
+        working-directory: ai-pipeline
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          DATA_ENCRYPTION_KEYS: ${{ secrets.DATA_ENCRYPTION_KEYS }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          AI_SUMMARY_MODEL: ${{ vars.AI_SUMMARY_MODEL }}
+          OPENAI_TRANSCRIPTION_MODEL: ${{ vars.OPENAI_TRANSCRIPTION_MODEL }}
+        run: npm run summaries
