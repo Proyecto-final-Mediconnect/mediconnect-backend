@@ -274,6 +274,11 @@ export interface AppointmentRefundState {
   /** Monto devuelto (o a devolver), en la moneda del pago. */
   amount: number;
   status: RefundOutcome;
+  /**
+   * ENG-261: MercadoPago no lo pudo devolver y MediConnect se lo devolvió al
+   * paciente por fuera (transferencia). Solo con `status` PROCESADO.
+   */
+  returnedManually: boolean;
 }
 
 /** Turno recién cancelado, con lo que se devolvió (ENG-65). */
@@ -1438,14 +1443,17 @@ export class AppointmentsService {
       RECHAZADO: 1,
       PROCESADO: 0,
     };
-    const porTurno = new Map<string, typeof refunds>();
+    const porTurno = new Map<
+      string,
+      ((typeof refunds)[number] & { manual: boolean })[]
+    >();
     // ENG-261: un rechazado que MediConnect ya le devolvió a mano, para el
     // paciente, es un reembolso hecho.
     for (const raw of refunds) {
       const refund =
         raw.status === 'RECHAZADO' && raw.manual_returned_at
-          ? { ...raw, status: 'PROCESADO' as const }
-          : raw;
+          ? { ...raw, status: 'PROCESADO' as const, manual: true }
+          : { ...raw, manual: false };
       const id = refund.payment.appointment_id;
       porTurno.set(id, [...(porTurno.get(id) ?? []), refund]);
     }
@@ -1462,6 +1470,7 @@ export class AppointmentsService {
           0,
         ),
         status,
+        returnedManually: status === 'PROCESADO' && list.some((r) => r.manual),
       });
     }
 

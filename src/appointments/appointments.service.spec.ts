@@ -761,7 +761,11 @@ describe('AppointmentsService', () => {
 
       const [view] = await service.listMine(TOKEN, PATIENT_ID);
 
-      expect(view.refundState).toEqual({ amount: 15000, status: 'PENDIENTE' });
+      expect(view.refundState).toEqual({
+        amount: 15000,
+        status: 'PENDIENTE',
+        returnedManually: false,
+      });
       expect(prisma.refund.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { payment: { appointment_id: { in: [INSERTED_ROW.id] } } },
@@ -785,7 +789,11 @@ describe('AppointmentsService', () => {
 
       const [view] = await service.listMine(TOKEN, PATIENT_ID);
 
-      expect(view.refundState).toEqual({ amount: 15000, status: 'PROCESADO' });
+      expect(view.refundState).toEqual({
+        amount: 15000,
+        status: 'PROCESADO',
+        returnedManually: true,
+      });
     });
 
     it('el profesional no recibe el reembolso del paciente ni lo consulta', async () => {
@@ -821,7 +829,11 @@ describe('AppointmentsService', () => {
 
       const [view] = await service.listMine(TOKEN, PATIENT_ID);
 
-      expect(view.refundState).toEqual({ amount: 7500, status: 'RECHAZADO' });
+      expect(view.refundState).toEqual({
+        amount: 7500,
+        status: 'RECHAZADO',
+        returnedManually: false,
+      });
     });
 
     it('un turno cancelado sin reembolso trae refundState null', async () => {
