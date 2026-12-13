@@ -1390,6 +1390,7 @@ export class AppointmentsService {
               select: {
                 amount: true,
                 status: true,
+                manual_returned_at: true,
                 payment: { select: { appointment_id: true } },
               },
               // `refunds.payment_id` está indexado (ENG-174) y `caidos` ya es solo
@@ -1438,7 +1439,13 @@ export class AppointmentsService {
       PROCESADO: 0,
     };
     const porTurno = new Map<string, typeof refunds>();
-    for (const refund of refunds) {
+    // ENG-261: un rechazado que MediConnect ya le devolvió a mano, para el
+    // paciente, es un reembolso hecho.
+    for (const raw of refunds) {
+      const refund =
+        raw.status === 'RECHAZADO' && raw.manual_returned_at
+          ? { ...raw, status: 'PROCESADO' as const }
+          : raw;
       const id = refund.payment.appointment_id;
       porTurno.set(id, [...(porTurno.get(id) ?? []), refund]);
     }

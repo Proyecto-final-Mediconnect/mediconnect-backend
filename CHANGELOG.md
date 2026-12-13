@@ -31,7 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Manual refunds list for admins: `GET /admin/manual-refunds` lists the rejected
   refunds that still have to be paid back to the patient outside MercadoPago, and
-  `POST /admin/manual-refunds/:id/returned` records who paid them back and how (ENG-261)
+  `POST /admin/manual-refunds/:id/returned` records who paid them back and how. The list includes the patient's email and
+  phone, and the patient sees the refund as done once it is recorded (ENG-261)
 - A professional can no longer unlink or switch their MercadoPago account while they
   have upcoming split-paid appointments, because those refunds need that account (ENG-261)
 - `POST /auth/mobile/login` and `POST /auth/mobile/refresh` for the mobile app

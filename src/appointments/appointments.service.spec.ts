@@ -770,6 +770,24 @@ describe('AppointmentsService', () => {
       );
     });
 
+    it('test_should_show_refund_as_processed_given_rejected_refund_returned_manually', async () => {
+      results = [
+        { data: [{ ...INSERTED_ROW, status: 'CANCELADO' }], error: null },
+      ];
+      prisma.refund.findMany.mockResolvedValue([
+        {
+          amount: { toString: () => '15000.00' },
+          status: 'RECHAZADO',
+          manual_returned_at: new Date('2026-12-13T15:00:00Z'),
+          payment: { appointment_id: INSERTED_ROW.id },
+        },
+      ]);
+
+      const [view] = await service.listMine(TOKEN, PATIENT_ID);
+
+      expect(view.refundState).toEqual({ amount: 15000, status: 'PROCESADO' });
+    });
+
     it('el profesional no recibe el reembolso del paciente ni lo consulta', async () => {
       results = [
         { data: [{ ...INSERTED_ROW, status: 'CANCELADO' }], error: null },

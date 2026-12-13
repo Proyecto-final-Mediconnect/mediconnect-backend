@@ -16,7 +16,14 @@ export interface ManualRefundView {
   rejectedAt: string | null;
   paymentModel: 'CENTRALIZADO' | 'SPLIT';
   appointment: { id: string; scheduledAt: string };
-  patient: { id: string; firstName: string; lastName: string };
+  /** Para pedirle el CBU o alias y avisarle (ENG-261). */
+  patient: {
+    id: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+    phone: string | null;
+  };
   professional: { id: string; firstName: string; lastName: string };
   /** Si quedó una deuda del profesional por este reembolso (ENG-256). */
   debtId: string | null;
@@ -40,7 +47,13 @@ const SELECT = {
           id: true,
           scheduled_at: true,
           patient: {
-            select: { profile_id: true, first_name: true, last_name: true },
+            select: {
+              profile_id: true,
+              first_name: true,
+              last_name: true,
+              phone: true,
+              profile: { select: { email: true } },
+            },
           },
           professional: {
             select: { profile_id: true, first_name: true, last_name: true },
@@ -139,6 +152,8 @@ function toView(row: Row): ManualRefundView {
       id: appointment.patient.profile_id,
       firstName: appointment.patient.first_name,
       lastName: appointment.patient.last_name,
+      email: appointment.patient.profile.email,
+      phone: appointment.patient.phone,
     },
     professional: {
       id: appointment.professional.profile_id,

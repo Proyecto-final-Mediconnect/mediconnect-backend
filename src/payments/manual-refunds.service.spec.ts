@@ -33,6 +33,8 @@ function refundRow(overrides: Record<string, unknown> = {}) {
           profile_id: 'pac-1',
           first_name: 'Lucía',
           last_name: 'Pérez',
+          phone: '+54 11 5555-0000',
+          profile: { email: 'lucia@test.com' },
         },
         professional: {
           profile_id: 'pro-1',
@@ -96,7 +98,13 @@ describe('ManualRefundsService', () => {
         id: REFUND,
         amount: 18000,
         paymentModel: 'SPLIT',
-        patient: { id: 'pac-1', firstName: 'Lucía', lastName: 'Pérez' },
+        patient: {
+          id: 'pac-1',
+          firstName: 'Lucía',
+          lastName: 'Pérez',
+          email: 'lucia@test.com',
+          phone: '+54 11 5555-0000',
+        },
         professional: { id: 'pro-1', firstName: 'Ana', lastName: 'García' },
         debtId: 'deuda-1',
         returnedAt: null,
