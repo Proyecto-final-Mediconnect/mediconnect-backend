@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import * as Sentry from '@sentry/nestjs';
 import { Prisma } from '../../generated/prisma/client';
+import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
 import { PatientNoticesService } from '../notifications/patient-notices.service';
 import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -8,7 +9,10 @@ import {
   refundPercentFor,
   resolvePolicy,
 } from '../professionals/cancellation-policy';
-import { MercadoPagoAccountService } from './mercadopago-account.service';
+import {
+  MercadoPagoAccountService,
+  NoPaymentAccountError,
+} from './mercadopago-account.service';
 import { MercadoPagoService, tokenArg } from './mercadopago.service';
 
 /** Estado del reembolso de una cancelación, tal como lo ve el paciente. */
@@ -105,6 +109,9 @@ const REFUNDABLE_SELECT = {
   },
 } as const;
 
+/** `reason` del reembolso de un segundo pago sobre un turno ya pagado. */
+const DUPLICATE_REASON_PREFIX = 'PAGO_DUPLICADO:';
+
 /** Violación de unicidad en Prisma. */
 const PRISMA_UNIQUE_VIOLATION = 'P2002';
 
@@ -113,6 +120,13 @@ const IDEMPOTENCY_KEY_TTL_MS = 24 * 3_600_000;
 
 /** Motivo que queda en `refunds.reason` cuando cancela el paciente. */
 const CANCELLATION_REASON = 'CANCELACION_PACIENTE';
+
+/** Motivo del rechazo cuando el pago es SPLIT y el profesional no tiene cuenta (ENG-256). */
+const NO_ACCOUNT_REASON =
+  'El profesional no tiene la cuenta de MercadoPago vinculada: devolverlo a mano.';
+
+/** Motivo del aviso cuando MercadoPago contesta `rejected` o `cancelled`. */
+const MP_REJECTED_REASON = 'MercadoPago lo rechazó: devolverlo a mano.';
 
 /**
  * Por qué se devuelve el 100 % de un turno pagado que no se dio por causa del
@@ -168,6 +182,7 @@ export class CancellationRefundService {
     private readonly notices: PatientNoticesService,
     private readonly debts: ProfessionalDebtsService,
     private readonly accounts: MercadoPagoAccountService,
+    private readonly inApp: InAppNotificationsService,
   ) {}
 
   /**
@@ -497,12 +512,23 @@ export class CancellationRefundService {
           data: { status: 'REEMBOLSADO' },
         });
       }
+      if (status === 'RECHAZADO') {
+        await this.alertRejected(refund.id, MP_REJECTED_REASON, now);
+      }
     } catch (err) {
-      this.logger.error(
-        `REFUND_FAILED: no se pudo reembolsar el turno ${appointmentId} (refund ${refund.id}): ${String(err)}`,
-      );
-      // Queda PENDIENTE con el error: lo retoma `retryPending` (ENG-205).
-      await this.recordFailedAttempt(refund.id, err, now);
+      if (err instanceof NoPaymentAccountError) {
+        // ENG-256: soporte le devuelve al paciente y al profesional le queda
+        // la deuda, sin esperar los reintentos.
+        await this.giveUp(refund.id, NO_ACCOUNT_REASON, now);
+        await this.debts.registerFromRefund(refund.id, now);
+        status = 'RECHAZADO';
+      } else {
+        this.logger.error(
+          `REFUND_FAILED: no se pudo reembolsar el turno ${appointmentId} (refund ${refund.id}): ${String(err)}`,
+        );
+        // Queda PENDIENTE con el error: lo retoma `retryPending` (ENG-205).
+        await this.recordFailedAttempt(refund.id, err, now);
+      }
     }
 
     if (status !== 'PROCESADO') {
@@ -600,7 +626,7 @@ export class CancellationRefundService {
     },
     now: Date,
   ): Promise<RefundOutcome> {
-    const mpPaymentId = row.payment.mercadopago_payment_id;
+    const mpPaymentId = mpPaymentIdToRefund(row);
     if (!mpPaymentId) {
       await this.giveUp(
         row.id,
@@ -656,12 +682,22 @@ export class CancellationRefundService {
           last_error: null,
         },
       });
-      if (status === 'PROCESADO')
+      // El duplicado no toca la fila del turno: es del primer pago, que sigue
+      // valiendo (igual que en `refundUnappliedPayment`).
+      if (status === 'PROCESADO' && !isDuplicateRefund(row.reason))
         await this.markPaymentIfFullyRefunded(row.payment, now);
       if (status === 'RECHAZADO')
-        this.alertRejected(row.id, 'MercadoPago lo rechazó');
+        await this.alertRejected(row.id, MP_REJECTED_REASON, now);
       return status;
     } catch (err) {
+      // ENG-256: sin cuenta no hay con qué devolver; esperar 48 h no lo arregla.
+      // Salvo que MercadoPago ya lo tenga pedido (`in_process`): lo puede
+      // aprobar igual, y rechazarlo acá haría que soporte devuelva dos veces.
+      // Ese sigue PENDIENTE con el intento anotado y lo cierra la ventana.
+      if (err instanceof NoPaymentAccountError && !row.mercadopago_refund_id) {
+        await this.giveUp(row.id, NO_ACCOUNT_REASON, now);
+        return 'RECHAZADO';
+      }
       this.logger.error(
         `REFUND_RETRY_FAILED: refund ${row.id}: ${String(err)}`,
       );
@@ -713,7 +749,15 @@ export class CancellationRefundService {
     now: Date,
   ): Promise<void> {
     const processed = await this.prisma.refund.aggregate({
-      where: { payment_id: payment.id, status: 'PROCESADO' },
+      where: {
+        payment_id: payment.id,
+        status: 'PROCESADO',
+        // Lo devuelto de un pago duplicado no es plata de este pago.
+        OR: [
+          { reason: null },
+          { NOT: { reason: { startsWith: DUPLICATE_REASON_PREFIX } } },
+        ],
+      },
       _sum: { amount: true },
     });
     if ((processed._sum.amount ?? new Prisma.Decimal(0)).gte(payment.amount)) {
@@ -755,20 +799,23 @@ export class CancellationRefundService {
   /**
    * Se deja de insistir: RECHAZADO con el motivo, visible para el paciente en su
    * turno ("Hubo un problema con el reembolso. Escribinos…") y con aviso al
-   * equipo por Sentry. Nunca tira.
+   * equipo. Solo desde PENDIENTE: el primer intento y `retryPending` pueden
+   * llegar los dos, y avisa solo el que lo cambió. Nunca tira.
    */
   private async giveUp(
     refundId: string,
     motivo: string,
     now: Date,
   ): Promise<void> {
+    // Si la base falla no se sabe si cambió: se avisa igual.
+    let changed = true;
     try {
       const current = await this.prisma.refund.findUnique({
         where: { id: refundId },
         select: { reason: true },
       });
-      await this.prisma.refund.update({
-        where: { id: refundId },
+      const { count } = await this.prisma.refund.updateMany({
+        where: { id: refundId, status: 'PENDIENTE' },
         data: {
           status: 'RECHAZADO',
           processed_at: now,
@@ -776,21 +823,31 @@ export class CancellationRefundService {
           reason: current?.reason ? `${current.reason} | ${motivo}` : motivo,
         },
       });
+      changed = count === 1;
     } catch (err) {
       this.logger.error(
         `No se pudo marcar RECHAZADO el refund ${refundId}: ${String(err)}`,
       );
     }
-    this.alertRejected(refundId, motivo);
+    if (changed) await this.alertRejected(refundId, motivo, now);
   }
 
-  private alertRejected(refundId: string, motivo: string): void {
+  /**
+   * Un reembolso que quedó RECHAZADO y hay que devolver a mano: Sentry y, desde
+   * ENG-256, la campanita de cada administrador. Nunca tira.
+   */
+  private async alertRejected(
+    refundId: string,
+    motivo: string,
+    now: Date,
+  ): Promise<void> {
     this.logger.error(`REFUND_REJECTED: refund ${refundId}: ${motivo}`);
     Sentry.captureMessage('Reembolso rechazado: requiere gestión manual', {
       level: 'error',
       tags: { feature: 'eng205', refundId },
       extra: { motivo },
     });
+    await this.inApp.notifyAdminsManualRefund(refundId, motivo, now);
   }
 
   /**
@@ -887,6 +944,27 @@ function toOutcome(mpStatus: string): RefundOutcome {
   if (mpStatus === 'approved') return 'PROCESADO';
   if (mpStatus === 'rejected' || mpStatus === 'cancelled') return 'RECHAZADO';
   return 'PENDIENTE';
+}
+
+/**
+ * El pago de MercadoPago que devuelve esta fila. Los reembolsos de un pago que
+ * no se aplicó (ENG-144) llevan su id en `reason` (`PAGO_DUPLICADO:<id>`), y en
+ * el duplicado es **otro** pago, no el del turno: usar el del turno devolvería
+ * el pago bueno. El resto devuelve el pago del turno. `null` si no se sabe
+ * cuál: no se adivina.
+ */
+function mpPaymentIdToRefund(row: {
+  reason: string | null;
+  payment: { mercadopago_payment_id: string | null };
+}): string | null {
+  if (!row.reason?.startsWith('PAGO_')) {
+    return row.payment.mercadopago_payment_id;
+  }
+  return /^PAGO_[A-Z_]+:([^\s|]+)/.exec(row.reason)?.[1] ?? null;
+}
+
+function isDuplicateRefund(reason: string | null): boolean {
+  return reason?.startsWith(DUPLICATE_REASON_PREFIX) ?? false;
 }
 
 /**

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { LicenseRegistryModule } from '../admin/license-registry/license-registry.module';
+import { AiSummariesModule } from '../ai-summaries/ai-summaries.module';
 import { AppointmentsModule } from '../appointments/appointments.module';
 import { MediPassModule } from '../medipass/medipass.module';
 import { NotificationsModule } from '../notifications/notifications.module';
@@ -11,8 +12,9 @@ import { JobsController } from './jobs.controller';
 /** Endpoints que dispara el scheduler externo (ver `JobsController`). */
 @Module({
   imports: [
-    AppointmentsModule,
     LicenseRegistryModule,
+    AiSummariesModule,
+    AppointmentsModule,
     NotificationsModule,
     MediPassModule,
     PaymentsModule,
