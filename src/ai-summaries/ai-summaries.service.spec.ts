@@ -99,7 +99,8 @@ describe('AiSummariesService (ENG-79, ENG-153)', () => {
       const view = await t.service.get(PRO, CONSULTATION);
 
       expect(view.state).toBe('LISTO');
-      expect(view.draft).toEqual(DRAFT);
+      // Guardado antes de las correcciones: la lista queda vacía.
+      expect(view.draft).toEqual({ ...DRAFT, corrections: [] });
       expect(view.transcript).toHaveLength(1);
       expect(t.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
