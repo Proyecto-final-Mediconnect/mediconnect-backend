@@ -272,11 +272,39 @@ describe('PatientNoticesService (ENG-208)', () => {
     );
 
     expect(email.send.mock.calls[0][0]).toMatchObject({
-      subject: 'Hubo un problema con tu reembolso',
+      subject: 'Te devolvemos la plata por transferencia',
       idempotencyKey: `${APPOINTMENT}:REEMBOLSO_ACTUALIZADO:ref-9:RECHAZADO`,
     });
     expect(push.sendToUser.mock.calls[0][1].title).toBe(
-      'Problema con tu reembolso',
+      'Te devolvemos por transferencia',
+    );
+  });
+
+  it('ENG-261: la devolución a mano avisa una vez y aparte del rechazo', async () => {
+    await service.refundUpdated(
+      APPOINTMENT,
+      {
+        refundId: 'ref-9',
+        amount: 15000,
+        status: 'PROCESADO',
+        returnedManually: true,
+      },
+      NOW,
+    );
+
+    expect(email.send.mock.calls[0][0]).toMatchObject({
+      subject: 'Te devolvimos la plata por transferencia',
+      idempotencyKey: `${APPOINTMENT}:REEMBOLSO_ACTUALIZADO:ref-9:DEVUELTO_A_MANO`,
+    });
+    expect(push.sendToUser.mock.calls[0][1].title).toBe(
+      'Te devolvimos la plata',
+    );
+    expect(prisma.notification.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({
+        create: expect.objectContaining({
+          payload: expect.objectContaining({ returnedManually: true }),
+        }),
+      }),
     );
   });
 });

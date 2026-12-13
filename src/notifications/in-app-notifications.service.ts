@@ -749,6 +749,21 @@ export class InAppNotificationsService {
     const exists = await this.prisma.notification.count({ where: owned });
     if (exists === 0) throw new NotFoundException('Ese aviso no existe.');
   }
+
+  /**
+   * Marca como leídos todos los avisos in-app propios que estaban sin leer
+   * (ENG-264). Devuelve cuántos marcó; los ya leídos conservan su fecha.
+   */
+  async markAllRead(
+    userId: string,
+    now: Date = new Date(),
+  ): Promise<{ marked: number }> {
+    const { count } = await this.prisma.notification.updateMany({
+      where: { user_id: userId, channel: 'IN_APP', read_at: null },
+      data: { read_at: now },
+    });
+    return { marked: count };
+  }
 }
 
 function payloadString(payload: unknown, key: string): string | null {

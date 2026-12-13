@@ -329,6 +329,8 @@ export type Database = {
           created_at: string;
           id: string;
           object_path: string;
+          recording_id: string;
+          segment_started_at: string | null;
           sequence: number;
           size_bytes: number;
           track: Database['public']['Enums']['audio_track'];
@@ -339,6 +341,8 @@ export type Database = {
           created_at?: string;
           id?: string;
           object_path: string;
+          recording_id?: string;
+          segment_started_at?: string | null;
           sequence: number;
           size_bytes: number;
           track: Database['public']['Enums']['audio_track'];
@@ -348,6 +352,8 @@ export type Database = {
           created_at?: string;
           id?: string;
           object_path?: string;
+          recording_id?: string;
+          segment_started_at?: string | null;
           sequence?: number;
           size_bytes?: number;
           track?: Database['public']['Enums']['audio_track'];
@@ -1673,6 +1679,9 @@ export type Database = {
           id: string;
           last_attempt_at: string | null;
           last_error: string | null;
+          manual_return_note: string | null;
+          manual_returned_at: string | null;
+          manual_returned_by: string | null;
           mercadopago_refund_id: string | null;
           payment_id: string;
           processed_at: string | null;
@@ -1687,6 +1696,9 @@ export type Database = {
           id?: string;
           last_attempt_at?: string | null;
           last_error?: string | null;
+          manual_return_note?: string | null;
+          manual_returned_at?: string | null;
+          manual_returned_by?: string | null;
           mercadopago_refund_id?: string | null;
           payment_id: string;
           processed_at?: string | null;
@@ -1700,6 +1712,9 @@ export type Database = {
           id?: string;
           last_attempt_at?: string | null;
           last_error?: string | null;
+          manual_return_note?: string | null;
+          manual_returned_at?: string | null;
+          manual_returned_by?: string | null;
           mercadopago_refund_id?: string | null;
           payment_id?: string;
           processed_at?: string | null;
@@ -1707,6 +1722,13 @@ export type Database = {
           status?: Database['public']['Enums']['refund_status'];
         };
         Relationships: [
+          {
+            foreignKeyName: 'refunds_manual_returned_by_fkey';
+            columns: ['manual_returned_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
           {
             foreignKeyName: 'refunds_payment_id_fkey';
             columns: ['payment_id'];

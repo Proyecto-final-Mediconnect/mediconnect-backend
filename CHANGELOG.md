@@ -38,6 +38,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   professional debts they generated, and the admin notice says how many there were.
   `chargedBack` is what was still collected (amount minus refunded), and the professional
   notice no longer says MercadoPago holds the money on `CENTRALIZADO` payments
+- Manual refunds list for admins: `GET /admin/manual-refunds` lists the rejected
+  refunds that still have to be paid back to the patient outside MercadoPago, and
+  `POST /admin/manual-refunds/:id/returned` records who paid them back and how. The list includes the patient's email and
+  phone, and the patient sees the refund as done once it is recorded (ENG-261).
+  Only refunds whose payment is still `APROBADO` (or of a duplicate payment) are listed;
+  each row carries `mercadopagoRefundId` when MercadoPago already had the refund, and
+  marking checks MercadoPago first: it answers 409 if the refund is still in process,
+  was approved late (then it is synced to `PROCESADO` and its debt is cancelled) or the
+  payment is no longer `approved` there. The patient gets a notice when it is marked,
+  and the rejected-refund notices now say the money is sent back by transfer
+- A professional can no longer unlink or switch their MercadoPago account while they
+  have upcoming split-paid appointments, because those refunds need that account (ENG-261)
+- In-app notifications in real time (ENG-264): `notifications` joins the
+  `supabase_realtime` publication, with a column-level `select` grant (no
+  `type`, `payload` or `appointment_id`) and an RLS policy that only lets a user
+  read their own `IN_APP` rows. The event is just a signal: the client refetches
+  `GET /notifications/me`.
+- `POST /notifications/me/read-all` marks every unread in-app notification of
+  the user as read and returns how many it marked (ENG-264).
 - `POST /auth/mobile/login` and `POST /auth/mobile/refresh` for the mobile app
   (ENG-114): same `AuthService` flow as the web routes, but the tokens travel in
   the body (so the app can keep them in `expo-secure-store` and send them as

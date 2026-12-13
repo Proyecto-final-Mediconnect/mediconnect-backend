@@ -321,4 +321,90 @@ describe('SummaryPipeline', () => {
 
     expect(result).toEqual({ claimed: 2, ready: 1, retrying: 1, failed: 0 });
   });
+
+  it('test_should_shift_each_recording_by_its_offset_given_several_per_speaker', async () => {
+    const t = setup({
+      tracks: [
+        { ...track('PROFESIONAL'), offsetSec: 0 },
+        // El paciente entró 3 min después y recargó la página a los 10 min.
+        { ...track('PACIENTE'), offsetSec: 180 },
+        { ...track('PACIENTE'), offsetSec: 600 },
+      ],
+      transcribe: (t) =>
+        Promise.resolve(
+          t.speaker === 'PROFESIONAL'
+            ? [
+                { startSec: 0, text: 'Hola.' },
+                { startSec: 300, text: '¿Desde cuándo?' },
+              ]
+            : t.offsetSec === 180
+              ? [{ startSec: 10, text: 'Me duele.' }]
+              : [{ startSec: 5, text: 'Desde ayer.' }],
+        ),
+    });
+
+    await run(t.pipeline);
+
+    expect(
+      t.saved.transcript?.segments.map((s) => [s.startSec, s.text]),
+    ).toEqual([
+      [0, 'Hola.'],
+      [190, 'Me duele.'],
+      [300, '¿Desde cuándo?'],
+      [605, 'Desde ayer.'],
+    ]);
+  });
+
+  it('test_should_skip_recording_given_provider_rejects_it', async () => {
+    const t = setup({
+      tracks: [track('PROFESIONAL'), track('PACIENTE')],
+      transcribe: (t) =>
+        t.speaker === 'PACIENTE'
+          ? Promise.reject(
+              new PipelineError('TRANSCRIPCION_FALLO', false, 'HTTP 400'),
+            )
+          : defaultTranscribe(t),
+    });
+
+    const result = await run(t.pipeline);
+
+    expect(result.ready).toBe(1);
+    expect(t.saved.transcript?.segments.map((s) => s.speaker)).toEqual([
+      'PROFESIONAL',
+    ]);
+    expect(t.events).toEqual(['saveTranscript', 'deleteAudio']);
+  });
+
+  it('test_should_fail_given_provider_rejects_every_recording', async () => {
+    const t = setup({
+      transcribe: () =>
+        Promise.reject(
+          new PipelineError('TRANSCRIPCION_FALLO', false, 'HTTP 400'),
+        ),
+    });
+
+    await run(t.pipeline);
+
+    expect(t.failures).toEqual([
+      { code: 'TRANSCRIPCION_FALLO', retryAt: null },
+    ]);
+    expect(t.events).not.toContain('deleteAudio');
+  });
+
+  it('test_should_retry_whole_job_given_provider_down_on_one_recording', async () => {
+    const t = setup({
+      transcribe: (t) =>
+        t.speaker === 'PACIENTE'
+          ? Promise.reject(
+              new PipelineError('TRANSCRIPCION_FALLO', true, 'HTTP 503'),
+            )
+          : defaultTranscribe(t),
+    });
+
+    const result = await run(t.pipeline);
+
+    expect(result.retrying).toBe(1);
+    expect(t.saved.transcript).toBeUndefined();
+    expect(t.events).not.toContain('deleteAudio');
+  });
 });

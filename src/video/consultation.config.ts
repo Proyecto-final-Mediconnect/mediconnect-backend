@@ -57,21 +57,6 @@ export function isJoinableStatus(status: string): boolean {
 }
 
 /**
- * Grabación de audio para el pipeline de transcripción (EP-07).
- *
- * `'cloud-audio-only'` es el valor de Daily que graba solo audio; `'off'`
- * desactiva la grabación por completo. El default es `'off'` **a propósito** y
- * está explicado en el informe del ticket: prender esto necesita (a) una base
- * legal y un consentimiento explícito del paciente por la Ley 25.326, que
- * todavía no existen, y (b) un plan pago de Daily, porque la grabación se
- * factura por minuto grabado más almacenamiento, y el proyecto corre en free
- * tier. El código está entero; lo que falta no es código.
- */
-export type RecordingMode = 'off' | 'cloud-audio-only';
-
-export const DEFAULT_RECORDING_MODE: RecordingMode = 'off';
-
-/**
  * Propiedades de la sala de una consulta.
  *
  * Se partió de las del spike de Daily (ENG-51) y se cambiaron tres cosas, todas
@@ -83,12 +68,10 @@ export const DEFAULT_RECORDING_MODE: RecordingMode = 'off';
  *   En una prueba es una comodidad; en una consulta médica es un canal donde se
  *   puede escribir información clínica que después no queda en ningún lado y no
  *   entra en la historia clínica. El chat persistente del producto es EP-08.
- * - `enable_recording` según la configuración del entorno (ver arriba).
+ * - `enable_recording: false` siempre: el audio lo graba el navegador, no Daily,
+ *   así no queda en un tercero (ADR-020, punto 2).
  */
-export function consultationRoomProperties(
-  expiresAtUnix: number,
-  recording: RecordingMode,
-) {
+export function consultationRoomProperties(expiresAtUnix: number) {
   return {
     exp: expiresAtUnix,
     eject_at_room_exp: true,
@@ -99,9 +82,7 @@ export function consultationRoomProperties(
     enable_network_ui: true,
     enable_screenshare: true,
     enable_chat: false,
-    ...(recording === 'off'
-      ? { enable_recording: false }
-      : { enable_recording: recording }),
+    enable_recording: false,
   };
 }
 

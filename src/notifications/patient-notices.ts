@@ -61,6 +61,11 @@ export interface PatientNoticeData {
   cause?: FullRefundCause;
   /** Estado del reembolso en MercadoPago al momento del aviso. */
   refundStatus?: string;
+  /**
+   * ENG-261: MercadoPago no pudo y MediConnect se lo devolvió por
+   * transferencia. Solo con `refundStatus: 'PROCESADO'`.
+   */
+  returnedManually?: boolean;
   /** Porcentaje devuelto según la política (cancelación del paciente). */
   percent?: number;
   /**
@@ -150,10 +155,18 @@ export function patientNoticeText(
   }
 
   if (type === 'REEMBOLSO_ACTUALIZADO') {
+    // ENG-261: un RECHAZADO lo devuelve el equipo por transferencia. Lo mismo
+    // dicen la web y la app en el turno.
     if (data.refundStatus === 'RECHAZADO') {
       return {
-        title: 'Hubo un problema con tu reembolso',
-        body: `No pudimos completar la devolución${amount ? ` de ${amount}` : ''} de tu turno${conPro}${del}. Escribinos y lo resolvemos.`,
+        title: 'Te devolvemos la plata por transferencia',
+        body: `MercadoPago no pudo completar la devolución${amount ? ` de ${amount}` : ''} de tu turno${conPro}${del}. Te la devolvemos por transferencia: te escribimos para coordinarlo.`,
+      };
+    }
+    if (data.returnedManually) {
+      return {
+        title: 'Te devolvimos la plata por transferencia',
+        body: `Te transferimos la devolución${amount ? ` de ${amount}` : ''} de tu turno${conPro}${del}. Puede tardar unos días en verse en tu cuenta.`,
       };
     }
     return {
@@ -178,7 +191,7 @@ export function patientNoticeText(
 /** Qué pasa con la plata, según el estado del reembolso al momento del aviso. */
 function refundSuffix(status?: string): string {
   if (status === 'RECHAZADO') {
-    return ' Hubo un problema con el reembolso: escribinos y lo resolvemos.';
+    return ' MercadoPago no pudo completar la devolución: te la devolvemos por transferencia y te escribimos para coordinarlo.';
   }
   if (status && status !== 'PROCESADO') {
     return ' Lo estamos procesando con MercadoPago; si en unos días no lo ves, escribinos.';
@@ -232,6 +245,7 @@ export function noticeDataFromPayload(payload: unknown): PatientNoticeData {
         ? cause
         : undefined,
     refundStatus: str(p.refundStatus),
+    returnedManually: p.returnedManually === true ? true : undefined,
     percent: typeof p.percent === 'number' ? p.percent : undefined,
     reprogramCause:
       p.reprogramCause === 'AUSENCIA_PROFESIONAL' ||
