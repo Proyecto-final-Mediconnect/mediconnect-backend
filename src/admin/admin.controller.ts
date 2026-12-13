@@ -12,6 +12,7 @@ import {
   StreamableFile,
   UseGuards,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -32,6 +33,7 @@ import {
 } from './admin.service';
 import { AccountReasonDto } from './dto/account-reason.dto';
 import { DecideLicenseDto } from './dto/decide-license.dto';
+import { LicenseCheckService } from './license-registry/license-check.service';
 import { LicenseQueueQueryDto } from './dto/license-queue-query.dto';
 import { ListProfessionalsAdminQueryDto } from './dto/list-professionals-query.dto';
 import {
@@ -71,6 +73,7 @@ export class AdminController {
     private readonly earnings: AdminEarningsService,
     private readonly reconciliation: PaymentReconciliationService,
     private readonly settings: PlatformSettingsService,
+    private readonly licenseChecks: LicenseCheckService,
   ) {}
 
   /**
@@ -200,6 +203,20 @@ export class AdminController {
     @Body() dto: DecideLicenseDto,
   ) {
     return this.admin.decideLicense(requireAuth(req).userId, id, dto);
+  }
+
+  /**
+   * `POST /admin/professionals/:id/license/registry-check` (ENG-244): vuelve a
+   * consultar la matrícula en el REFEPS. Solo informa: no valida ni rechaza.
+   * Con límite, porque la cuenta SISA tiene cuota.
+   */
+  @Post('professionals/:id/license/registry-check')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  checkLicenseRegistry(
+    @Req() req: Request,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.licenseChecks.check(id, requireAuth(req).userId);
   }
 
   /**
