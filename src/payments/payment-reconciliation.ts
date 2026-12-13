@@ -78,14 +78,16 @@ export interface PaymentComparison {
 
 /**
  * Los estados de MercadoPago que corresponden a cada estado nuestro. Un
- * reembolso parcial deja el pago `approved` en MercadoPago y `APROBADO` acá;
- * `charged_back` no corresponde a ninguno y siempre es una diferencia.
+ * reembolso parcial deja el pago `approved` en MercadoPago y `APROBADO` acá.
+ * `charged_back` es `CONTRACARGO` (ENG-260): mientras el webhook no lo
+ * registró, sigue siendo una diferencia.
  */
 const MATCHING_STATUSES: Record<payment_status, readonly string[]> = {
   PENDIENTE: ['pending', 'in_process', 'authorized'],
   APROBADO: ['approved'],
   RECHAZADO: ['rejected', 'cancelled'],
   REEMBOLSADO: ['refunded'],
+  CONTRACARGO: ['charged_back'],
 };
 
 function money(value: Prisma.Decimal.Value): string {

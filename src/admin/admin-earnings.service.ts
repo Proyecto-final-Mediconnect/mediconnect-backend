@@ -189,6 +189,7 @@ const MONTOS: [
 ][] = [
   ['Cobrado', 'cobrado'],
   ['Reembolsado', 'reembolsado'],
+  ['Contracargos', 'contracargos'],
   ['Comisión', 'comision'],
   ['Cargo de MercadoPago', 'costoMercadoPago'],
   ['Deuda recuperada', 'deudaRecuperada'],

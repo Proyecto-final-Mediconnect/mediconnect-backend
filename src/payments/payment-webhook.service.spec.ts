@@ -137,6 +137,7 @@ describe('PaymentWebhookService', () => {
   let inApp: {
     notifyProfessional: jest.Mock;
     notifyPatientPaymentApproved: jest.Mock;
+    notifyAdminsChargeback: jest.Mock;
   };
   let refunds: { refundUnappliedPayment: jest.Mock };
   let debts: { applyRecovery: jest.Mock };
@@ -179,6 +180,7 @@ describe('PaymentWebhookService', () => {
     inApp = {
       notifyProfessional: jest.fn().mockResolvedValue(undefined),
       notifyPatientPaymentApproved: jest.fn().mockResolvedValue(undefined),
+      notifyAdminsChargeback: jest.fn().mockResolvedValue(undefined),
     };
     refunds = {
       refundUnappliedPayment: jest.fn().mockResolvedValue('PROCESADO'),
@@ -598,6 +600,57 @@ describe('PaymentWebhookService', () => {
       data: { status: 'REEMBOLSADO' },
     });
     expect(prisma.appointment.updateMany).not.toHaveBeenCalled();
+  });
+
+  describe('contracargos (ENG-260)', () => {
+    it('test_should_mark_payment_charged_back_given_mercadopago_chargeback_notification', async () => {
+      mercadopago.getPayment.mockResolvedValue(
+        mpPayment({ status: 'charged_back' }),
+      );
+
+      await expect(service.handle(signed(), SECRET, NOW)).resolves.toBe(
+        'contracargo',
+      );
+      expect(prisma.payment.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: 'pay-1',
+          status: { in: ['APROBADO', 'REEMBOLSADO'] },
+          mercadopago_payment_id: MP_PAYMENT_ID,
+        },
+        data: { status: 'CONTRACARGO', charged_back_at: NOW },
+      });
+      expect(prisma.appointment.updateMany).not.toHaveBeenCalled();
+      expect(refunds.refundUnappliedPayment).not.toHaveBeenCalled();
+    });
+
+    it('test_should_notify_admins_and_professional_given_chargeback', async () => {
+      mercadopago.getPayment.mockResolvedValue(
+        mpPayment({ status: 'charged_back' }),
+      );
+
+      await service.handle(signed(), SECRET, NOW);
+
+      expect(inApp.notifyAdminsChargeback).toHaveBeenCalledWith('pay-1', NOW);
+      expect(inApp.notifyProfessional).toHaveBeenCalledWith(
+        APPOINTMENT_ID,
+        'CONTRACARGO',
+        NOW,
+        { amount: '15000', currency: 'ARS' },
+      );
+    });
+
+    it('test_should_not_duplicate_given_same_chargeback_notification_twice', async () => {
+      mercadopago.getPayment.mockResolvedValue(
+        mpPayment({ status: 'charged_back' }),
+      );
+      prisma.payment.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(service.handle(signed(), SECRET, NOW)).resolves.toBe(
+        'ya-procesado',
+      );
+      expect(inApp.notifyAdminsChargeback).not.toHaveBeenCalled();
+      expect(inApp.notifyProfessional).not.toHaveBeenCalled();
+    });
   });
 
   it('pago pendiente: solo queda en la bitácora', async () => {

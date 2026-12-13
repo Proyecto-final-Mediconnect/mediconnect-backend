@@ -57,10 +57,12 @@ export type WebhookOutcome =
   | 'pago-rechazado'
   | 'pago-pendiente'
   | 'pago-reembolsado'
+  | 'contracargo'
   | 'estado-no-manejado';
 
 /** Estado de MercadoPago de un pago devuelto entero (ENG-65). */
 const REFUNDED_STATUS = 'refunded';
+const CHARGED_BACK_STATUS = 'charged_back';
 
 /** Estados de MercadoPago que significan "este intento no cobró". */
 const REJECTED_STATUSES = ['rejected', 'cancelled'];
@@ -286,12 +288,63 @@ export class PaymentWebhookService {
       return 'pago-reembolsado';
     }
 
-    // `charged_back` (contracargo) no tiene flujo: queda en la bitácora y en el
-    // log para resolverlo a mano.
+    if (mpPayment.status === CHARGED_BACK_STATUS) {
+      return this.chargeBack(payment, mpPayment, now);
+    }
+
     this.logger.warn(
       `Estado de MercadoPago no manejado: ${mpPayment.status} (payment_id=${mpPayment.id}).`,
     );
     return 'estado-no-manejado';
+  }
+
+  /**
+   * ENG-260: el paciente desconoció el pago ante su banco y MercadoPago le
+   * retuvo el monto al vendedor (con split, al profesional). El pago queda
+   * `CONTRACARGO` y se avisa al administrador y al profesional.
+   *
+   * Solo sobre el pago que quedó registrado en el turno y que estaba cobrado
+   * (también si ya se había devuelto en parte o entero: no se devuelve nada
+   * más). El cambio es condicional, así que el mismo aviso dos veces no
+   * duplica nada.
+   */
+  private async chargeBack(
+    payment: Payment,
+    mpPayment: MercadoPagoPayment,
+    now: Date,
+  ): Promise<WebhookOutcome> {
+    const { count } = await this.prisma.payment.updateMany({
+      where: {
+        id: payment.id,
+        status: { in: ['APROBADO', 'REEMBOLSADO'] },
+        mercadopago_payment_id: mpPayment.id,
+      },
+      data: { status: 'CONTRACARGO', charged_back_at: now },
+    });
+    if (count === 0) return 'ya-procesado';
+
+    this.logger.warn(
+      `Contracargo sobre el pago ${mpPayment.id} (turno ${payment.appointment_id}).`,
+    );
+    Sentry.captureMessage('Contracargo de MercadoPago', {
+      level: 'warning',
+      tags: { area: 'pagos', outcome: 'contracargo' },
+      extra: {
+        mpPaymentId: mpPayment.id,
+        appointmentId: payment.appointment_id,
+      },
+    });
+    await this.inApp.notifyAdminsChargeback(payment.id, now);
+    await this.inApp.notifyProfessional(
+      payment.appointment_id,
+      'CONTRACARGO',
+      now,
+      {
+        amount: payment.amount.toString(),
+        currency: payment.currency,
+      },
+    );
+    return 'contracargo';
   }
 
   private async approve(

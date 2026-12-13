@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `https://…/` value doesn't produce a `//auth/v1` issuer that fails JWT checks
 
 ### Added
+- Chargebacks: when MercadoPago reports a payment as `charged_back`, the payment becomes
+  `CONTRACARGO` (with `charged_back_at`), every admin gets a `CONTRACARGO_ADMIN` notice and the
+  professional a `CONTRACARGO` one. Earnings, admin earnings and their Excel exports show it
+  with net 0 and a new `contracargos` total, and reconciliation treats `charged_back` as
+  matching `CONTRACARGO` (ENG-260)
 - `POST /auth/mobile/login` and `POST /auth/mobile/refresh` for the mobile app
   (ENG-114): same `AuthService` flow as the web routes, but the tokens travel in
   the body (so the app can keep them in `expo-secure-store` and send them as

@@ -83,7 +83,7 @@ describe('AdminEarningsService', () => {
     });
     // Mismo período y misma base que "Mis cobros" y el panel de plataforma.
     expect(prisma.payment.findMany.mock.calls[0][0].where).toEqual({
-      status: { in: ['APROBADO', 'REEMBOLSADO'] },
+      status: { in: ['APROBADO', 'REEMBOLSADO', 'CONTRACARGO'] },
       confirmed_at: {
         gte: new Date('2026-12-01T03:00:00.000Z'),
         lt: new Date('2026-12-09T03:00:00.000Z'),
@@ -118,6 +118,7 @@ describe('AdminEarningsService', () => {
 
     expect(fila).toMatchObject({
       reembolsado: 9000,
+      contracargos: 0,
       comision: 900,
       costoMercadoPago: 540,
       neto: 7560,

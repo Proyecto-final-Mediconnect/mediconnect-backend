@@ -28,10 +28,12 @@ function pago(
     mercadopago_fee?: string | null;
     debt_recovered_amount?: string | null;
     money_release_date?: Date | null;
+    status?: string;
   } = {},
 ) {
   return {
     amount,
+    status: 'APROBADO',
     confirmed_at: new Date('2026-11-10T13:00:00.000Z'),
     commission_percent: null,
     mercadopago_fee: null,
@@ -77,6 +79,7 @@ describe('EarningsService', () => {
     expect(vista.totals).toEqual({
       cobrado: 45500.5,
       reembolsado: 9000,
+      contracargos: 0,
       comision: 0,
       costoMercadoPago: 0,
       deudaRecuperada: 0,
@@ -85,6 +88,36 @@ describe('EarningsService', () => {
       aLiberar: 0,
       liberado: 0,
       turnos: 3,
+    });
+  });
+
+  it('test_should_show_chargeback_with_zero_net_given_charged_back_payment', async () => {
+    prisma.payment.findMany.mockResolvedValue([
+      pago('t1', '18000.00'),
+      pago('t2', '18000.00', [], undefined, {
+        status: 'CONTRACARGO',
+        commission_percent: '10.00',
+        mercadopago_fee: '1080.00',
+        debt_recovered_amount: '500.00',
+      }),
+    ]);
+
+    const vista = await service.list(PRO, {}, NOW);
+
+    const contracargo = vista.rows.find((r) => r.appointmentId === 't2');
+    expect(contracargo).toMatchObject({
+      state: 'CONTRACARGO',
+      chargedBack: 18000,
+      commission: 0,
+      mercadopagoFee: 0,
+      debtRecovered: 0,
+      net: 0,
+    });
+    expect(vista.totals).toMatchObject({
+      cobrado: 36000,
+      contracargos: 18000,
+      neto: 18000,
+      turnos: 2,
     });
   });
 
@@ -240,7 +273,7 @@ describe('EarningsService', () => {
     ];
     // Un turno impago o liberado no tiene pago acreditado: no entra.
     expect(where).toEqual({
-      status: { in: ['APROBADO', 'REEMBOLSADO'] },
+      status: { in: ['APROBADO', 'REEMBOLSADO', 'CONTRACARGO'] },
       confirmed_at: {
         gte: new Date('2026-11-01T03:00:00.000Z'),
         lt: new Date('2026-12-01T03:00:00.000Z'),

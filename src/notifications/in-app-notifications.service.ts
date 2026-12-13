@@ -41,7 +41,9 @@ export type ProfessionalAppointmentNotice =
   /** ENG-208: un turno que canceló terminó en reembolso (elegido o vencido). */
   | 'TURNO_REEMBOLSADO'
   /** ENG-237: no se conectó a una consulta y el turno quedó a reprogramar. */
-  | 'TURNO_NO_REALIZADO';
+  | 'TURNO_NO_REALIZADO'
+  /** ENG-260: el paciente desconoció el pago ante su banco. */
+  | 'CONTRACARGO';
 
 export interface InAppNotificationView extends InAppNotificationText {
   id: string;
@@ -159,6 +161,73 @@ export class InAppNotificationsService {
     } catch (err) {
       this.logger.error(
         `No se pudo avisar a los administradores del reembolso ${refundId}: ${String(err)}`,
+      );
+    }
+  }
+
+  /**
+   * Avisa a cada administrador de un contracargo (ENG-260): con el turno, el
+   * paciente, el profesional y el monto. Lo llama el webhook solo cuando el
+   * pago cambió a `CONTRACARGO`, así que no se repite.
+   *
+   * **Nunca tira.** El pago ya quedó registrado; el aviso es un extra.
+   */
+  async notifyAdminsChargeback(
+    paymentId: string,
+    now: Date = new Date(),
+  ): Promise<void> {
+    try {
+      const payment = await this.prisma.payment.findUnique({
+        where: { id: paymentId },
+        select: {
+          amount: true,
+          currency: true,
+          model: true,
+          appointment: {
+            select: {
+              id: true,
+              scheduled_at: true,
+              professional_id: true,
+              patient: { select: { first_name: true, last_name: true } },
+              professional: { select: { first_name: true, last_name: true } },
+            },
+          },
+        },
+      });
+      if (!payment) return;
+      const admins = await this.prisma.profile.findMany({
+        where: { role: 'ADMINISTRADOR' },
+        select: { id: true },
+      });
+      if (admins.length === 0) return;
+
+      const { appointment } = payment;
+      const payload = {
+        appointmentId: appointment.id,
+        professionalId: appointment.professional_id,
+        patient:
+          `${appointment.patient.first_name} ${appointment.patient.last_name}`.trim(),
+        professional:
+          `${appointment.professional.first_name} ${appointment.professional.last_name}`.trim(),
+        scheduledAt: appointment.scheduled_at.toISOString(),
+        amount: payment.amount.toNumber(),
+        currency: payment.currency,
+        model: payment.model,
+      };
+      // Sin `appointment_id`: cada administrador necesita su propio aviso (el
+      // índice único es por turno, tipo y canal).
+      await this.prisma.notification.createMany({
+        data: admins.map((admin) => ({
+          user_id: admin.id,
+          type: 'CONTRACARGO_ADMIN' as const,
+          channel: 'IN_APP' as const,
+          payload,
+          sent_at: now,
+        })),
+      });
+    } catch (err) {
+      this.logger.error(
+        `No se pudo avisar a los administradores del contracargo del pago ${paymentId}: ${String(err)}`,
       );
     }
   }

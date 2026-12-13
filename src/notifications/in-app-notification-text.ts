@@ -206,6 +206,31 @@ export function renderInAppNotification(
         body: `Hay que devolverle ${amount ?? 'el reembolso'} a ${quien}${turno ? ` (turno ${turno})` : ''}.${motivo ? ` ${motivo}` : ''}`,
       };
     }
+    case 'CONTRACARGO': {
+      // ENG-260: al profesional. El monto llega como texto (datos del turno).
+      const amount = formatAmount(
+        typeof p.amount === 'string' ? Number(p.amount) : p.amount,
+        text(p.currency),
+      );
+      return {
+        title: 'Un paciente desconoció un pago',
+        body: `${patient ?? 'Un paciente'} desconoció ante su banco el pago${amount ? ` de ${amount}` : ''} del turno${when ? ` del ${when}` : ''}. MercadoPago retiene ese monto de tu cuenta mientras se resuelve.`,
+      };
+    }
+    case 'CONTRACARGO_ADMIN': {
+      // ENG-260: al administrador.
+      const amount = formatAmount(p.amount, text(p.currency));
+      const turno = [
+        professional ? `con ${professional}` : undefined,
+        when ? `del ${when}` : undefined,
+      ]
+        .filter(Boolean)
+        .join(' ');
+      return {
+        title: 'Contracargo de un pago',
+        body: `${patient ?? 'Un paciente'} desconoció ante su banco el pago${amount ? ` de ${amount}` : ''}${turno ? ` (turno ${turno})` : ''}. El pago quedó como contracargo.`,
+      };
+    }
     case 'CUENTA_MERCADOPAGO_ADMIN': {
       // ENG-259: al administrador. Varias cuentas en la misma corrida: resumen.
       const accounts = Array.isArray(p.accounts)
