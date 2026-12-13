@@ -10,7 +10,7 @@ name: Resúmenes con IA
 #
 # Secrets: DATABASE_URL, DATA_ENCRYPTION_KEYS, SUPABASE_URL,
 # SUPABASE_SERVICE_ROLE_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY.
-# Variables (opcionales): AI_SUMMARY_MODEL, OPENAI_TRANSCRIPTION_MODEL.
+# Variables (opcionales): AI_SUMMARY_MODEL.
 
 on:
   workflow_dispatch:
@@ -81,5 +81,4 @@ jobs:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           AI_SUMMARY_MODEL: ${{ vars.AI_SUMMARY_MODEL }}
-          OPENAI_TRANSCRIPTION_MODEL: ${{ vars.OPENAI_TRANSCRIPTION_MODEL }}
         run: npm run summaries
