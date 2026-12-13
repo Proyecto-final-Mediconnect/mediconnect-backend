@@ -1607,12 +1607,32 @@ export type Database = {
         };
         Relationships: [];
       };
+      push_receipts_pending: {
+        Row: {
+          created_at: string;
+          ticket_id: string;
+          token: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          created_at?: string;
+          ticket_id: string;
+          token: string;
+        };
+        Update: {
+          created_at?: string;
+          ticket_id?: string;
+          token?: string;
+        };
+        Relationships: [];
+      };
       push_tokens: {
         Row: {
           created_at: string;
           id: string;
           platform: string | null;
           token: string;
+          updated_at: string;
           user_id: string;
         };
         ComputedFields: never;
@@ -1621,6 +1641,7 @@ export type Database = {
           id?: string;
           platform?: string | null;
           token: string;
+          updated_at?: string;
           user_id: string;
         };
         Update: {
@@ -1628,6 +1649,7 @@ export type Database = {
           id?: string;
           platform?: string | null;
           token?: string;
+          updated_at?: string;
           user_id?: string;
         };
         Relationships: [

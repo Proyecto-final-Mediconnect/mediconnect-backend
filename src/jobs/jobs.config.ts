@@ -30,6 +30,8 @@ export const JOBS = {
   'enqueue-ai-summaries': { everyMinutes: 1 },
   /** ENG-214 (ADR-020 §7): transcripciones a los 30 días y audio a las 72 h. */
   'purge-ai-data': { everyMinutes: 1440 },
+  /** ENG-249: los receipts de Expo Push se consultan 15 min después del envío. */
+  'check-push-receipts': { everyMinutes: 15 },
   /** ENG-254: concilia los pagos del día anterior con MercadoPago. */
   'reconcile-payments': { everyMinutes: 1440 },
   /** ENG-245 (ADR-021): de a pocos, cada validado una vez por semana. */
