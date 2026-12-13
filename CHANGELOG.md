@@ -29,6 +29,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `https://…/` value doesn't produce a `//auth/v1` issuer that fails JWT checks
 
 ### Added
+- In-app notifications in real time (ENG-264): `notifications` joins the
+  `supabase_realtime` publication, with a column-level `select` grant (no
+  `type`, `payload` or `appointment_id`) and an RLS policy that only lets a user
+  read their own `IN_APP` rows. The event is just a signal: the client refetches
+  `GET /notifications/me`.
+- `POST /notifications/me/read-all` marks every unread in-app notification of
+  the user as read and returns how many it marked (ENG-264).
 - `POST /auth/mobile/login` and `POST /auth/mobile/refresh` for the mobile app
   (ENG-114): same `AuthService` flow as the web routes, but the tokens travel in
   the body (so the app can keep them in `expo-secure-store` and send them as
