@@ -520,7 +520,9 @@ export class InAppNotificationsService {
    * Avisa al paciente que alguien abrió su MediPass (ENG-177). Uno por cada
    * canje del código: cada canje es un acceso distinto, y el paciente tiene
    * que poder reconocer cada uno y cortarlo. La sesión se crea siempre; lo que
-   * se omite es el aviso repetido del mismo consultante (nombre + matrícula)
+   * se omite es el aviso repetido del mismo consultante (nombre + matrícula +
+   * verificada o declarada, ENG-139: un anónimo con los datos de un profesional
+   * validado no puede quedar tapado por el aviso de ese profesional)
    * dentro de `MEDIPASS_AVISO_DEDUPE_MS`, para que un anónimo no pueda llenar la
    * bandeja repitiendo el canje.
    *
@@ -533,6 +535,8 @@ export class InAppNotificationsService {
       sesionId: string;
       consultante: string;
       matricula: string | null;
+      /** Entró con su cuenta de profesional validado (ENG-139). */
+      verificada?: boolean;
       /** Por dónde entró: el código rotativo o la tarjeta de emergencia (ENG-176). */
       origen?: 'CODIGO' | 'TARJETA';
     },
@@ -557,7 +561,8 @@ export class InAppNotificationsService {
         const p = (n.payload ?? {}) as Record<string, unknown>;
         return (
           normalizar(p.consultante) === quien &&
-          normalizar(p.matricula) === matricula
+          normalizar(p.matricula) === matricula &&
+          (p.verificada === true) === (access.verificada === true)
         );
       });
       if (repetido) return;

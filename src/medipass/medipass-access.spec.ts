@@ -31,11 +31,19 @@ describe('toMediPassAccess', () => {
       id: '55555555-5555-4555-8555-555555555555',
       consultante: 'Dr. Pablo Rivas',
       matricula: 'MP 12345',
+      verificada: false,
       desde: '2026-10-21T14:50:00.000Z',
       expiraEl: '2026-10-21T15:20:00.000Z',
       minutosRestantes: 20,
       origen: 'CODIGO',
     });
+  });
+
+  it('test_should_report_verified_given_verified_column', () => {
+    // Sale de la columna: no depende de que exista `consultant_profile_id`.
+    expect(
+      toMediPassAccess(sesion({ consultant_verified: true }), AHORA).verificada,
+    ).toBe(true);
   });
 
   it('el id es el de la sesión, que es lo que recibe el DELETE', () => {

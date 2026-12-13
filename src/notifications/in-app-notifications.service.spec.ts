@@ -467,6 +467,42 @@ describe('InAppNotificationsService', () => {
       expect(prisma.notification.create).toHaveBeenCalledTimes(1);
     });
 
+    // ENG-139: con los datos públicos de un profesional validado, un anónimo no
+    // puede entrar sin que el paciente se entere (ni al revés).
+    it.each([
+      [true, false],
+      [false, true],
+    ])(
+      'no confunde verificada=%s con verificada=%s del mismo consultante',
+      async (anterior, actual) => {
+        prisma.notification.findMany.mockResolvedValue([
+          { payload: { ...ACCESO, verificada: anterior } },
+        ]);
+
+        await service.notifyMediPassAccess(
+          'paciente-1',
+          { ...ACCESO, verificada: actual },
+          NOW_AVISO,
+        );
+
+        expect(prisma.notification.create).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('omite el aviso repetido de un acceso verificado', async () => {
+      prisma.notification.findMany.mockResolvedValue([
+        { payload: { ...ACCESO, verificada: true } },
+      ]);
+
+      await service.notifyMediPassAccess(
+        'paciente-1',
+        { ...ACCESO, verificada: true },
+        NOW_AVISO,
+      );
+
+      expect(prisma.notification.create).not.toHaveBeenCalled();
+    });
+
     it('si falla, no tira: la ficha del médico no puede depender del aviso', async () => {
       prisma.notification.create.mockRejectedValue(new Error('base caída'));
       jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
