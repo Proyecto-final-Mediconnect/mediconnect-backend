@@ -387,6 +387,36 @@ el backend (ADR-020, opción A). Qué se tapa, cómo se mide y sus límites: ver
 `src/ai/pseudonymization/README.md`. El workflow `ai-pseudonymization.yml` la evalúa
 con el modelo real en cada PR que la toca.
 
+## Borrador de HC a partir de un estudio en PDF (IA)
+
+Apagado por defecto. Se prende con `AI_STUDY_DRAFTS_ENABLED=true` y necesita
+`DATA_ENCRYPTION_KEYS` (el texto y el borrador se guardan cifrados). Corre en el
+mismo workflow que los resúmenes (`ai-summaries.yml`, `ai-pipeline/`).
+
+```
+profesional: "Armar borrador con IA"  →  EXTRAYENDO
+pipeline: PDF → texto (sin OCR) → ¿DNI o nombre del paciente? → recorta
+          encabezado y pie → seudonimiza (+ nº de protocolo, solicitante,
+          matrículas)                                   →  PARA_CONFIRMAR
+profesional: ve el texto tapado y confirma (manda su SHA-256) →  GENERANDO
+pipeline: vuelve a seudonimizar (tiene que dar el mismo texto) → Claude
+          (AI_STUDY_MODEL, claude-haiku-5-5) → valida → reidentifica → marca
+          lo que no figura tal cual en el PDF           →  LISTO
+profesional: compara con el PDF, corrige y firma (entrada ESTUDIO de la HC)
+          o descarta                                    →  FIRMADO / DESCARTADO
+```
+
+- Al proveedor va solo el texto tapado que vio el profesional: ni el archivo ni
+  ids. Si queda un dato conocido a la vista, no se manda nada.
+- Lo ve solo el profesional que lo pidió, mientras pueda leer la HC del paciente
+  (la regla va en el `WHERE`: el backend hace bypass de RLS). Documento retirado
+  o permiso perdido: no se procesa ni se firma.
+- La IA nunca escribe la HC. Al firmar se borra todo el contenido del borrador.
+- Retención: el job `purge-ai-data` descarta los borradores sin terminar a los 30
+  días. Retirar el documento o borrar la cuenta los descarta en el momento.
+- Probar en local sin proveedor ni modelo de entidades:
+  `cd ai-pipeline && NER=off npm run eval:study-pdf`.
+
 ## Tareas periódicas (ENG-228)
 
 Las tareas periódicas (liberar turnos sin pagar, recordatorios, cierre de accesos

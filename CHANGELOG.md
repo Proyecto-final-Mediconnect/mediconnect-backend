@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- AI draft of a clinical record entry from a study PDF the patient uploaded
+  (off by default, `AI_STUDY_DRAFTS_ENABLED`). The professional asks for it,
+  reviews the pseudonymized text before anything is sent, and compares, fixes
+  and signs the result, which becomes an `ESTUDIO` entry marked as extracted
+  from that document with AI and reviewed by them. Scanned PDFs (no text) and
+  studies whose DNI or name don't match the patient are rejected. Values the
+  model returns that aren't in the PDF verbatim are flagged. Text and drafts
+  are encrypted with the patient's key, every step is audited, and the
+  `purge-ai-data` job also discards unfinished drafts after 30 days.
+- `ai-pipeline`: PDF text extraction with pdf.js (`unpdf`), study-specific
+  pseudonymization patterns (protocol numbers, requesting physician,
+  third-party licenses) and `eval:study-pdf`, which fails CI if an identifier
+  from the fictitious test PDFs leaks.
+
 ## 2.0.0 - 2026-12-13
 
 Covers everything merged since 1.0.0, including what was cut in the
