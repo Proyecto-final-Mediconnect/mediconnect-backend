@@ -1670,6 +1670,9 @@ export type Database = {
           id: string;
           last_attempt_at: string | null;
           last_error: string | null;
+          manual_return_note: string | null;
+          manual_returned_at: string | null;
+          manual_returned_by: string | null;
           mercadopago_refund_id: string | null;
           payment_id: string;
           processed_at: string | null;
@@ -1684,6 +1687,9 @@ export type Database = {
           id?: string;
           last_attempt_at?: string | null;
           last_error?: string | null;
+          manual_return_note?: string | null;
+          manual_returned_at?: string | null;
+          manual_returned_by?: string | null;
           mercadopago_refund_id?: string | null;
           payment_id: string;
           processed_at?: string | null;
@@ -1697,6 +1703,9 @@ export type Database = {
           id?: string;
           last_attempt_at?: string | null;
           last_error?: string | null;
+          manual_return_note?: string | null;
+          manual_returned_at?: string | null;
+          manual_returned_by?: string | null;
           mercadopago_refund_id?: string | null;
           payment_id?: string;
           processed_at?: string | null;
@@ -1704,6 +1713,13 @@ export type Database = {
           status?: Database['public']['Enums']['refund_status'];
         };
         Relationships: [
+          {
+            foreignKeyName: 'refunds_manual_returned_by_fkey';
+            columns: ['manual_returned_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
           {
             foreignKeyName: 'refunds_payment_id_fkey';
             columns: ['payment_id'];
