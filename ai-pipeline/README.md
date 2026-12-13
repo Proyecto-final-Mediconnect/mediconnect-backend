@@ -60,7 +60,7 @@ Variables del repo (opcionales):
 | Variable | Por defecto | |
 |---|---|---|
 | `AI_SUMMARY_MODEL` | `claude-opus-5-5` | Pasar a `claude-haiku-5-5` si pasa la evaluación (ENG-239). |
-| `OPENAI_TRANSCRIPTION_MODEL` | `whisper-1` | Es el que da los segundos de cada segmento para intercalar las pistas. |
+| `OPENAI_TRANSCRIPTION_MODEL` | `gpt-4o-transcribe-diarize` | Transcribe mejor que `whisper-1` y da los segundos de cada tramo para intercalar las pistas. `whisper-1` queda de respaldo. |
 
 El resumen pide `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`):
 si el modelo declina por sus filtros de seguridad, la API reintenta en otro

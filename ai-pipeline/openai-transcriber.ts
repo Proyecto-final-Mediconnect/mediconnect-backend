@@ -4,17 +4,20 @@
 // consentimiento, que la API de OpenAI no entrena con los datos y que el audio
 // se borra apenas se guarda la transcripción.
 //
-// Modelo por defecto `whisper-1`: mismo precio que `gpt-4o-transcribe`
-// (USD 0,006/min) y es el que devuelve los segmentos con su segundo
-// (`verbose_json`), que hacen falta para intercalar las dos pistas en orden.
-// Con otro modelo (`OPENAI_TRANSCRIPTION_MODEL`) cada pista vuelve como un solo
-// bloque y la transcripción queda por hablante, no intercalada.
+// Modelo por defecto `gpt-4o-transcribe-diarize`: transcribe mejor que
+// `whisper-1` (ruido, cortes, español) y, con `diarized_json`, devuelve cada
+// tramo con su segundo, que hace falta para intercalar las dos pistas en orden.
+// Cada pista es una sola voz, así que la etiqueta de hablante no se usa. Pide
+// `chunking_strategy: 'auto'` (obligatorio con más de 30 s de audio) y no
+// acepta prompt.
+//
+// `whisper-1` queda de respaldo (`OPENAI_TRANSCRIPTION_MODEL=whisper-1`), con
+// el prompt de contexto, `temperature: 0` y el filtro de frases inventadas
+// sobre el silencio (`keepSpokenSegments`). Con cualquier otro modelo cada pista
+// vuelve como un solo bloque y la transcripción queda por hablante.
 //
 // Al proveedor no va ningún identificador: ni el id de la consulta ni el del
 // paciente. El nombre del archivo es fijo y el prompt es el mismo para todas.
-//
-// `temperature: 0` y el prompt de contexto bajan las frases inventadas; las que
-// igual aparecen sobre el silencio se descartan con `keepSpokenSegments`.
 
 import OpenAI, { toFile } from 'openai';
 import { PipelineError } from '../src/ai/summary/pipeline-error';
@@ -24,11 +27,13 @@ import type {
 } from '../src/ai/summary/summary-pipeline';
 import type { TrackSegment } from '../src/ai/summary/transcript';
 import {
+  diarizedSegments,
+  keepReadableSegments,
   keepSpokenSegments,
   TRANSCRIPTION_PROMPT,
 } from '../src/ai/summary/whisper-segments';
 
-export const DEFAULT_TRANSCRIPTION_MODEL = 'whisper-1';
+export const DEFAULT_TRANSCRIPTION_MODEL = 'gpt-4o-transcribe-diarize';
 
 export class OpenAITranscriber implements Transcriber {
   readonly name: string;
@@ -46,6 +51,17 @@ export class OpenAITranscriber implements Transcriber {
     });
 
     try {
+      if (this.model === 'gpt-4o-transcribe-diarize') {
+        const result = await this.client.audio.transcriptions.create({
+          file,
+          model: this.model,
+          language: 'es',
+          response_format: 'diarized_json',
+          chunking_strategy: 'auto',
+        });
+        return keepReadableSegments(diarizedSegments(result));
+      }
+
       if (this.model === 'whisper-1') {
         const result = await this.client.audio.transcriptions.create({
           file,
