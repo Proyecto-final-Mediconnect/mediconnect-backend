@@ -35,6 +35,8 @@ export interface RefundUpdateNotice {
   refundId: string;
   amount: number;
   status: 'PROCESADO' | 'RECHAZADO';
+  /** ENG-261: se lo devolvió el equipo por transferencia. */
+  returnedManually?: boolean;
 }
 
 /** Cómo sale cada aviso. */
@@ -163,9 +165,12 @@ export class PatientNoticesService {
         amount: refund.amount,
         currency: a.professional.currency,
         refundStatus: refund.status,
+        ...(refund.returnedManually ? { returnedManually: true } : {}),
       }),
       // Un aviso por reembolso y estado: un reintento del job no lo repite.
-      { mailKey: `${refund.refundId}:${refund.status}` },
+      {
+        mailKey: `${refund.refundId}:${refund.returnedManually ? 'DEVUELTO_A_MANO' : refund.status}`,
+      },
     );
   }
 
@@ -349,10 +354,16 @@ function pushText(
         body: 'Se vence el plazo para elegir otro horario o el reembolso. Abrí la app para elegir.',
       };
     case 'REEMBOLSO_ACTUALIZADO':
-      return data.refundStatus === 'RECHAZADO'
+      if (data.refundStatus === 'RECHAZADO') {
+        return {
+          title: 'Te devolvemos por transferencia',
+          body: 'MercadoPago no pudo completar un reembolso. Te escribimos para coordinarlo.',
+        };
+      }
+      return data.returnedManually
         ? {
-            title: 'Problema con tu reembolso',
-            body: 'No pudimos completar un reembolso. Abrí la app para ver cómo seguir.',
+            title: 'Te devolvimos la plata',
+            body: 'Te transferimos un reembolso. Abrí la app para ver el detalle.',
           }
         : {
             title: 'Se acreditó tu reembolso',
