@@ -308,8 +308,24 @@ misma DEK del paciente (en el chat, la del paciente de la conversación):
    nuevas se envuelven con `k2` y las viejas se siguen abriendo con `k1`.
 2. Re-envolver las DEK existentes (los datos no se tocan): dry run con
    `pnpm run keys:rotate` y, si da OK, `pnpm run keys:rotate -- --apply`.
-3. Cuando el dry run diga `Nada para rotar`, sacar `k1` de la variable en los dos
-   lugares.
+3. `keys:rotate` **no toca los tokens de MercadoPago**
+   (`professional_payment_accounts`), que se cifran con la misma clave maestra.
+   Aunque diga `Nada para rotar`, antes de sacar `k1` hay que confirmar que ningún
+   token la sigue usando (la consulta no tiene que devolver filas):
+
+   ```sql
+   select professional_id, status
+     from professional_payment_accounts
+    where split_part(access_token_enc, '.', 1) = 'k1'
+       or split_part(refresh_token_enc, '.', 1) = 'k1';
+   ```
+
+   Un token pasa a `k2` recién cuando se renueva (el job
+   `refresh-mercadopago-tokens` lo hace dentro de los 30 días previos al
+   vencimiento) o cuando el profesional vuelve a vincular su cuenta. Mientras
+   la consulta devuelva filas, `k1` se queda en la variable.
+4. Con `Nada para rotar` y la consulta vacía, sacar `k1` de la variable en los dos
+   lugares. Sin `k1`, esos tokens no se pueden descifrar.
 
 ## Seudonimización para la IA (ENG-215)
 
