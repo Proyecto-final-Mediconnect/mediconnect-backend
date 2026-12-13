@@ -11,12 +11,22 @@
 // bloque y la transcripción queda por hablante, no intercalada.
 //
 // Al proveedor no va ningún identificador: ni el id de la consulta ni el del
-// paciente. El nombre del archivo es fijo.
+// paciente. El nombre del archivo es fijo y el prompt es el mismo para todas.
+//
+// `temperature: 0` y el prompt de contexto bajan las frases inventadas; las que
+// igual aparecen sobre el silencio se descartan con `keepSpokenSegments`.
 
 import OpenAI, { toFile } from 'openai';
 import { PipelineError } from '../src/ai/summary/pipeline-error';
-import type { AudioTrack, Transcriber } from '../src/ai/summary/summary-pipeline';
+import type {
+  AudioTrack,
+  Transcriber,
+} from '../src/ai/summary/summary-pipeline';
 import type { TrackSegment } from '../src/ai/summary/transcript';
+import {
+  keepSpokenSegments,
+  TRANSCRIPTION_PROMPT,
+} from '../src/ai/summary/whisper-segments';
 
 export const DEFAULT_TRANSCRIPTION_MODEL = 'whisper-1';
 
@@ -41,19 +51,20 @@ export class OpenAITranscriber implements Transcriber {
           file,
           model: this.model,
           language: 'es',
+          prompt: TRANSCRIPTION_PROMPT,
+          temperature: 0,
           response_format: 'verbose_json',
           timestamp_granularities: ['segment'],
         });
-        return (result.segments ?? []).map((segment) => ({
-          startSec: segment.start,
-          text: segment.text,
-        }));
+        return keepSpokenSegments(result.segments ?? []);
       }
 
       const result = await this.client.audio.transcriptions.create({
         file,
         model: this.model,
         language: 'es',
+        prompt: TRANSCRIPTION_PROMPT,
+        temperature: 0,
         response_format: 'json',
       });
       return [{ startSec: 0, text: result.text }];
@@ -71,7 +82,11 @@ function toPipelineError(err: unknown): PipelineError {
   if (err instanceof OpenAI.APIError) {
     const status = err.status ?? 0;
     const retryable = status === 408 || status === 429 || status >= 500;
-    return new PipelineError('TRANSCRIPCION_FALLO', retryable, `HTTP ${status}`);
+    return new PipelineError(
+      'TRANSCRIPCION_FALLO',
+      retryable,
+      `HTTP ${status}`,
+    );
   }
   return new PipelineError('TRANSCRIPCION_FALLO', true, (err as Error)?.name);
 }
