@@ -21,6 +21,24 @@ export const MANUAL_REFUND_AUDIT_ACTION = 'REFUND_RETURNED_MANUALLY';
 /** MercadoPago acreditó tarde un reembolso que había quedado RECHAZADO. */
 export const LATE_REFUND_AUDIT_ACTION = 'REFUND_APPROVED_LATE';
 
+/**
+ * Cómo se verificó, antes de marcarlo, que no había que esperar a MercadoPago:
+ * - `MERCADOPAGO`: se consultó el reembolso y el pago;
+ * - `SIN_PAGO_EN_MERCADOPAGO`: nunca pasó por MercadoPago, no hay nada que
+ *   consultar;
+ * - `CONFIRMADO_CON_EL_PACIENTE`: sin la cuenta del profesional no se puede
+ *   consultar el pago, así que no se sabe si el paciente lo reclamó a su banco.
+ *   El administrador confirmó con el paciente que no lo hizo;
+ * - `VERIFICADO_EN_MERCADOPAGO`: el reembolso ya se había pedido y no se puede
+ *   consultar. El administrador lo verificó por fuera (el profesional, desde su
+ *   cuenta) y figura rechazado o cancelado.
+ */
+export type ManualRefundCheck =
+  | 'MERCADOPAGO'
+  | 'SIN_PAGO_EN_MERCADOPAGO'
+  | 'CONFIRMADO_CON_EL_PACIENTE'
+  | 'VERIFICADO_EN_MERCADOPAGO';
+
 /** Estados finales de un reembolso de MercadoPago que no devolvió nada. */
 const MP_FAILED_REFUND = ['rejected', 'cancelled'];
 
@@ -67,6 +85,17 @@ export interface ManualRefundView {
    * hay que buscarlo en MercadoPago. `null` si nunca se llegó a pedir.
    */
   mercadopagoRefundId: string | null;
+  /**
+   * Qué tiene que confirmar el administrador porque no se puede consultar
+   * MercadoPago (el profesional ya no tiene la cuenta vinculada):
+   * `CONFIRMADO_CON_EL_PACIENTE` si el reembolso nunca se pidió, o
+   * `VERIFICADO_EN_MERCADOPAGO` si ya se había pedido. `null` si se consulta
+   * MercadoPago antes de marcarlo.
+   */
+  manualCheck: Extract<
+    ManualRefundCheck,
+    'CONFIRMADO_CON_EL_PACIENTE' | 'VERIFICADO_EN_MERCADOPAGO'
+  > | null;
   returnedAt: string | null;
   returnNote: string | null;
 }
@@ -83,6 +112,7 @@ const SELECT = {
   payment: {
     select: {
       model: true,
+      mercadopago_payment_id: true,
       appointment: {
         select: {
           id: true,
@@ -97,7 +127,14 @@ const SELECT = {
             },
           },
           professional: {
-            select: { profile_id: true, first_name: true, last_name: true },
+            select: {
+              profile_id: true,
+              first_name: true,
+              last_name: true,
+              payment_account: {
+                select: { status: true, access_token_enc: true },
+              },
+            },
           },
         },
       },
@@ -163,6 +200,11 @@ export class ManualRefundsService {
     adminId: string,
     refundId: string,
     note: string,
+    /**
+     * El administrador confirmó por fuera lo que no se puede consultar en
+     * MercadoPago (ver `manualCheck` en la vista). Sin esto, en ese caso, 409.
+     */
+    verifiedWithoutMercadoPago = false,
     now: Date = new Date(),
   ): Promise<ManualRefundView> {
     const refund = await this.prisma.refund.findUnique({
@@ -186,7 +228,11 @@ export class ManualRefundsService {
       );
     }
 
-    await this.assertNotReturnedByMercadoPago(refund, now);
+    const check = await this.assertNotReturnedByMercadoPago(
+      refund,
+      verifiedWithoutMercadoPago,
+      now,
+    );
 
     await this.prisma.$transaction(async (tx) => {
       // Condicional: dos administradores a la vez no lo marcan dos veces, y si
@@ -210,7 +256,7 @@ export class ManualRefundsService {
           action: MANUAL_REFUND_AUDIT_ACTION,
           resource_type: 'refunds',
           resource_id: refundId,
-          metadata: { amount: refund.amount.toString(), note },
+          metadata: { amount: refund.amount.toString(), note, check },
         },
       });
     });
@@ -243,23 +289,31 @@ export class ManualRefundsService {
    */
   private async assertNotReturnedByMercadoPago(
     refund: CheckRow,
+    verifiedWithoutMercadoPago: boolean,
     now: Date,
-  ): Promise<void> {
+  ): Promise<ManualRefundCheck> {
     const mpPaymentId = mpPaymentIdOf(refund);
     // Nunca pasó por MercadoPago: no hay nada que se pueda acreditar solo.
-    if (!mpPaymentId) return;
+    if (!mpPaymentId) return 'SIN_PAGO_EN_MERCADOPAGO';
 
     let token: string | undefined;
     try {
       token = await this.accounts.tokenForPayment(refund.payment.id);
     } catch (err) {
       if (err instanceof NoPaymentAccountError) {
-        // ENG-256: sin la cuenta del profesional no se puede consultar. Si nunca
-        // se llegó a pedir en MercadoPago no hay nada que se acredite solo, y es
-        // justo el caso de este flujo.
-        if (!refund.mercadopago_refund_id) return;
+        // ENG-256: sin la cuenta del profesional no se puede consultar nada:
+        // ni si el paciente reclamó el pago a su banco (el aviso de contracargo
+        // tampoco se puede procesar) ni, si ya se había pedido, el reembolso.
+        // Lo confirma el administrador por fuera, y queda en la auditoría.
+        if (!refund.mercadopago_refund_id) {
+          if (verifiedWithoutMercadoPago) return 'CONFIRMADO_CON_EL_PACIENTE';
+          throw new ConflictException(
+            'No podemos consultar este pago en MercadoPago porque el profesional no tiene la cuenta vinculada, así que no sabemos si el paciente lo reclamó a su banco. Antes de devolverlo, confirmá con el paciente que no hizo el reclamo.',
+          );
+        }
+        if (verifiedWithoutMercadoPago) return 'VERIFICADO_EN_MERCADOPAGO';
         throw new ConflictException(
-          `Este reembolso ya se había pedido en MercadoPago (${refund.mercadopago_refund_id}) y no lo podemos consultar porque el profesional no tiene la cuenta vinculada. Puede acreditarse igual: no lo devuelvas a mano hasta confirmar que MercadoPago lo rechazó.`,
+          `Este reembolso ya se había pedido en MercadoPago (${refund.mercadopago_refund_id}) y no lo podemos consultar porque el profesional no tiene la cuenta vinculada. Puede acreditarse igual: no lo devuelvas a mano hasta confirmar, con el profesional desde su cuenta de MercadoPago, que figura rechazado o cancelado.`,
         );
       }
       throw unavailable(err);
@@ -292,6 +346,7 @@ export class ManualRefundsService {
       if (err instanceof HttpException) throw err;
       throw unavailable(err);
     }
+    return 'MERCADOPAGO';
   }
 
   /**
@@ -454,7 +509,26 @@ function toView(row: Row): ManualRefundView {
     },
     debtId: row.debt?.id ?? null,
     mercadopagoRefundId: row.mercadopago_refund_id,
+    manualCheck: manualCheckOf(row),
     returnedAt: row.manual_returned_at?.toISOString() ?? null,
     returnNote: row.manual_return_note,
   };
+}
+
+/**
+ * Lo mismo que decide `tokenForPayment`: un pago con split solo se puede
+ * consultar con el token del profesional, y sin cuenta (o revocada) no hay.
+ */
+function manualCheckOf(row: Row): ManualRefundView['manualCheck'] {
+  if (row.payment.model !== 'SPLIT' || !row.payment.mercadopago_payment_id) {
+    return null;
+  }
+  const account = row.payment.appointment.professional.payment_account;
+  const usable =
+    !!account?.access_token_enc &&
+    (account.status === 'VINCULADA' || account.status === 'ERROR');
+  if (usable) return null;
+  return row.mercadopago_refund_id
+    ? 'VERIFICADO_EN_MERCADOPAGO'
+    : 'CONFIRMADO_CON_EL_PACIENTE';
 }

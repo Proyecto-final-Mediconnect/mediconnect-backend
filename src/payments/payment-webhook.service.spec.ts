@@ -677,6 +677,8 @@ describe('PaymentWebhookService', () => {
         openRefunds: 0,
         openRefundsAmount: 0,
         refundInMercadoPago: false,
+        returnedManually: 0,
+        returnedManuallyAmount: 0,
       });
       expect(inApp.notifyProfessional).toHaveBeenCalledWith(
         APPOINTMENT_ID,
@@ -698,12 +700,14 @@ describe('PaymentWebhookService', () => {
           amount: new Prisma.Decimal('9000'),
           status: 'RECHAZADO',
           mercadopago_refund_id: null,
+          manual_returned_at: null,
         },
         {
           id: 'ref-pendiente',
           amount: new Prisma.Decimal('6000'),
           status: 'PENDIENTE',
           mercadopago_refund_id: 'mp-ref-1',
+          manual_returned_at: null,
         },
       ]);
       prisma.professionalDebt.findMany.mockResolvedValue([
@@ -751,6 +755,48 @@ describe('PaymentWebhookService', () => {
         openRefunds: 2,
         openRefundsAmount: 15000,
         refundInMercadoPago: true,
+        returnedManually: 0,
+        returnedManuallyAmount: 0,
+      });
+    });
+
+    it('test_should_warn_admin_and_cancel_debt_given_chargeback_after_manual_return', async () => {
+      // ENG-261: ya se le había transferido al paciente y además el banco le
+      // devolvió el pago. El reembolso queda como está y el admin se entera.
+      mercadopago.getPayment.mockResolvedValue(
+        mpPayment({ status: 'charged_back' }),
+      );
+      prisma.refund.findMany.mockResolvedValue([
+        {
+          id: 'ref-devuelto',
+          amount: new Prisma.Decimal('9000'),
+          status: 'RECHAZADO',
+          mercadopago_refund_id: null,
+          manual_returned_at: new Date('2026-12-10T12:00:00Z'),
+        },
+      ]);
+      prisma.professionalDebt.findMany.mockResolvedValue([
+        {
+          id: 'deuda-1',
+          refund_id: 'ref-devuelto',
+          amount: new Prisma.Decimal('8100'),
+          balance: new Prisma.Decimal('8100'),
+        },
+      ]);
+
+      await service.handle(signed(), SECRET, NOW);
+
+      expect(prisma.refund.updateMany).not.toHaveBeenCalled();
+      expect(prisma.professionalDebt.updateMany).toHaveBeenCalledWith({
+        where: { id: 'deuda-1', status: 'ABIERTA' },
+        data: { balance: 0, status: 'SALDADA', settled_at: NOW },
+      });
+      expect(inApp.notifyAdminsChargeback).toHaveBeenCalledWith('pay-1', NOW, {
+        openRefunds: 0,
+        openRefundsAmount: 0,
+        refundInMercadoPago: false,
+        returnedManually: 1,
+        returnedManuallyAmount: 9000,
       });
     });
 

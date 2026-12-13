@@ -38,6 +38,7 @@ function refundRow(overrides: Record<string, unknown> = {}) {
     debt: { id: 'deuda-1' },
     payment: {
       model: 'SPLIT',
+      mercadopago_payment_id: 'mp-pago-1',
       appointment: {
         id: 'turno-1',
         scheduled_at: new Date('2026-12-15T13:00:00Z'),
@@ -52,6 +53,7 @@ function refundRow(overrides: Record<string, unknown> = {}) {
           profile_id: 'pro-1',
           first_name: 'Ana',
           last_name: 'García',
+          payment_account: { status: 'VINCULADA', access_token_enc: 'enc' },
         },
       },
     },
@@ -149,7 +151,7 @@ describe('ManualRefundsService', () => {
 
   async function expectNotMarked(error: unknown) {
     await expect(
-      service.markReturned(ADMIN, REFUND, 'Transferencia', NOW),
+      service.markReturned(ADMIN, REFUND, 'Transferencia', false, NOW),
     ).rejects.toBeInstanceOf(error as new () => Error);
     expect(prisma.auditLog.create).not.toHaveBeenCalledWith({
       data: expect.objectContaining({ action: MANUAL_REFUND_AUDIT_ACTION }),
@@ -186,9 +188,43 @@ describe('ManualRefundsService', () => {
         professional: { id: 'pro-1', firstName: 'Ana', lastName: 'García' },
         debtId: 'deuda-1',
         mercadopagoRefundId: 'mp-ref-1',
+        manualCheck: null,
         returnedAt: null,
       }),
     ]);
+  });
+
+  it('test_should_ask_for_manual_check_given_professional_without_account', async () => {
+    const sinCuenta = (mercadopagoRefundId: string | null) => {
+      const row = refundRow({ mercadopago_refund_id: mercadopagoRefundId });
+      row.payment.appointment.professional.payment_account = {
+        status: 'REVOCADA',
+        access_token_enc: 'enc',
+      };
+      return row;
+    };
+    prisma.refund.findMany.mockResolvedValue([
+      sinCuenta(null),
+      sinCuenta('mp-ref-1'),
+    ]);
+
+    const list = await service.listPending();
+
+    expect(list.map((r) => r.manualCheck)).toEqual([
+      'CONFIRMADO_CON_EL_PACIENTE',
+      'VERIFICADO_EN_MERCADOPAGO',
+    ]);
+  });
+
+  it('test_should_not_ask_for_manual_check_given_centralized_payment', async () => {
+    const row = refundRow();
+    row.payment.model = 'CENTRALIZADO';
+    row.payment.appointment.professional.payment_account = null as never;
+    prisma.refund.findMany.mockResolvedValue([row]);
+
+    const [view] = await service.listPending();
+
+    expect(view.manualCheck).toBeNull();
   });
 
   it('test_should_mark_returned_audit_and_notify_given_rejected_refund', async () => {
@@ -196,6 +232,7 @@ describe('ManualRefundsService', () => {
       ADMIN,
       REFUND,
       'Transferencia del 13/12, op. 123',
+      false,
       NOW,
     );
 
@@ -235,13 +272,27 @@ describe('ManualRefundsService', () => {
     expect(view.returnedAt).toBe(NOW.toISOString());
   });
 
-  it('test_should_mark_returned_given_no_account_and_never_requested_in_mp', async () => {
+  it('test_should_conflict_given_no_account_and_patient_not_confirmed', async () => {
     accounts.tokenForPayment.mockRejectedValue(new NoPaymentAccountError());
 
-    await service.markReturned(ADMIN, REFUND, 'Transferencia', NOW);
+    await expectNotMarked(ConflictException);
+    expect(prisma.refund.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('test_should_mark_returned_given_no_account_and_patient_confirmed', async () => {
+    accounts.tokenForPayment.mockRejectedValue(new NoPaymentAccountError());
+
+    await service.markReturned(ADMIN, REFUND, 'Transferencia', true, NOW);
 
     expect(mercadoPago.getPayment).not.toHaveBeenCalled();
     expect(prisma.refund.updateMany).toHaveBeenCalled();
+    expect(prisma.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        metadata: expect.objectContaining({
+          check: 'CONFIRMADO_CON_EL_PACIENTE',
+        }),
+      }),
+    });
   });
 
   it('test_should_conflict_given_refund_requested_in_mp_and_no_account', async () => {
@@ -252,6 +303,32 @@ describe('ManualRefundsService', () => {
 
     await expectNotMarked(ConflictException);
     expect(prisma.refund.updateMany).not.toHaveBeenCalled();
+  });
+
+  it('test_should_mark_returned_given_refund_requested_in_mp_verified_outside', async () => {
+    prisma.refund.findUnique.mockResolvedValue(
+      checkRow({ mercadopago_refund_id: 'mp-ref-1' }),
+    );
+    accounts.tokenForPayment.mockRejectedValue(new NoPaymentAccountError());
+
+    await service.markReturned(ADMIN, REFUND, 'Transferencia', true, NOW);
+
+    expect(mercadoPago.listRefunds).not.toHaveBeenCalled();
+    expect(prisma.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        metadata: expect.objectContaining({
+          check: 'VERIFICADO_EN_MERCADOPAGO',
+        }),
+      }),
+    });
+  });
+
+  it('test_should_ignore_manual_check_given_mp_can_be_queried', async () => {
+    mercadoPago.getPayment.mockResolvedValue({ status: 'charged_back' });
+
+    await expect(
+      service.markReturned(ADMIN, REFUND, 'Transferencia', true, NOW),
+    ).rejects.toBeInstanceOf(ConflictException);
   });
 
   it('test_should_conflict_given_refund_still_in_process_in_mp', async () => {
@@ -344,7 +421,7 @@ describe('ManualRefundsService', () => {
       }),
     );
 
-    await service.markReturned(ADMIN, REFUND, 'Transferencia', NOW);
+    await service.markReturned(ADMIN, REFUND, 'Transferencia', false, NOW);
 
     expect(mercadoPago.getPayment).toHaveBeenCalledWith(
       'mp-dup-7',
@@ -377,7 +454,7 @@ describe('ManualRefundsService', () => {
     prisma.refund.findUnique.mockResolvedValue(null);
 
     await expect(
-      service.markReturned(ADMIN, REFUND, 'Transferencia', NOW),
+      service.markReturned(ADMIN, REFUND, 'Transferencia', false, NOW),
     ).rejects.toBeInstanceOf(NotFoundException);
   });
 });

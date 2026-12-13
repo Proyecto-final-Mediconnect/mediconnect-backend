@@ -295,6 +295,7 @@ export class AdminController {
       requireAuth(req).userId,
       id,
       dto.note,
+      dto.verifiedWithoutMercadoPago === true,
     );
   }
 
