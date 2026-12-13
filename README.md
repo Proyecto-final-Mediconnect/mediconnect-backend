@@ -60,6 +60,26 @@ pnpm run db:seed      # (si cambió el catálogo)
 > SQL que referencia el schema `auth`, que no existe en la shadow-DB que `migrate
 > dev` necesita.
 
+### Tipos de Supabase (ENG-248)
+
+Las consultas que pasan por el cliente de Supabase (`SupabaseService`) están
+tipadas con `src/supabase/database.types.ts`, que **se genera** de la base. Si
+una migración renombra o borra una columna, `pnpm typecheck` marca cada uso.
+
+**Después de cada migración que cambie tablas**, regenerá el archivo y
+commitealo en el mismo PR:
+
+- Con la base de los tests de integración levantada (`pnpm test:integration`
+  la deja migrada): `pnpm supabase:types`. Para otra base:
+  `SUPABASE_TYPES_DB_URL=postgresql://... pnpm supabase:types`.
+- Sin base local: el workflow **Migraciones** del PR genera el archivo y lo sube
+  como artefacto `database-types`; bajalo y reemplazá el de `src/supabase/`.
+
+Si te olvidás, el workflow **Migraciones** falla con el diff. Para leer una fila
+usá los tipos generados (`Tables<'tabla'>`, `TablesUpdate<'tabla'>`) o dejá que
+supabase-js infiera el tipo del `select` (tiene que ser un solo literal, sin
+`+`), en vez de castear con `as unknown as`.
+
 ## Overrides de dependencias (`pnpm.overrides`)
 
 `package.json` fuerza versiones parchadas de transitivas que el paquete de arriba

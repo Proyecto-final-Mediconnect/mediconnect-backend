@@ -2,31 +2,11 @@ import { Injectable, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createClient } from '@supabase/supabase-js';
 import { createRemoteJWKSet, type JWTVerifyGetKey } from 'jose';
+import type { Database } from './database.types';
 
-// supabase-js infiere Insert/Update como `never` cuando no se le pasa un tipo de
-// Database (empuja a generar tipos con `supabase gen types typescript`). Hasta
-// que exista ese archivo generado, usamos un esquema laxo que permite escribir;
-// la forma real de cada fila la tipan las interfaces *Row en cada service.
-// TODO(ENG-48): reemplazar por los tipos generados de Supabase.
-type LooseTable = {
-  Row: Record<string, unknown>;
-  Insert: Record<string, unknown>;
-  Update: Record<string, unknown>;
-  Relationships: [];
-};
-interface LooseDatabase {
-  public: {
-    Tables: Record<string, LooseTable>;
-    Views: Record<string, never>;
-    Functions: Record<string, never>;
-    Enums: Record<string, never>;
-    CompositeTypes: Record<string, never>;
-  };
-}
-
-// Tipo del cliente ya parametrizado con el esquema laxo. Declarar el campo con
-// este tipo evita el `no-unsafe-assignment` por desajuste de genéricos.
-type SupabaseAnonClient = ReturnType<typeof createClient<LooseDatabase>>;
+// Tipos generados de la base (ENG-248). Se regeneran después de cada migración
+// con `pnpm supabase:types`; el workflow de migraciones falla si quedaron viejos.
+type SupabaseAnonClient = ReturnType<typeof createClient<Database>>;
 
 /**
  * Provee un cliente de Supabase configurado con la anon key, y el JWKS del
@@ -48,7 +28,7 @@ export class SupabaseService implements OnModuleInit {
     const url = this.config.getOrThrow<string>('SUPABASE_URL');
     const anonKey = this.config.getOrThrow<string>('SUPABASE_ANON_KEY');
 
-    this.client = createClient<LooseDatabase>(url, anonKey, {
+    this.client = createClient<Database>(url, anonKey, {
       auth: {
         // El backend no persiste sesión: cada request es stateless.
         persistSession: false,
@@ -79,7 +59,7 @@ export class SupabaseService implements OnModuleInit {
     const url = this.config.getOrThrow<string>('SUPABASE_URL');
     const anonKey = this.config.getOrThrow<string>('SUPABASE_ANON_KEY');
 
-    return createClient<LooseDatabase>(url, anonKey, {
+    return createClient<Database>(url, anonKey, {
       auth: { persistSession: false, autoRefreshToken: false },
       global: { headers: { Authorization: `Bearer ${accessToken}` } },
     });
@@ -98,7 +78,7 @@ export class SupabaseService implements OnModuleInit {
       'SUPABASE_SERVICE_ROLE_KEY',
     );
 
-    return createClient<LooseDatabase>(url, serviceKey, {
+    return createClient<Database>(url, serviceKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
   }
@@ -114,7 +94,7 @@ export class SupabaseService implements OnModuleInit {
     const url = this.config.getOrThrow<string>('SUPABASE_URL');
     const anonKey = this.config.getOrThrow<string>('SUPABASE_ANON_KEY');
 
-    return createClient<LooseDatabase>(url, anonKey, {
+    return createClient<Database>(url, anonKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
   }
