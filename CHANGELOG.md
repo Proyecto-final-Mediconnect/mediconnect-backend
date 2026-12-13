@@ -42,11 +42,22 @@ Covers everything merged since 1.0.0, including what was cut in the
   list in `PAYMENTS_SPLIT_PILOT_PROFESSIONALS` (ENG-210)
 - Daily reconciliation against MercadoPago and notices about the linked account
   and the split activation (ENG-254, ENG-255, ENG-257, ENG-259)
+- Chargebacks: a `charged_back` payment becomes `CONTRACARGO`, closes its open
+  refunds and the debts they generated, shows in earnings and revenue with net 0
+  and a `contracargos` total, and notifies admins and the professional (ENG-260)
+- Refunds MercadoPago could not return are listed for admins to pay back by
+  transfer, after checking MercadoPago so nothing is returned twice; the patient
+  is told and notified. A professional cannot unlink or switch their MercadoPago
+  account while they have upcoming split-paid appointments (ENG-261)
 
 #### Video consultation
 - Daily private rooms for paid appointments, a camera and microphone test room,
   and the patient's vital data during the call (ENG-51, ENG-56, ENG-147,
   ENG-188, ENG-191)
+- Recording consent before joining and audio upload from each participant's own
+  microphone, encrypted per patient. Revoking the consent deletes what was
+  uploaded. Behind `CONSULTATION_RECORDING_ENABLED` (off by default) and requires
+  `DATA_ENCRYPTION_KEYS` (ENG-125)
 
 #### Clinical record
 - Append-only entries chained by hash, corrections, patient-provided documents,
@@ -66,6 +77,8 @@ Covers everything merged since 1.0.0, including what was cut in the
 - In-app notifications, push for new messages, and appointment emails. Emails
   are only sent when `RESEND_API_KEY` and `EMAIL_FROM` are configured (ENG-68,
   ENG-69, ENG-71, ENG-208)
+- In-app notifications in real time over Supabase Realtime (the event carries no
+  content) and "mark all as read" (ENG-264)
 - Reviews, published on creation, with professional replies and an offensive
   language filter (ENG-80 to ENG-82, ENG-106, ENG-107, ENG-190)
 
@@ -83,8 +96,8 @@ Covers everything merged since 1.0.0, including what was cut in the
 - Queue, pipeline on GitHub Actions (transcription, pseudonymization and
   summary) and review by the professional: accept with edits into the clinical
   record, discard or retry. Audio is purged after 72 hours and transcripts after
-  30 days. Nothing on `main` captures consultation audio yet, so no summary is
-  produced until that ships (ENG-214, ENG-215)
+  30 days. It only runs on consultations recorded with consent (ENG-125), so
+  nothing is produced while recording is off (ENG-214, ENG-215)
 
 #### Platform
 - Scheduled jobs (pg_cron, with GitHub Actions as backup) with a run log, and
@@ -153,8 +166,10 @@ Covers everything merged since 1.0.0, including what was cut in the
   alter or delete the append-only logs. It still has `BYPASSRLS` and has to be
   applied by hand (ENG-138)
 - New clinical record entries, patient documents and chat attachments are
-  encrypted with a per-patient key when `DATA_ENCRYPTION_KEYS` is set. Data
-  stored before that stays unencrypted (ENG-216)
+  encrypted with a per-patient key when `DATA_ENCRYPTION_KEYS` is set (ENG-216).
+  Clinical record entries stored before that can be encrypted in place with a
+  script that keeps the hash chain and audits each entry; it is run by hand
+  (ENG-263)
 - Whoever opens a MediPass record is identified: a name is required and the
   license number, if sent, is validated for format. Professionals with a
   validated license can enter with their account and are marked as verified, and

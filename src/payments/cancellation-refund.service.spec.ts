@@ -474,6 +474,20 @@ describe('CancellationRefundService', () => {
       });
     });
 
+    it('test_should_skip_charged_back_payments_given_pending_refunds', async () => {
+      // ENG-260: con un contracargo el banco ya le devolvió al paciente.
+      await service.retryPending(NOW);
+
+      expect(prisma.refund.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            status: 'PENDIENTE',
+            payment: { status: { not: 'CONTRACARGO' } },
+          },
+        }),
+      );
+    });
+
     it('reintenta con la misma clave y, si se aprueba, lo procesa y marca el pago', async () => {
       prisma.refund.findMany
         .mockResolvedValueOnce([pendiente(2)])
@@ -1010,6 +1024,23 @@ describe('CancellationRefundService', () => {
       ).resolves.toBe('PROCESADO');
 
       expect(prisma.refund.create).not.toHaveBeenCalled();
+      expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
+    });
+
+    it('test_should_not_retry_in_mp_given_refund_already_returned_manually', async () => {
+      // ENG-261: un RECHAZADO que el equipo ya devolvió a mano no se vuelve a
+      // pedir aunque el webhook se repita dentro de las 24 h de la clave.
+      prisma.refund.findFirst.mockResolvedValue({
+        id: 'ref-1',
+        status: 'RECHAZADO',
+        created_at: NOW,
+        manual_returned_at: NOW,
+      });
+
+      await expect(
+        service.refundUnappliedPayment(DUPLICATE, NOW),
+      ).resolves.toBe('RECHAZADO');
+
       expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
     });
 

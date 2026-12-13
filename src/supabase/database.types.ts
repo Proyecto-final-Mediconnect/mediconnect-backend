@@ -329,6 +329,8 @@ export type Database = {
           created_at: string;
           id: string;
           object_path: string;
+          recording_id: string;
+          segment_started_at: string | null;
           sequence: number;
           size_bytes: number;
           track: Database['public']['Enums']['audio_track'];
@@ -339,6 +341,8 @@ export type Database = {
           created_at?: string;
           id?: string;
           object_path: string;
+          recording_id?: string;
+          segment_started_at?: string | null;
           sequence: number;
           size_bytes: number;
           track: Database['public']['Enums']['audio_track'];
@@ -348,6 +352,8 @@ export type Database = {
           created_at?: string;
           id?: string;
           object_path?: string;
+          recording_id?: string;
+          segment_started_at?: string | null;
           sequence?: number;
           size_bytes?: number;
           track?: Database['public']['Enums']['audio_track'];
@@ -1167,6 +1173,7 @@ export type Database = {
         Row: {
           amount: number;
           appointment_id: string;
+          charged_back_at: string | null;
           collector_id: string | null;
           commission_amount: number | null;
           commission_percent: number | null;
@@ -1189,6 +1196,7 @@ export type Database = {
         Insert: {
           amount: number;
           appointment_id: string;
+          charged_back_at?: string | null;
           collector_id?: string | null;
           commission_amount?: number | null;
           commission_percent?: number | null;
@@ -1210,6 +1218,7 @@ export type Database = {
         Update: {
           amount?: number;
           appointment_id?: string;
+          charged_back_at?: string | null;
           collector_id?: string | null;
           commission_amount?: number | null;
           commission_percent?: number | null;
@@ -1670,6 +1679,9 @@ export type Database = {
           id: string;
           last_attempt_at: string | null;
           last_error: string | null;
+          manual_return_note: string | null;
+          manual_returned_at: string | null;
+          manual_returned_by: string | null;
           mercadopago_refund_id: string | null;
           payment_id: string;
           processed_at: string | null;
@@ -1684,6 +1696,9 @@ export type Database = {
           id?: string;
           last_attempt_at?: string | null;
           last_error?: string | null;
+          manual_return_note?: string | null;
+          manual_returned_at?: string | null;
+          manual_returned_by?: string | null;
           mercadopago_refund_id?: string | null;
           payment_id: string;
           processed_at?: string | null;
@@ -1697,6 +1712,9 @@ export type Database = {
           id?: string;
           last_attempt_at?: string | null;
           last_error?: string | null;
+          manual_return_note?: string | null;
+          manual_returned_at?: string | null;
+          manual_returned_by?: string | null;
           mercadopago_refund_id?: string | null;
           payment_id?: string;
           processed_at?: string | null;
@@ -1704,6 +1722,13 @@ export type Database = {
           status?: Database['public']['Enums']['refund_status'];
         };
         Relationships: [
+          {
+            foreignKeyName: 'refunds_manual_returned_by_fkey';
+            columns: ['manual_returned_by'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
           {
             foreignKeyName: 'refunds_payment_id_fkey';
             columns: ['payment_id'];
@@ -2070,7 +2095,9 @@ export type Database = {
         | 'REEMBOLSO_MANUAL'
         | 'CUENTA_MERCADOPAGO'
         | 'CUENTA_MERCADOPAGO_ADMIN'
-        | 'RESUMEN_IA_LISTO';
+        | 'RESUMEN_IA_LISTO'
+        | 'CONTRACARGO'
+        | 'CONTRACARGO_ADMIN';
       patient_document_type:
         | 'ESTUDIO'
         | 'EPICRISIS'
@@ -2084,7 +2111,12 @@ export type Database = {
         | 'ERROR'
         | 'DESVINCULADA';
       payment_model: 'CENTRALIZADO' | 'SPLIT';
-      payment_status: 'PENDIENTE' | 'APROBADO' | 'RECHAZADO' | 'REEMBOLSADO';
+      payment_status:
+        | 'PENDIENTE'
+        | 'APROBADO'
+        | 'RECHAZADO'
+        | 'REEMBOLSADO'
+        | 'CONTRACARGO';
       professional_debt_status: 'ABIERTA' | 'SALDADA';
       professional_status:
         | 'PENDIENTE_VALIDACION_MATRICULA'
@@ -2273,6 +2305,8 @@ export const Constants = {
         'CUENTA_MERCADOPAGO',
         'CUENTA_MERCADOPAGO_ADMIN',
         'RESUMEN_IA_LISTO',
+        'CONTRACARGO',
+        'CONTRACARGO_ADMIN',
       ],
       patient_document_type: [
         'ESTUDIO',
@@ -2289,7 +2323,13 @@ export const Constants = {
         'DESVINCULADA',
       ],
       payment_model: ['CENTRALIZADO', 'SPLIT'],
-      payment_status: ['PENDIENTE', 'APROBADO', 'RECHAZADO', 'REEMBOLSADO'],
+      payment_status: [
+        'PENDIENTE',
+        'APROBADO',
+        'RECHAZADO',
+        'REEMBOLSADO',
+        'CONTRACARGO',
+      ],
       professional_debt_status: ['ABIERTA', 'SALDADA'],
       professional_status: [
         'PENDIENTE_VALIDACION_MATRICULA',

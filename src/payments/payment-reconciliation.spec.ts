@@ -70,7 +70,7 @@ describe('comparePayment (ENG-254)', () => {
     expect(discrepancies).toEqual([]);
   });
 
-  it('un contracargo es una diferencia de estado', () => {
+  it('un contracargo que el webhook no registró es una diferencia de estado', () => {
     const { discrepancies } = comparePayment(
       recorded(),
       reported({ status: 'charged_back' }),
@@ -78,6 +78,14 @@ describe('comparePayment (ENG-254)', () => {
     expect(discrepancies).toEqual([
       { field: 'status', expected: 'APROBADO', actual: 'charged_back' },
     ]);
+  });
+
+  it('test_should_not_record_reconciliation_issue_given_charged_back_payment', () => {
+    const { discrepancies } = comparePayment(
+      recorded({ status: 'CONTRACARGO' }),
+      reported({ status: 'charged_back' }),
+    );
+    expect(discrepancies).toEqual([]);
   });
 
   it('test_should_fill_fee_given_missing_mercadopago_fee', () => {

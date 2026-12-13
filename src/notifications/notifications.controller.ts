@@ -6,6 +6,7 @@ import {
   Param,
   ParseUUIDPipe,
   Patch,
+  Post,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -25,6 +26,17 @@ export class NotificationsController {
   listMine(@Req() req: Request) {
     const { userId } = requireAuth(req);
     return this.notifications.listMine(userId);
+  }
+
+  /**
+   * Marca como leídos todos los avisos propios (ENG-264). Va antes de
+   * `:id/read` solo por orden de lectura: los métodos HTTP no chocan.
+   */
+  @Post('me/read-all')
+  @HttpCode(HttpStatus.OK)
+  markAllRead(@Req() req: Request): Promise<{ marked: number }> {
+    const { userId } = requireAuth(req);
+    return this.notifications.markAllRead(userId);
   }
 
   /** Marca un aviso propio como leído. */

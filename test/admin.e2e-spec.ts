@@ -339,6 +339,60 @@ describe('Administración (e2e)', () => {
     });
   });
 
+  describe('reembolsos para devolver a mano (ENG-261)', () => {
+    const REFUND = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+
+    it('sin sesión: 401', async () => {
+      await request(app.getHttpServer())
+        .get('/admin/manual-refunds')
+        .expect(401);
+      await request(app.getHttpServer())
+        .post(`/admin/manual-refunds/${REFUND}/returned`)
+        .send({ note: 'Transferencia del 14/12' })
+        .expect(401);
+    });
+
+    it.each(['PACIENTE', 'PROFESIONAL'])(
+      'test_should_return_403_given_non_admin_user (%s)',
+      async (role) => {
+        findUnique.mockResolvedValue(perfil(role));
+        const token = await signToken();
+
+        await request(app.getHttpServer())
+          .get('/admin/manual-refunds')
+          .set('Authorization', `Bearer ${token}`)
+          .expect(403);
+        await request(app.getHttpServer())
+          .post(`/admin/manual-refunds/${REFUND}/returned`)
+          .set('Authorization', `Bearer ${token}`)
+          .send({ note: 'Transferencia del 14/12' })
+          .expect(403);
+        expect(auditCreate).not.toHaveBeenCalled();
+      },
+    );
+
+    it('marcar sin nota da 400 y no toca nada', async () => {
+      findUnique.mockResolvedValue(perfil('ADMINISTRADOR'));
+
+      await request(app.getHttpServer())
+        .post(`/admin/manual-refunds/${REFUND}/returned`)
+        .set('Authorization', `Bearer ${await signToken()}`)
+        .send({ note: 'x' })
+        .expect(400);
+      expect(auditCreate).not.toHaveBeenCalled();
+    });
+
+    it('un id que no es UUID da 400', async () => {
+      findUnique.mockResolvedValue(perfil('ADMINISTRADOR'));
+
+      await request(app.getHttpServer())
+        .post('/admin/manual-refunds/no-es-uuid/returned')
+        .set('Authorization', `Bearer ${await signToken()}`)
+        .send({ note: 'Transferencia del 14/12' })
+        .expect(400);
+    });
+  });
+
   describe('recaudación por profesional (ENG-251)', () => {
     it.each(['PACIENTE', 'PROFESIONAL'])(
       'test_should_return_403_given_non_admin_user (%s)',

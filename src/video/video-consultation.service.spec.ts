@@ -3,10 +3,11 @@ import {
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { DailyService } from './daily.service';
+import { RecordingAvailability } from './recording-availability';
+import { RECORDING_CONSENT_VERSION } from './recording-consent';
 import { VideoConsultationService } from './video-consultation.service';
 
 /**
@@ -64,10 +65,12 @@ describe('VideoConsultationService', () => {
       findUniqueOrThrow: jest.Mock;
     };
     professional: { findUnique: jest.Mock };
+    auditLog: { findFirst: jest.Mock };
     patient: { findUnique: jest.Mock };
   };
   let maybeSingle: jest.Mock;
-  let recordingMode: string | undefined;
+  let recordingAvailable: boolean;
+  let consentRow: unknown;
 
   function build(row: AppointmentRow | null, error: unknown = null) {
     maybeSingle = jest.fn().mockResolvedValue({ data: row, error });
@@ -90,6 +93,7 @@ describe('VideoConsultationService', () => {
     };
 
     prisma = {
+      auditLog: { findFirst: jest.fn(() => Promise.resolve(consentRow)) },
       consultation: {
         upsert: jest.fn().mockResolvedValue({ id: 'cons-1' }),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -115,20 +119,23 @@ describe('VideoConsultationService', () => {
       },
     };
 
-    const config = {
-      get: jest.fn(() => recordingMode),
-    } as unknown as ConfigService;
+    const availability = {
+      get available() {
+        return recordingAvailable;
+      },
+    } as RecordingAvailability;
 
     service = new VideoConsultationService(
       prisma as unknown as PrismaService,
       supabase,
       daily as unknown as DailyService,
-      config,
+      availability,
     );
   }
 
   beforeEach(() => {
-    recordingMode = undefined;
+    recordingAvailable = false;
+    consentRow = null;
     build(appointmentRow());
   });
 
@@ -431,10 +438,7 @@ describe('VideoConsultationService', () => {
       const esperado = Math.floor(
         new Date('2026-08-27T15:45:00.000Z').getTime() / 1000,
       );
-      expect(daily.createConsultationRoom).toHaveBeenCalledWith(
-        esperado,
-        'off',
-      );
+      expect(daily.createConsultationRoom).toHaveBeenCalledWith(esperado);
       expect(access.expiresAt).toBe('2026-08-27T15:45:00.000Z');
     });
   });
@@ -480,66 +484,33 @@ describe('VideoConsultationService', () => {
   });
 
   describe('grabación de audio', () => {
-    it('viene apagada si el entorno no la configura', async () => {
-      const access = await service.join(
-        'jwt',
-        PROFESSIONAL,
-        APPOINTMENT,
-        DENTRO_DE_LA_VENTANA,
-      );
-
-      expect(access.recording).toEqual({ enabled: false, mode: 'off' });
-      expect(daily.createConsultationToken).toHaveBeenCalledWith(
-        expect.objectContaining({ startRecording: false }),
-      );
+    const consent = (action: string, version = RECORDING_CONSENT_VERSION) => ({
+      action,
+      metadata: { version },
     });
+    const join = () =>
+      service.join('jwt', PROFESSIONAL, APPOINTMENT, DENTRO_DE_LA_VENTANA);
 
-    it('un valor desconocido cae en apagado', async () => {
-      // Ante una variable mal escrita, la opción segura es no grabar.
-      recordingMode = 'cloud';
-      build(appointmentRow());
+    it('graba si el entorno la habilita y el paciente consintió', async () => {
+      recordingAvailable = true;
+      consentRow = consent('RECORDING_CONSENT_GRANTED');
 
-      const access = await service.join(
-        'jwt',
-        PATIENT,
-        APPOINTMENT,
-        DENTRO_DE_LA_VENTANA,
-      );
-
-      expect(access.recording.enabled).toBe(false);
-    });
-
-    it('arranca sola con el profesional cuando está habilitada', async () => {
-      recordingMode = 'cloud-audio-only';
-      build(appointmentRow());
-
-      const access = await service.join(
-        'jwt',
-        PROFESSIONAL,
-        APPOINTMENT,
-        DENTRO_DE_LA_VENTANA,
-      );
-
-      expect(access.recording).toEqual({
+      expect((await join()).recording).toEqual({
         enabled: true,
-        mode: 'cloud-audio-only',
+        mode: 'browser',
       });
-      expect(daily.createConsultationToken).toHaveBeenCalledWith(
-        expect.objectContaining({ startRecording: true }),
-      );
     });
 
-    it('el paciente nunca dispara la grabación', async () => {
-      // Quien responde por el tratamiento de los datos clínicos es el
-      // profesional; el paciente no puede iniciar una grabación por su cuenta.
-      recordingMode = 'cloud-audio-only';
-      build(appointmentRow());
+    it.each([
+      ['el entorno no graba', false, consent('RECORDING_CONSENT_GRANTED')],
+      ['el paciente no decidió', true, null],
+      ['el paciente no aceptó', true, consent('RECORDING_CONSENT_DECLINED')],
+      ['aceptó otro texto', true, consent('RECORDING_CONSENT_GRANTED', 'v0')],
+    ])('no graba si %s', async (_caso, available, row) => {
+      recordingAvailable = available;
+      consentRow = row;
 
-      await service.join('jwt', PATIENT, APPOINTMENT, DENTRO_DE_LA_VENTANA);
-
-      expect(daily.createConsultationToken).toHaveBeenCalledWith(
-        expect.objectContaining({ startRecording: false }),
-      );
+      expect((await join()).recording).toEqual({ enabled: false, mode: 'off' });
     });
   });
 

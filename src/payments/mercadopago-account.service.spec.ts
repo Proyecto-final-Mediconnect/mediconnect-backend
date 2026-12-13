@@ -378,6 +378,46 @@ describe('MercadoPagoAccountService', () => {
       });
     });
 
+    it('test_should_reject_unlink_given_upcoming_split_appointments', async () => {
+      const state = await start();
+      global.fetch = okFetch(tokenResponse());
+      await service.completeLink({ code: 'TG-code', state }, NOW);
+      prisma.appointment.count.mockResolvedValue(2);
+
+      await expect(service.unlink(PRO, NOW)).rejects.toThrow(
+        /2 turnos pagados/,
+      );
+      expect(row?.status).toBe('VINCULADA');
+      expect(row?.access_token_enc).toEqual(expect.any(String));
+    });
+
+    it('test_should_block_switching_account_given_upcoming_split_appointments', async () => {
+      const first = await start();
+      global.fetch = okFetch(tokenResponse());
+      await service.completeLink({ code: 'TG-code', state: first }, NOW);
+      prisma.appointment.count.mockResolvedValue(1);
+
+      const second = await start();
+      global.fetch = okFetch(tokenResponse({ user_id: 999 }));
+      await expect(
+        service.completeLink({ code: 'TG-otro', state: second }, NOW),
+      ).resolves.toContain('vinculacion=turnos-pendientes');
+      expect(row?.mp_user_id).toBe('3250900469');
+    });
+
+    it('test_should_allow_relinking_same_account_given_upcoming_split_appointments', async () => {
+      const first = await start();
+      global.fetch = okFetch(tokenResponse());
+      await service.completeLink({ code: 'TG-code', state: first }, NOW);
+      prisma.appointment.count.mockResolvedValue(1);
+
+      const second = await start();
+      global.fetch = okFetch(tokenResponse());
+      await expect(
+        service.completeLink({ code: 'TG-otra-vez', state: second }, NOW),
+      ).resolves.toContain('vinculacion=ok');
+    });
+
     it('desvincular borra los tokens y deja registro', async () => {
       const state = await start();
       global.fetch = okFetch(tokenResponse());

@@ -95,6 +95,8 @@ enum payment_status {
   APROBADO
   RECHAZADO
   REEMBOLSADO
+  /// ENG-260: el paciente desconoció el pago ante su banco y MercadoPago retuvo el monto.
+  CONTRACARGO
 }
 
 enum refund_status {
@@ -152,6 +154,10 @@ enum notification_type {
   CUENTA_MERCADOPAGO_ADMIN
   /// ENG-214: el resumen de IA de una consulta está listo para revisar.
   RESUMEN_IA_LISTO
+  /// ENG-260: al profesional, el paciente desconoció un pago ante su banco.
+  CONTRACARGO
+  /// ENG-260: al administrador, un contracargo sobre un pago.
+  CONTRACARGO_ADMIN
 }
 
 /// Estado del pipeline de IA de una consulta (ENG-214, ADR-020 punto 10). La
@@ -205,18 +211,19 @@ model Profile {
   /// La confirmación del turno no entra: es parte del servicio, no publicidad.
   email_reminders Boolean   @default(true)
 
-  patient                  Patient?
-  professional             Professional?
-  notifications            Notification[]
-  push_tokens              PushToken[]
-  review_prompt_dismissals ReviewPromptDismissal[]
-  messages                 Message[]
-  moderated_reviews        Review[]                   @relation("ReviewModerator")
-  audit_logs               AuditLog[]
-  medipass_as_consultant   MediPassSession[]          @relation("MediPassConsultant")
-  medipass_revoked         MediPassSession[]          @relation("MediPassRevoker")
-  legal_acceptances        LegalAcceptance[]
-  debt_recoveries_recorded ProfessionalDebtRecovery[] @relation("DebtRecoveryRecorder")
+  patient                   Patient?
+  professional              Professional?
+  notifications             Notification[]
+  push_tokens               PushToken[]
+  review_prompt_dismissals  ReviewPromptDismissal[]
+  messages                  Message[]
+  moderated_reviews         Review[]                   @relation("ReviewModerator")
+  audit_logs                AuditLog[]
+  medipass_as_consultant    MediPassSession[]          @relation("MediPassConsultant")
+  medipass_revoked          MediPassSession[]          @relation("MediPassRevoker")
+  legal_acceptances         LegalAcceptance[]
+  debt_recoveries_recorded  ProfessionalDebtRecovery[] @relation("DebtRecoveryRecorder")
+  refunds_manually_returned Refund[]                   @relation("RefundManualReturner")
 
   @@map("profiles")
 }
@@ -647,6 +654,8 @@ model Payment {
   /// retuvo MercadoPago; `debt_recovered_amount` no sirve para eso porque el
   /// webhook lo reemplaza por lo que de verdad se recuperó. `null` sin split.
   marketplace_fee           Decimal?       @db.Decimal(10, 2)
+  /// ENG-260: cuándo llegó el contracargo de MercadoPago.
+  charged_back_at           DateTime?      @db.Timestamptz(6)
 
   appointment           Appointment                  @relation(fields: [appointment_id], references: [id])
   webhook_events        PaymentWebhookEvent[]
@@ -716,9 +725,15 @@ model Refund {
   last_attempt_at       DateTime?     @db.Timestamptz(6)
   /// El último error de MercadoPago, para soporte. Nunca datos del paciente.
   last_error            String?
+  /// ENG-261: un RECHAZADO que alguien de MediConnect le devolvió al paciente por fuera.
+  manual_returned_at    DateTime?     @db.Timestamptz(6)
+  manual_returned_by    String?       @db.Uuid
+  /// Cómo se devolvió (p. ej. "Transferencia del 14/12, op. 123").
+  manual_return_note    String?
 
-  payment Payment           @relation(fields: [payment_id], references: [id])
-  debt    ProfessionalDebt?
+  payment        Payment           @relation(fields: [payment_id], references: [id])
+  debt           ProfessionalDebt?
+  manualReturner Profile?          @relation("RefundManualReturner", fields: [manual_returned_by], references: [id], onDelete: Restrict)
 
   @@index([payment_id])
   @@map("refunds")
@@ -827,11 +842,17 @@ model ConsultationAudioChunk {
   /// `<consultation_id>/<pista>/<uuid>.webm[.enc]` dentro del bucket.
   object_path     String      @db.VarChar(200)
   size_bytes      Int
+  /// Cuándo empezó la grabación a la que pertenece (ENG-125).
+  segment_started_at DateTime? @db.Timestamptz(6)
+  /// La grabación (un `MediaRecorder` de la web) a la que pertenece (ENG-125).
+  /// La web anterior no lo manda: queda en ceros y el pipeline separa esas
+  /// grabaciones por la cabecera WebM.
+  recording_id    String      @default(dbgenerated("'00000000-0000-0000-0000-000000000000'::uuid")) @db.Uuid
   created_at      DateTime    @default(now()) @db.Timestamptz(6)
 
   consultation Consultation @relation(fields: [consultation_id], references: [id])
 
-  @@unique([consultation_id, track, sequence])
+  @@unique([consultation_id, track, recording_id, sequence])
   @@index([created_at])
   @@map("consultation_audio_chunks")
 }

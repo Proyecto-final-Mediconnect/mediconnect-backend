@@ -18,7 +18,9 @@ export type EarningState =
   | 'COBRADO'
   | 'REEMBOLSO_PARCIAL'
   | 'REEMBOLSADO'
-  | 'REEMBOLSO_PENDIENTE';
+  | 'REEMBOLSO_PENDIENTE'
+  /** ENG-260: el paciente desconoció el pago y MercadoPago retuvo el monto. */
+  | 'CONTRACARGO';
 
 /**
  * Dónde está la plata del cobro (ENG-213): `A_LIBERAR` mientras MercadoPago la
@@ -41,6 +43,8 @@ export interface EarningRow {
   refunded: number;
   /** Reembolsos pedidos que MercadoPago todavía no procesó. */
   refundPending: number;
+  /** ENG-260: lo que MercadoPago retuvo por un contracargo (lo cobrado menos lo ya devuelto). */
+  chargedBack: number;
   /** Porcentaje de comisión congelado. `null` en los pagos anteriores (ENG-210). */
   commissionPercent: number | null;
   /** Comisión de la plataforma sobre lo que quedó cobrado. */
@@ -73,6 +77,8 @@ export interface EarningsFilters {
 export interface EarningsTotals {
   cobrado: number;
   reembolsado: number;
+  /** ENG-260: lo retenido por contracargos. */
+  contracargos: number;
   comision: number;
   costoMercadoPago: number;
   deudaRecuperada: number;
@@ -232,13 +238,14 @@ export class EarningsService {
  */
 export function earningPaymentsWhere(period: ReportPeriod) {
   return {
-    status: { in: ['APROBADO', 'REEMBOLSADO'] },
+    status: { in: ['APROBADO', 'REEMBOLSADO', 'CONTRACARGO'] },
     confirmed_at: { gte: period.start, lt: period.end },
   } satisfies Prisma.PaymentWhereInput;
 }
 
 export const EARNING_PAYMENT_SELECT = {
   amount: true,
+  status: true,
   confirmed_at: true,
   commission_percent: true,
   mercadopago_fee: true,
@@ -266,13 +273,20 @@ export function toEarningRow(p: EarningPayment, now: Date): EarningRow {
     p.refunds.filter((r) => r.status === 'PENDIENTE'),
   );
   const { date, startTime } = toLocalDateTime(p.appointment.scheduled_at);
+  // ENG-260: con un contracargo MercadoPago retiene lo que quedaba cobrado (lo
+  // ya devuelto no). Se toma como si no hubiera quedado nada: sin comisión ni
+  // costo, neto 0, y cobrado − reembolsado − contracargos cierra en 0.
+  const isChargedBack = p.status === 'CONTRACARGO';
+  const chargedBack = isChargedBack ? Math.max(amount - refunded, 0) : 0;
   const settled = settle({
     amount,
-    refunded,
+    refunded: refunded + chargedBack,
     commissionPercent: p.commission_percent,
     mercadopagoFee: p.mercadopago_fee == null ? null : cents(p.mercadopago_fee),
     debtRecovered:
-      p.debt_recovered_amount == null ? 0 : cents(p.debt_recovered_amount),
+      isChargedBack || p.debt_recovered_amount == null
+        ? 0
+        : cents(p.debt_recovered_amount),
   });
   return {
     appointmentId: p.appointment.id,
@@ -285,6 +299,7 @@ export function toEarningRow(p: EarningPayment, now: Date): EarningRow {
     amount: amount / 100,
     refunded: refunded / 100,
     refundPending: refundPending / 100,
+    chargedBack: chargedBack / 100,
     commissionPercent:
       p.commission_percent == null ? null : Number(p.commission_percent),
     commission: settled.commission == null ? null : settled.commission / 100,
@@ -292,7 +307,9 @@ export function toEarningRow(p: EarningPayment, now: Date): EarningRow {
       settled.mercadopagoFee == null ? null : settled.mercadopagoFee / 100,
     debtRecovered: settled.debtRecovered / 100,
     net: settled.net / 100,
-    state: stateOf(amount, refunded, refundPending),
+    state: isChargedBack
+      ? 'CONTRACARGO'
+      : stateOf(amount, refunded, refundPending),
     refundPercent: refunded > 0 ? Math.round((refunded / amount) * 100) : null,
     releaseAt: p.money_release_date?.toISOString() ?? null,
     release: releaseOf(p.money_release_date, now),
@@ -391,6 +408,7 @@ export function totalsOf(rows: EarningRow[]): EarningsTotals {
       | 'amount'
       | 'refunded'
       | 'refundPending'
+      | 'chargedBack'
       | 'commission'
       | 'mercadopagoFee'
       | 'debtRecovered'
@@ -402,6 +420,7 @@ export function totalsOf(rows: EarningRow[]): EarningsTotals {
   return {
     cobrado: suma('amount'),
     reembolsado: suma('refunded'),
+    contracargos: suma('chargedBack'),
     comision: suma('commission'),
     costoMercadoPago: suma('mercadopagoFee'),
     deudaRecuperada: suma('debtRecovered'),
@@ -424,6 +443,7 @@ const ESTADOS: Record<EarningState, string> = {
   REEMBOLSO_PARCIAL: 'Reembolsado en parte',
   REEMBOLSADO: 'Reembolsado',
   REEMBOLSO_PENDIENTE: 'Reembolso pendiente',
+  CONTRACARGO: 'Contracargo',
 };
 
 const ORDENES: Record<EarningsOrder, string> = {

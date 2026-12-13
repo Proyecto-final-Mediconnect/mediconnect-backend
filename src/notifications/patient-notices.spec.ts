@@ -193,7 +193,7 @@ describe('avisos del ciclo del turno (ENG-208)', () => {
         amount: 15000,
         refundStatus: 'RECHAZADO',
       }).body,
-    ).toContain('escribinos y lo resolvemos');
+    ).toContain('te la devolvemos por transferencia y te escribimos');
   });
 
   it('el resultado de un reembolso pendiente: acreditado o con problema', () => {
@@ -210,7 +210,28 @@ describe('avisos del ciclo del turno (ENG-208)', () => {
         amount: 15000,
         refundStatus: 'RECHAZADO',
       }),
-    ).toMatchObject({ title: 'Hubo un problema con tu reembolso' });
+    ).toMatchObject({
+      title: 'Te devolvemos la plata por transferencia',
+      body: expect.stringContaining('te escribimos para coordinarlo'),
+    });
+  });
+
+  it('ENG-261: un reembolso devuelto a mano dice que fue por transferencia', () => {
+    const texto = patientNoticeText('REEMBOLSO_ACTUALIZADO', {
+      ...base,
+      amount: 15000,
+      refundStatus: 'PROCESADO',
+      returnedManually: true,
+    });
+    expect(texto.title).toBe('Te devolvimos la plata por transferencia');
+    expect(texto.body).not.toContain('MercadoPago');
+    expect(
+      renderInAppNotification('REEMBOLSO_ACTUALIZADO', {
+        ...base,
+        refundStatus: 'PROCESADO',
+        returnedManually: true,
+      }).title,
+    ).toBe('Te devolvimos la plata por transferencia');
   });
 
   it('la campanita usa los mismos textos que el mail y el push', () => {
@@ -219,7 +240,7 @@ describe('avisos del ciclo del turno (ENG-208)', () => {
         ...base,
         refundStatus: 'RECHAZADO',
       }).title,
-    ).toBe('Hubo un problema con tu reembolso');
+    ).toBe('Te devolvemos la plata por transferencia');
   });
 });
 
