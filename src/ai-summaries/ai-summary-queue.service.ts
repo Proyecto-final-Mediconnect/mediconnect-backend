@@ -96,7 +96,16 @@ export class AiSummaryQueueService {
         OR: [{ locked_until: null }, { locked_until: { lt: now } }],
       },
     });
-    const dispatched = due > 0 ? await this.dispatcher.dispatch(now) : false;
+    // Los borradores de estudios en PDF usan el mismo workflow.
+    const dueStudies = await this.prisma.studyAiDraft.count({
+      where: {
+        status: { in: ['EXTRAYENDO', 'GENERANDO'] },
+        next_attempt_at: { lte: now },
+        OR: [{ locked_until: null }, { locked_until: { lt: now } }],
+      },
+    });
+    const dispatched =
+      due + dueStudies > 0 ? await this.dispatcher.dispatch(now) : false;
     if (enqueued > 0) {
       this.logger.log(`${enqueued} consulta(s) grabada(s) en la cola de IA.`);
     }

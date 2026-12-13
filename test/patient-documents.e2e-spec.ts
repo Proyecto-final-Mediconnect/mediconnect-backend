@@ -54,6 +54,7 @@ describe('Documentos del paciente (e2e)', () => {
       updateMany: jest.Mock;
       aggregate: jest.Mock;
     };
+    studyAiDraft: { updateMany: jest.Mock };
   };
   let upload: jest.Mock;
   let download: jest.Mock;
@@ -85,6 +86,7 @@ describe('Documentos del paciente (e2e)', () => {
           _sum: { size_bytes: null },
         }),
       },
+      studyAiDraft: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     };
     upload = jest.fn().mockResolvedValue({ error: null });
     download = jest.fn().mockResolvedValue({

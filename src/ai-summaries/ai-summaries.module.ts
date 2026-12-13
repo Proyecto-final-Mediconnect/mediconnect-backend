@@ -17,6 +17,6 @@ import { AiSummaryQueueService } from './ai-summary-queue.service';
   imports: [AuthModule, ClinicalRecordsModule],
   controllers: [AiSummariesController],
   providers: [AiSummariesService, AiSummaryQueueService, AiPipelineDispatcher],
-  exports: [AiSummaryQueueService],
+  exports: [AiSummaryQueueService, AiPipelineDispatcher],
 })
 export class AiSummariesModule {}

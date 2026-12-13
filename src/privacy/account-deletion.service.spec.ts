@@ -55,6 +55,7 @@ describe('AccountDeletionService', () => {
           .mockResolvedValue([{ storage_path: `${USER}/a.pdf` }]),
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
+      studyAiDraft: modelo('updateMany'),
       conversation: modelo('updateMany'),
       professional: modelo('updateMany'),
       scheduleRule: modelo('deleteMany'),

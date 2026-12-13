@@ -59,6 +59,7 @@ describe('PatientDocumentsService', () => {
       aggregate: jest.Mock;
     };
     auditLog: { create: jest.Mock };
+    studyAiDraft: { updateMany: jest.Mock };
   };
   let storage: { upload: jest.Mock; createSignedUrl: jest.Mock };
   let from: jest.Mock;
@@ -80,6 +81,7 @@ describe('PatientDocumentsService', () => {
         }),
       },
       auditLog: { create: jest.fn().mockResolvedValue({}) },
+      studyAiDraft: { updateMany: jest.fn().mockResolvedValue({ count: 0 }) },
     };
     storage = {
       upload: jest.fn().mockResolvedValue({ error: null }),
@@ -400,6 +402,29 @@ describe('PatientDocumentsService', () => {
         where: { id: DOC, patient_id: PATIENT, withdrawn_at: null },
         data: { withdrawn_at: now },
       });
+    });
+
+    it('descarta los borradores de IA del documento y borra su texto', async () => {
+      const now = new Date('2026-11-02T16:00:00.000Z');
+      await service.withdraw(PATIENT, DOC, now);
+      expect(prisma.studyAiDraft.updateMany).toHaveBeenCalledWith({
+        where: {
+          document_id: DOC,
+          status: { notIn: ['FIRMADO', 'DESCARTADO'] },
+        },
+        data: expect.objectContaining({
+          status: 'DESCARTADO',
+          content_deleted_at: now,
+        }),
+      });
+    });
+
+    it('si no retiró nada, no toca los borradores', async () => {
+      prisma.patientDocument.updateMany.mockResolvedValue({ count: 0 });
+      await expect(service.withdraw(PRO, DOC)).rejects.toBeInstanceOf(
+        NotFoundException,
+      );
+      expect(prisma.studyAiDraft.updateMany).not.toHaveBeenCalled();
     });
 
     // Ajeno, ya retirado (p. ej. el segundo de dos DELETE a la vez) o inexistente.

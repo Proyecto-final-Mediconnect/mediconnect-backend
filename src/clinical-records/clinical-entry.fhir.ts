@@ -64,6 +64,21 @@ export const CORRECTION_REASON_EXTENSION =
 export const AI_ASSISTED_EXTENSION =
   'urn:mediconnect:fhir:extension:ai-assisted';
 
+/**
+ * URL de la extensión que dice de qué documento del paciente salió un asiento
+ * armado con IA y quién lo revisó ("extraído del documento X con IA, revisado
+ * por Y"). Va junto con `AI_ASSISTED_EXTENSION`. Es `urn:` por el mismo motivo.
+ */
+export const AI_SOURCE_DOCUMENT_EXTENSION =
+  'urn:mediconnect:fhir:extension:ai-source-document';
+
+/** Opciones de un asiento asistido por IA. */
+export interface AiEntryOptions {
+  aiAssisted?: boolean;
+  /** El documento del paciente (`patient_documents.id`) del que se extrajo. */
+  sourceDocumentId?: string;
+}
+
 /** Datos de la corrección, cuando el asiento es una (ENG-100). */
 export interface CorrectionContext {
   /** Entrada que este asiento corrige. */
@@ -88,7 +103,7 @@ export function toClinicalImpression(
   parties: { patientId: string; professionalId: string },
   effectiveAt: Date,
   correction?: CorrectionContext,
-  options: { aiAssisted?: boolean } = {},
+  options: AiEntryOptions = {},
 ): Record<string, unknown> {
   const resource: Record<string, unknown> = {
     resourceType: CLINICAL_ENTRY_RESOURCE_TYPE,
@@ -139,6 +154,29 @@ export function toClinicalImpression(
     resource.extension = [
       ...((resource.extension as unknown[] | undefined) ?? []),
       { url: AI_ASSISTED_EXTENSION, valueBoolean: true },
+    ];
+  }
+
+  if (options.aiAssisted && options.sourceDocumentId) {
+    resource.extension = [
+      ...(resource.extension as unknown[]),
+      {
+        url: AI_SOURCE_DOCUMENT_EXTENSION,
+        extension: [
+          {
+            url: 'document',
+            valueReference: {
+              reference: `DocumentReference/${options.sourceDocumentId}`,
+            },
+          },
+          {
+            url: 'reviewedBy',
+            valueReference: {
+              reference: `Practitioner/${parties.professionalId}`,
+            },
+          },
+        ],
+      },
     ];
   }
 

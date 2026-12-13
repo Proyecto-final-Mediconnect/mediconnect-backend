@@ -122,6 +122,12 @@ class EnvironmentVariables {
   @IsIn(['true', 'false'])
   CONSULTATION_RECORDING_ENABLED?: string;
 
+  // Borrador de HC a partir de un estudio en PDF, con IA. Apagado por defecto:
+  // solo `true` lo prende, y además necesita DATA_ENCRYPTION_KEYS.
+  @IsOptional()
+  @IsIn(['true', 'false'])
+  AI_STUDY_DRAFTS_ENABLED?: string;
+
   // MercadoPago (ENG-61/ENG-64, ADR-013). Opcional por el mismo motivo que
   // DAILY_API_KEY: CI y local tienen que bootear sin credenciales de terceros, y
   // los endpoints de pago contestan 503 explicando que falta.

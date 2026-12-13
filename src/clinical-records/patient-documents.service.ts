@@ -8,6 +8,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { Prisma } from '../../generated/prisma/client';
 import {
   allowedExtension,
   MAX_FILE_BYTES,
@@ -517,6 +518,24 @@ export class PatientDocumentsService {
     if (count === 0) {
       throw new NotFoundException('No encontramos ese documento.');
     }
+    // Un documento retirado no se procesa ni se firma: sus borradores de IA se
+    // descartan y se borra el texto que se había sacado de él.
+    await this.prisma.studyAiDraft.updateMany({
+      where: {
+        document_id: documentId,
+        status: { notIn: ['FIRMADO', 'DESCARTADO'] },
+      },
+      data: {
+        status: 'DESCARTADO',
+        extracted_text: Prisma.DbNull,
+        pseudonymized_text: Prisma.DbNull,
+        draft_content: Prisma.DbNull,
+        locked_until: null,
+        discarded_at: now,
+        content_deleted_at: now,
+        updated_at: now,
+      },
+    });
   }
 
   /**
