@@ -132,6 +132,9 @@ select cron.schedule('mediconnect-purge-ai-data', '47 4 * * *',
 -- ENG-254: 6:15 de Argentina, con el día anterior ya cerrado.
 select cron.schedule('mediconnect-reconcile-payments', '15 9 * * *',
   $$select scheduler.trigger_job('reconcile-payments')$$);
+-- ENG-245: de a pocos por la cuota de SISA; cada validado, una vez por semana.
+select cron.schedule('mediconnect-recheck-validated-licenses', '23 * * * *',
+  $$select scheduler.trigger_job('recheck-validated-licenses')$$);
 
 -- Limpieza: la bitácora no crece sin control.
 select cron.schedule('mediconnect-purge-job-runs', '17 3 * * *',

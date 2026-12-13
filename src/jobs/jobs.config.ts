@@ -32,6 +32,8 @@ export const JOBS = {
   'purge-ai-data': { everyMinutes: 1440 },
   /** ENG-254: concilia los pagos del día anterior con MercadoPago. */
   'reconcile-payments': { everyMinutes: 1440 },
+  /** ENG-245 (ADR-021): de a pocos, cada validado una vez por semana. */
+  'recheck-validated-licenses': { everyMinutes: 60 },
 } as const satisfies Record<string, { everyMinutes: number }>;
 
 export type JobName = keyof typeof JOBS;
