@@ -212,9 +212,15 @@ export function renderInAppNotification(
         typeof p.amount === 'string' ? Number(p.amount) : p.amount,
         text(p.currency),
       );
+      const lead = `${patient ?? 'Un paciente'} desconoció ante su banco el pago${amount ? ` de ${amount}` : ''} del turno${when ? ` del ${when}` : ''}.`;
+      // En CENTRALIZADO el cobro entró en la cuenta de la plataforma: no hay
+      // nada que MercadoPago le retenga al profesional.
       return {
         title: 'Un paciente desconoció un pago',
-        body: `${patient ?? 'Un paciente'} desconoció ante su banco el pago${amount ? ` de ${amount}` : ''} del turno${when ? ` del ${when}` : ''}. MercadoPago retiene ese monto de tu cuenta mientras se resuelve.`,
+        body:
+          p.model === 'CENTRALIZADO'
+            ? `${lead} Como el cobro entró en la cuenta de MediConnect, MercadoPago no toca tu cuenta. En "Mis cobros" ese turno figura como contracargo.`
+            : `${lead} MercadoPago retiene ese monto de tu cuenta mientras se resuelve.`,
       };
     }
     case 'CONTRACARGO_ADMIN': {
@@ -226,9 +232,17 @@ export function renderInAppNotification(
       ]
         .filter(Boolean)
         .join(' ');
+      // Los reembolsos que seguían abiertos se cerraron al registrar el
+      // contracargo: el banco ya le devuelve la plata al paciente.
+      const open = typeof p.openRefunds === 'number' ? p.openRefunds : 0;
+      const openAmount = formatAmount(p.openRefundsAmount, text(p.currency));
+      const reembolsos =
+        open > 0
+          ? ` Tenía ${open === 1 ? 'un reembolso abierto' : `${open} reembolsos abiertos`}${openAmount ? ` (${openAmount})` : ''}: ${open === 1 ? 'se cerró' : 'se cerraron'} y no hay que devolverlo a mano.${p.refundInMercadoPago === true ? ' Uno ya estaba pedido en MercadoPago: revisá que no se acredite.' : ''}`
+          : '';
       return {
         title: 'Contracargo de un pago',
-        body: `${patient ?? 'Un paciente'} desconoció ante su banco el pago${amount ? ` de ${amount}` : ''}${turno ? ` (turno ${turno})` : ''}. El pago quedó como contracargo.`,
+        body: `${patient ?? 'Un paciente'} desconoció ante su banco el pago${amount ? ` de ${amount}` : ''}${turno ? ` (turno ${turno})` : ''}. El pago quedó como contracargo.${reembolsos}`,
       };
     }
     case 'CUENTA_MERCADOPAGO_ADMIN': {

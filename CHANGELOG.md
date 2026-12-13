@@ -33,7 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `CONTRACARGO` (with `charged_back_at`), every admin gets a `CONTRACARGO_ADMIN` notice and the
   professional a `CONTRACARGO` one. Earnings, admin earnings and their Excel exports show it
   with net 0 and a new `contracargos` total, and reconciliation treats `charged_back` as
-  matching `CONTRACARGO` (ENG-260)
+  matching `CONTRACARGO` (ENG-260). The chargeback also closes the payment's open refunds
+  (`PENDIENTE` ones become `RECHAZADO`; none is retried or paid back by hand), cancels the
+  professional debts they generated, and the admin notice says how many there were.
+  `chargedBack` is what was still collected (amount minus refunded), and the professional
+  notice no longer says MercadoPago holds the money on `CENTRALIZADO` payments
 - `POST /auth/mobile/login` and `POST /auth/mobile/refresh` for the mobile app
   (ENG-114): same `AuthService` flow as the web routes, but the tokens travel in
   the body (so the app can keep them in `expo-secure-store` and send them as

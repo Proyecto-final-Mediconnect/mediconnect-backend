@@ -330,3 +330,47 @@ describe('aviso de resumen con IA listo (ENG-214)', () => {
     );
   });
 });
+
+describe('avisos de contracargo (ENG-260)', () => {
+  const base = {
+    patient: 'Rosa Paz',
+    scheduledAt: '2026-12-10T13:30:00.000Z',
+    amount: '15000',
+    currency: 'ARS',
+  };
+
+  it('test_should_say_mp_retains_from_account_given_split_chargeback', () => {
+    expect(
+      renderInAppNotification('CONTRACARGO', { ...base, model: 'SPLIT' }).body,
+    ).toContain('MercadoPago retiene ese monto de tu cuenta');
+  });
+
+  it('test_should_not_say_mp_retains_from_account_given_centralized_chargeback', () => {
+    const { body } = renderInAppNotification('CONTRACARGO', {
+      ...base,
+      model: 'CENTRALIZADO',
+    });
+    expect(body).not.toContain('retiene');
+    expect(body).toContain('MercadoPago no toca tu cuenta');
+  });
+
+  it('test_should_tell_admin_about_closed_refunds_given_open_refunds', () => {
+    const { body } = renderInAppNotification('CONTRACARGO_ADMIN', {
+      ...base,
+      amount: 15000,
+      openRefunds: 1,
+      openRefundsAmount: 9000,
+      refundInMercadoPago: true,
+    });
+    expect(body).toContain('Tenía un reembolso abierto ($ 9.000): se cerró');
+    expect(body).toContain('no hay que devolverlo a mano');
+    expect(body).toContain('revisá que no se acredite');
+  });
+
+  it('test_should_not_mention_refunds_given_no_open_refunds', () => {
+    expect(
+      renderInAppNotification('CONTRACARGO_ADMIN', { ...base, amount: 15000 })
+        .body,
+    ).not.toContain('reembolso');
+  });
+});

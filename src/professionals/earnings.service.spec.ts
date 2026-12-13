@@ -121,6 +121,46 @@ describe('EarningsService', () => {
     });
   });
 
+  it('test_should_close_totals_given_chargeback_after_partial_refund', async () => {
+    prisma.payment.findMany.mockResolvedValue([
+      pago(
+        't1',
+        '10000.00',
+        [{ amount: '3000.00', status: 'PROCESADO' }],
+        undefined,
+        { status: 'CONTRACARGO', commission_percent: '10.00' },
+      ),
+    ]);
+
+    const vista = await service.list(PRO, {}, NOW);
+
+    expect(vista.rows[0]).toMatchObject({
+      refunded: 3000,
+      chargedBack: 7000,
+      net: 0,
+    });
+    const { cobrado, reembolsado, contracargos, neto } = vista.totals;
+    expect(cobrado - reembolsado - contracargos).toBe(neto);
+    expect(neto).toBe(0);
+  });
+
+  it('test_should_not_count_chargeback_twice_given_fully_refunded_payment', async () => {
+    prisma.payment.findMany.mockResolvedValue([
+      pago(
+        't1',
+        '10000.00',
+        [{ amount: '10000.00', status: 'PROCESADO' }],
+        undefined,
+        { status: 'CONTRACARGO' },
+      ),
+    ]);
+
+    const vista = await service.list(PRO, {}, NOW);
+
+    expect(vista.rows[0]).toMatchObject({ refunded: 10000, chargedBack: 0 });
+    expect(vista.totals).toMatchObject({ contracargos: 0, neto: 0 });
+  });
+
   describe('conciliación (ENG-213)', () => {
     const SPLIT = {
       commission_percent: '10.00',

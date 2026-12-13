@@ -43,7 +43,7 @@ export interface EarningRow {
   refunded: number;
   /** Reembolsos pedidos que MercadoPago todavía no procesó. */
   refundPending: number;
-  /** ENG-260: lo que MercadoPago retuvo por un contracargo (el monto entero). */
+  /** ENG-260: lo que MercadoPago retuvo por un contracargo (lo cobrado menos lo ya devuelto). */
   chargedBack: number;
   /** Porcentaje de comisión congelado. `null` en los pagos anteriores (ENG-210). */
   commissionPercent: number | null;
@@ -273,16 +273,18 @@ export function toEarningRow(p: EarningPayment, now: Date): EarningRow {
     p.refunds.filter((r) => r.status === 'PENDIENTE'),
   );
   const { date, startTime } = toLocalDateTime(p.appointment.scheduled_at);
-  // ENG-260: con un contracargo MercadoPago retiene el monto entero. Se toma
-  // como si no hubiera quedado nada cobrado: sin comisión ni costo, neto 0.
-  const chargedBack = p.status === 'CONTRACARGO';
+  // ENG-260: con un contracargo MercadoPago retiene lo que quedaba cobrado (lo
+  // ya devuelto no). Se toma como si no hubiera quedado nada: sin comisión ni
+  // costo, neto 0, y cobrado − reembolsado − contracargos cierra en 0.
+  const isChargedBack = p.status === 'CONTRACARGO';
+  const chargedBack = isChargedBack ? Math.max(amount - refunded, 0) : 0;
   const settled = settle({
     amount,
-    refunded: chargedBack ? amount : refunded,
+    refunded: refunded + chargedBack,
     commissionPercent: p.commission_percent,
     mercadopagoFee: p.mercadopago_fee == null ? null : cents(p.mercadopago_fee),
     debtRecovered:
-      chargedBack || p.debt_recovered_amount == null
+      isChargedBack || p.debt_recovered_amount == null
         ? 0
         : cents(p.debt_recovered_amount),
   });
@@ -297,7 +299,7 @@ export function toEarningRow(p: EarningPayment, now: Date): EarningRow {
     amount: amount / 100,
     refunded: refunded / 100,
     refundPending: refundPending / 100,
-    chargedBack: chargedBack ? amount / 100 : 0,
+    chargedBack: chargedBack / 100,
     commissionPercent:
       p.commission_percent == null ? null : Number(p.commission_percent),
     commission: settled.commission == null ? null : settled.commission / 100,
@@ -305,7 +307,7 @@ export function toEarningRow(p: EarningPayment, now: Date): EarningRow {
       settled.mercadopagoFee == null ? null : settled.mercadopagoFee / 100,
     debtRecovered: settled.debtRecovered / 100,
     net: settled.net / 100,
-    state: chargedBack
+    state: isChargedBack
       ? 'CONTRACARGO'
       : stateOf(amount, refunded, refundPending),
     refundPercent: refunded > 0 ? Math.round((refunded / amount) * 100) : null,

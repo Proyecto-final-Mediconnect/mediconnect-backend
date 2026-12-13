@@ -8,7 +8,10 @@ import { Prisma, type Payment } from '../../generated/prisma/client';
 import { paymentBreakdown } from '../commission/commission';
 import { AppointmentNotificationsService } from '../notifications/appointment-notifications.service';
 import { InAppNotificationsService } from '../notifications/in-app-notifications.service';
-import { ProfessionalDebtsService } from '../professional-debts/professional-debts.service';
+import {
+  DEBT_AUDIT_ACTIONS,
+  ProfessionalDebtsService,
+} from '../professional-debts/professional-debts.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CancellationRefundService } from './cancellation-refund.service';
 import { verifyWebhookSignature } from './mercadopago-signature';
@@ -63,6 +66,13 @@ export type WebhookOutcome =
 /** Estado de MercadoPago de un pago devuelto entero (ENG-65). */
 const REFUNDED_STATUS = 'refunded';
 const CHARGED_BACK_STATUS = 'charged_back';
+
+/** `refunds.reason` del reembolso de un pago duplicado (ENG-144). */
+const DUPLICATE_REFUND_PREFIX = 'PAGO_DUPLICADO:';
+
+/** `refunds.last_error` de un reembolso que cerró un contracargo (ENG-260). */
+export const CHARGEBACK_REFUND_NOTE =
+  'Contracargo: el banco ya le devolvió el pago al paciente. No devolverlo a mano.';
 
 /** Estados de MercadoPago que significan "este intento no cobró". */
 const REJECTED_STATUSES = ['rejected', 'cancelled'];
@@ -313,18 +323,22 @@ export class PaymentWebhookService {
     mpPayment: MercadoPagoPayment,
     now: Date,
   ): Promise<WebhookOutcome> {
-    const { count } = await this.prisma.payment.updateMany({
-      where: {
-        id: payment.id,
-        status: { in: ['APROBADO', 'REEMBOLSADO'] },
-        mercadopago_payment_id: mpPayment.id,
-      },
-      data: { status: 'CONTRACARGO', charged_back_at: now },
+    const closed = await this.prisma.$transaction(async (tx) => {
+      const { count } = await tx.payment.updateMany({
+        where: {
+          id: payment.id,
+          status: { in: ['APROBADO', 'REEMBOLSADO'] },
+          mercadopago_payment_id: mpPayment.id,
+        },
+        data: { status: 'CONTRACARGO', charged_back_at: now },
+      });
+      if (count === 0) return null;
+      return this.closeOpenRefunds(tx, payment.id, now);
     });
-    if (count === 0) return 'ya-procesado';
+    if (!closed) return 'ya-procesado';
 
     this.logger.warn(
-      `Contracargo sobre el pago ${mpPayment.id} (turno ${payment.appointment_id}).`,
+      `Contracargo sobre el pago ${mpPayment.id} (turno ${payment.appointment_id}); reembolsos abiertos cerrados: ${closed.count}.`,
     );
     Sentry.captureMessage('Contracargo de MercadoPago', {
       level: 'warning',
@@ -332,9 +346,15 @@ export class PaymentWebhookService {
       extra: {
         mpPaymentId: mpPayment.id,
         appointmentId: payment.appointment_id,
+        openRefunds: closed.count,
+        refundInMercadoPago: closed.inMercadoPago,
       },
     });
-    await this.inApp.notifyAdminsChargeback(payment.id, now);
+    await this.inApp.notifyAdminsChargeback(payment.id, now, {
+      openRefunds: closed.count,
+      openRefundsAmount: closed.amount.toNumber(),
+      refundInMercadoPago: closed.inMercadoPago,
+    });
     await this.inApp.notifyProfessional(
       payment.appointment_id,
       'CONTRACARGO',
@@ -342,9 +362,106 @@ export class PaymentWebhookService {
       {
         amount: payment.amount.toString(),
         currency: payment.currency,
+        // En CENTRALIZADO MercadoPago no le retiene nada al profesional.
+        model: payment.model,
       },
     );
     return 'contracargo';
+  }
+
+  /**
+   * Con el contracargo el banco ya le devolvió la plata al paciente: los
+   * reembolsos que seguían abiertos (PENDIENTE, o RECHAZADO para devolver a
+   * mano) no se reintentan ni se devuelven, y la deuda que generaron al
+   * profesional se cancela, porque MercadoPago ya le retuvo el monto. En la
+   * misma transacción que el cambio de estado del pago.
+   *
+   * El reembolso de un pago duplicado (ENG-144) es de otro pago de
+   * MercadoPago: ese sigue abierto.
+   */
+  private async closeOpenRefunds(
+    tx: Prisma.TransactionClient,
+    paymentId: string,
+    now: Date,
+  ): Promise<{
+    count: number;
+    amount: Prisma.Decimal;
+    inMercadoPago: boolean;
+  }> {
+    const open = await tx.refund.findMany({
+      where: {
+        payment_id: paymentId,
+        status: { in: ['PENDIENTE', 'RECHAZADO'] },
+        OR: [
+          { reason: null },
+          { NOT: { reason: { startsWith: DUPLICATE_REFUND_PREFIX } } },
+        ],
+      },
+      select: {
+        id: true,
+        amount: true,
+        status: true,
+        mercadopago_refund_id: true,
+      },
+    });
+    const amount = open.reduce(
+      (sum, r) => sum.plus(r.amount),
+      new Prisma.Decimal(0),
+    );
+    if (open.length === 0) {
+      return { count: 0, amount, inMercadoPago: false };
+    }
+
+    const ids = open.map((r) => r.id);
+    // `reason` no se toca: es la clave con la que se buscan algunas filas.
+    await tx.refund.updateMany({
+      where: { id: { in: ids }, status: 'PENDIENTE' },
+      data: {
+        status: 'RECHAZADO',
+        processed_at: now,
+        last_error: CHARGEBACK_REFUND_NOTE,
+      },
+    });
+    await tx.refund.updateMany({
+      where: { id: { in: ids }, status: 'RECHAZADO' },
+      data: { last_error: CHARGEBACK_REFUND_NOTE },
+    });
+
+    const debts = await tx.professionalDebt.findMany({
+      where: { refund_id: { in: ids }, status: 'ABIERTA' },
+      select: { id: true, refund_id: true, amount: true, balance: true },
+    });
+    for (const debt of debts) {
+      const { count } = await tx.professionalDebt.updateMany({
+        where: { id: debt.id, status: 'ABIERTA' },
+        data: { balance: 0, status: 'SALDADA', settled_at: now },
+      });
+      if (count === 0) continue;
+      await tx.auditLog.create({
+        data: {
+          actor_id: null,
+          action: DEBT_AUDIT_ACTIONS.cancelledByChargeback,
+          resource_type: 'professional_debts',
+          resource_id: debt.id,
+          metadata: {
+            refundId: debt.refund_id,
+            paymentId,
+            balance: debt.balance.toString(),
+            // Lo que ya se le había descontado: hay que devolvérselo a mano.
+            recovered: debt.amount.minus(debt.balance).toString(),
+          },
+        },
+      });
+    }
+
+    return {
+      count: open.length,
+      amount,
+      // Uno ya pedido en MercadoPago lo puede acreditar igual: que lo revisen.
+      inMercadoPago: open.some(
+        (r) => r.status === 'PENDIENTE' && r.mercadopago_refund_id !== null,
+      ),
+    };
   }
 
   private async approve(
@@ -525,6 +642,8 @@ export class PaymentWebhookService {
           payment_id: payment.id,
           reason: `PAGO_SOBRE_TURNO_INACTIVO:${mpPayment.id}`,
           status: { not: 'PROCESADO' },
+          // ENG-260: después de un contracargo no se pide nada más.
+          payment: { status: { not: 'CONTRACARGO' } },
         },
         select: { id: true },
       });

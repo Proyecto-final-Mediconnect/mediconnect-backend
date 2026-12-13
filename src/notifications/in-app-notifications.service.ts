@@ -175,6 +175,12 @@ export class InAppNotificationsService {
   async notifyAdminsChargeback(
     paymentId: string,
     now: Date = new Date(),
+    /** Los reembolsos abiertos que cerró el contracargo. */
+    closed: {
+      openRefunds: number;
+      openRefundsAmount: number;
+      refundInMercadoPago: boolean;
+    } = { openRefunds: 0, openRefundsAmount: 0, refundInMercadoPago: false },
   ): Promise<void> {
     try {
       const payment = await this.prisma.payment.findUnique({
@@ -213,6 +219,7 @@ export class InAppNotificationsService {
         amount: payment.amount.toNumber(),
         currency: payment.currency,
         model: payment.model,
+        ...closed,
       };
       // Sin `appointment_id`: cada administrador necesita su propio aviso (el
       // índice único es por turno, tipo y canal).

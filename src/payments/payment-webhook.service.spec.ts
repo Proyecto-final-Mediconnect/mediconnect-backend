@@ -11,6 +11,7 @@ import {
   breakdownOf,
   IncomingWebhook,
   PaymentWebhookService,
+  CHARGEBACK_REFUND_NOTE,
 } from './payment-webhook.service';
 
 jest.mock('@sentry/nestjs', () => ({ captureMessage: jest.fn() }));
@@ -126,7 +127,14 @@ describe('PaymentWebhookService', () => {
       updateMany: jest.Mock;
       update: jest.Mock;
     };
-    refund: { create: jest.Mock; findFirst: jest.Mock };
+    refund: {
+      create: jest.Mock;
+      findFirst: jest.Mock;
+      findMany: jest.Mock;
+      updateMany: jest.Mock;
+    };
+    professionalDebt: { findMany: jest.Mock; updateMany: jest.Mock };
+    auditLog: { create: jest.Mock };
     appointment: { updateMany: jest.Mock; findUniqueOrThrow: jest.Mock };
     paymentWebhookEvent: { create: jest.Mock; update: jest.Mock };
     $transaction: jest.Mock;
@@ -153,7 +161,14 @@ describe('PaymentWebhookService', () => {
       refund: {
         create: jest.fn().mockResolvedValue({ id: 'ref-1' }),
         findFirst: jest.fn().mockResolvedValue(null),
+        findMany: jest.fn().mockResolvedValue([]),
+        updateMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
+      professionalDebt: {
+        findMany: jest.fn().mockResolvedValue([]),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      },
+      auditLog: { create: jest.fn().mockResolvedValue({}) },
       appointment: {
         updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findUniqueOrThrow: jest
@@ -603,6 +618,34 @@ describe('PaymentWebhookService', () => {
   });
 
   describe('contracargos (ENG-260)', () => {
+    beforeEach(() => {
+      prisma.payment.findUnique.mockResolvedValue({
+        ...PAYMENT_ROW,
+        status: 'APROBADO',
+        model: 'SPLIT',
+      });
+    });
+
+    it('test_should_tell_professional_model_given_centralized_chargeback', async () => {
+      mercadopago.getPayment.mockResolvedValue(
+        mpPayment({ status: 'charged_back' }),
+      );
+      prisma.payment.findUnique.mockResolvedValue({
+        ...PAYMENT_ROW,
+        status: 'APROBADO',
+        model: 'CENTRALIZADO',
+      });
+
+      await service.handle(signed(), SECRET, NOW);
+
+      expect(inApp.notifyProfessional).toHaveBeenCalledWith(
+        APPOINTMENT_ID,
+        'CONTRACARGO',
+        NOW,
+        expect.objectContaining({ model: 'CENTRALIZADO' }),
+      );
+    });
+
     it('test_should_mark_payment_charged_back_given_mercadopago_chargeback_notification', async () => {
       mercadopago.getPayment.mockResolvedValue(
         mpPayment({ status: 'charged_back' }),
@@ -630,13 +673,85 @@ describe('PaymentWebhookService', () => {
 
       await service.handle(signed(), SECRET, NOW);
 
-      expect(inApp.notifyAdminsChargeback).toHaveBeenCalledWith('pay-1', NOW);
+      expect(inApp.notifyAdminsChargeback).toHaveBeenCalledWith('pay-1', NOW, {
+        openRefunds: 0,
+        openRefundsAmount: 0,
+        refundInMercadoPago: false,
+      });
       expect(inApp.notifyProfessional).toHaveBeenCalledWith(
         APPOINTMENT_ID,
         'CONTRACARGO',
         NOW,
-        { amount: '15000', currency: 'ARS' },
+        { amount: '15000', currency: 'ARS', model: 'SPLIT' },
       );
+    });
+
+    it('test_should_close_open_refunds_and_cancel_debt_given_chargeback', async () => {
+      // El caso de ENG-261: un reembolso con split que quedó RECHAZADO (con
+      // deuda) y otro todavía PENDIENTE en MercadoPago.
+      mercadopago.getPayment.mockResolvedValue(
+        mpPayment({ status: 'charged_back' }),
+      );
+      prisma.refund.findMany.mockResolvedValue([
+        {
+          id: 'ref-rechazado',
+          amount: new Prisma.Decimal('9000'),
+          status: 'RECHAZADO',
+          mercadopago_refund_id: null,
+        },
+        {
+          id: 'ref-pendiente',
+          amount: new Prisma.Decimal('6000'),
+          status: 'PENDIENTE',
+          mercadopago_refund_id: 'mp-ref-1',
+        },
+      ]);
+      prisma.professionalDebt.findMany.mockResolvedValue([
+        {
+          id: 'deuda-1',
+          refund_id: 'ref-rechazado',
+          amount: new Prisma.Decimal('8100'),
+          balance: new Prisma.Decimal('8100'),
+        },
+      ]);
+
+      await service.handle(signed(), SECRET, NOW);
+
+      // Excluye los reembolsos de un pago duplicado: son de otro pago.
+      expect(prisma.refund.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({
+            payment_id: 'pay-1',
+            status: { in: ['PENDIENTE', 'RECHAZADO'] },
+          }),
+        }),
+      );
+      expect(prisma.refund.updateMany).toHaveBeenCalledWith({
+        where: {
+          id: { in: ['ref-rechazado', 'ref-pendiente'] },
+          status: 'PENDIENTE',
+        },
+        data: {
+          status: 'RECHAZADO',
+          processed_at: NOW,
+          last_error: CHARGEBACK_REFUND_NOTE,
+        },
+      });
+      expect(prisma.professionalDebt.updateMany).toHaveBeenCalledWith({
+        where: { id: 'deuda-1', status: 'ABIERTA' },
+        data: { balance: 0, status: 'SALDADA', settled_at: NOW },
+      });
+      expect(prisma.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: 'PROFESSIONAL_DEBT_CANCELLED_CHARGEBACK',
+          resource_id: 'deuda-1',
+        }),
+      });
+      expect(inApp.notifyAdminsChargeback).toHaveBeenCalledWith('pay-1', NOW, {
+        openRefunds: 2,
+        openRefundsAmount: 15000,
+        refundInMercadoPago: true,
+      });
     });
 
     it('test_should_not_duplicate_given_same_chargeback_notification_twice', async () => {
@@ -648,6 +763,7 @@ describe('PaymentWebhookService', () => {
       await expect(service.handle(signed(), SECRET, NOW)).resolves.toBe(
         'ya-procesado',
       );
+      expect(prisma.refund.findMany).not.toHaveBeenCalled();
       expect(inApp.notifyAdminsChargeback).not.toHaveBeenCalled();
       expect(inApp.notifyProfessional).not.toHaveBeenCalled();
     });
