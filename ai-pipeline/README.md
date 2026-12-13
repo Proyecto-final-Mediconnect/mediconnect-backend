@@ -65,3 +65,24 @@ Variables del repo (opcionales):
 El resumen pide `fallbacks: "default"` (beta `server-side-fallback-2026-07-01`):
 si el modelo declina por sus filtros de seguridad, la API reintenta en otro
 modelo en la misma llamada. Si declina también, queda `RESUMEN_RECHAZADO`.
+
+## Borradores de HC a partir de un estudio en PDF
+
+`run-summaries.ts` procesa también la cola de `study_ai_drafts` (ver el README
+del backend):
+
+```
+PDF (bucket patient-documents) → texto con pdf.js (sin OCR) → ¿es del paciente?
+  → recorte de encabezado y pie → seudonimización (+ STUDY_PATTERNS)
+  → [el profesional confirma el texto tapado]
+  → Claude (salida estructurada) → reidentificación → marcas de verificación
+```
+
+| Variable | Por defecto | |
+|---|---|---|
+| `AI_STUDY_MODEL` | `claude-haiku-5-5` | Modelo de la extracción. |
+
+`npm run eval:study-pdf` arma PDF FICTICIOS (`src/ai/study/study-fixtures.ts`),
+les saca el texto y los seudonimiza con el modelo de entidades real; falla si
+queda un identificador a la vista o se tapa un dato clínico. Lo corre el
+workflow `ai-pseudonymization.yml`. Con `NER=off` no baja el modelo.
