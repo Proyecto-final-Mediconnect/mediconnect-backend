@@ -26,6 +26,7 @@ const DRAFT = {
   findings: 'Refiere cefalea.',
   diagnosis: 'Cefalea tensional.',
   plan: 'Paracetamol 500 mg. Control con [PROFESIONAL].',
+  corrections: [{ heard: 'para seta mol', meant: 'paracetamol' }],
 };
 
 const STORED: Transcript = {
@@ -175,6 +176,7 @@ describe('SummaryPipeline', () => {
       findings: 'Refiere cefalea.',
       diagnosis: 'Cefalea tensional.',
       plan: 'Paracetamol 500 mg. Control con Martín Gómez.',
+      corrections: [{ heard: 'para seta mol', meant: 'paracetamol' }],
     });
     expect(t.audits).toEqual([
       'AI_TRANSCRIPTION_CALL',
