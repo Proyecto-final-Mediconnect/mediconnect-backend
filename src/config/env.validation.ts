@@ -116,14 +116,11 @@ class EnvironmentVariables {
   @IsUrl({ require_tld: false, require_protocol: true })
   DAILY_API_URL?: string;
 
-  // Grabación de audio de la videoconsulta (ENG-56). `cloud-audio-only` la
-  // prende; cualquier otra cosa —incluida la ausencia— la deja apagada. El
-  // default apagado no es cautela genérica: grabar una consulta necesita
-  // consentimiento y base legal (Ley 25.326) y un plan pago de Daily. Ver
-  // consultation.config.ts.
+  // Grabación del audio de la consulta (ENG-125, ADR-020). Solo `true` la
+  // prende, y además necesita DATA_ENCRYPTION_KEYS.
   @IsOptional()
-  @IsIn(['off', 'cloud-audio-only'])
-  VIDEO_RECORDING_MODE?: string;
+  @IsIn(['true', 'false'])
+  CONSULTATION_RECORDING_ENABLED?: string;
 
   // MercadoPago (ENG-61/ENG-64, ADR-013). Opcional por el mismo motivo que
   // DAILY_API_KEY: CI y local tienen que bootear sin credenciales de terceros, y

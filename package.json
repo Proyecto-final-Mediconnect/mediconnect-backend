@@ -25,6 +25,7 @@
     "verify:integrity": "node --env-file-if-exists=.env --import tsx scripts/verify-integrity.ts",
     "keys:generate": "node --import tsx scripts/generate-data-key.ts",
     "keys:rotate": "node --env-file-if-exists=.env --import tsx scripts/rotate-data-keys.ts",
+    "keys:encrypt-existing": "node --env-file-if-exists=.env --import tsx scripts/encrypt-existing-clinical-data.ts",
     "postinstall": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "node --env-file-if-exists=.env --import tsx prisma/seed.ts",

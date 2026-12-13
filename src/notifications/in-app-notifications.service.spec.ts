@@ -650,4 +650,31 @@ describe('InAppNotificationsService', () => {
       ).rejects.toBeInstanceOf(NotFoundException);
     });
   });
+
+  describe('markAllRead (ENG-264)', () => {
+    it('test_should_mark_all_notifications_read_given_user', async () => {
+      prisma.notification.updateMany.mockResolvedValue({ count: 3 });
+
+      await expect(service.markAllRead(USER_ID, NOW)).resolves.toEqual({
+        marked: 3,
+      });
+      expect(prisma.notification.updateMany).toHaveBeenCalledWith({
+        where: { user_id: USER_ID, channel: 'IN_APP', read_at: null },
+        data: { read_at: NOW },
+      });
+    });
+
+    it('test_should_not_mark_other_users_notifications_given_read_all', async () => {
+      prisma.notification.updateMany.mockResolvedValue({ count: 0 });
+
+      await service.markAllRead(USER_ID, NOW);
+
+      const [{ where }] = prisma.notification.updateMany.mock.calls.at(-1) as [
+        { where: Record<string, unknown> },
+      ];
+      // Siempre acotado al usuario y sin tocar los ya leídos.
+      expect(where.user_id).toBe(USER_ID);
+      expect(where.read_at).toBeNull();
+    });
+  });
 });

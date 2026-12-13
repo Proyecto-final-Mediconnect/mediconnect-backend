@@ -329,6 +329,8 @@ export type Database = {
           created_at: string;
           id: string;
           object_path: string;
+          recording_id: string;
+          segment_started_at: string | null;
           sequence: number;
           size_bytes: number;
           track: Database['public']['Enums']['audio_track'];
@@ -339,6 +341,8 @@ export type Database = {
           created_at?: string;
           id?: string;
           object_path: string;
+          recording_id?: string;
+          segment_started_at?: string | null;
           sequence: number;
           size_bytes: number;
           track: Database['public']['Enums']['audio_track'];
@@ -348,6 +352,8 @@ export type Database = {
           created_at?: string;
           id?: string;
           object_path?: string;
+          recording_id?: string;
+          segment_started_at?: string | null;
           sequence?: number;
           size_bytes?: number;
           track?: Database['public']['Enums']['audio_track'];

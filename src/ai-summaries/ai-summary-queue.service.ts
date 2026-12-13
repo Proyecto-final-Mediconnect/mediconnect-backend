@@ -2,6 +2,10 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
+import {
+  CONSENT_DECLINED_ACTION,
+  CONSENT_GRANTED_ACTION,
+} from '../video/recording-consent';
 import { AiPipelineDispatcher } from './ai-pipeline.dispatcher';
 import {
   AUDIO_BUCKET,
@@ -72,6 +76,15 @@ export class AiSummaryQueueService {
        WHERE c.ended_at IS NOT NULL
          AND c.ended_at <= ${endedBefore}
          AND EXISTS (SELECT 1 FROM consultation_audio_chunks a WHERE a.consultation_id = c.id)
+         -- La última decisión del paciente tiene que ser que sí (ENG-125). Si
+         -- revocó, no se transcribe aunque haya quedado audio. La versión no se
+         -- mira: el audio se subió con el texto vigente (lo exige el upload).
+         AND (SELECT l.action
+                FROM audit_logs l
+               WHERE l.resource_id = c.appointment_id
+                 AND l.action IN (${CONSENT_GRANTED_ACTION}, ${CONSENT_DECLINED_ACTION})
+               ORDER BY l.created_at DESC, l.id DESC
+               LIMIT 1) = ${CONSENT_GRANTED_ACTION}
          AND NOT EXISTS (SELECT 1 FROM consultation_summaries s WHERE s.consultation_id = c.id)
       ON CONFLICT (consultation_id) DO NOTHING
     `);
