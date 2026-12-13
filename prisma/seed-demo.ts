@@ -67,7 +67,7 @@
 
 import { createHash, randomUUID } from 'node:crypto';
 import { createClient } from '@supabase/supabase-js';
-import { PrismaClient } from '../generated/prisma/client';
+import { Prisma, PrismaClient } from '../generated/prisma/client';
 import { appendEntry, GENESIS_HASH } from '../src/common/hash-chain/hash-chain';
 
 const prisma = new PrismaClient();
@@ -984,27 +984,40 @@ async function main(): Promise<void> {
     });
   }
 
-  // Un resumen de IA pendiente de validar y otro ya validado: son los dos
-  // estados que la pantalla de cierre de la videoconsulta sabe mostrar.
-  // `transcription_text` va corto a propósito — una transcripción real de 27
-  // minutos son miles de líneas y no aporta nada tenerlas acá.
+  // Un resumen de IA pendiente de revisar y otro ya validado (ENG-214): son
+  // los dos estados que la pantalla de cierre de la videoconsulta sabe mostrar.
+  // Van en claro: el seed no tiene la clave, y el backend lee igual lo que no
+  // está cifrado. La transcripción va corta a propósito.
+  const transcripcion = (
+    lineas: [number, 'PROFESIONAL' | 'PACIENTE', string][],
+  ) => ({
+    version: 1,
+    segments: lineas.map(([startSec, speaker, text]) => ({
+      speaker,
+      startSec,
+      text,
+    })),
+  });
+
   await prisma.consultationSummary.upsert({
     where: { consultation_id: consultaDe.get(T.pasado1.id)! },
     update: {},
     create: {
       id: idDemo('resumen:pasado1'),
       consultation_id: consultaDe.get(T.pasado1.id)!,
-      transcription_text:
-        '[00:00] Profesional: Buenos días Julián, ¿cómo viene la presión?\n' +
-        '[00:14] Paciente: Bien, la vengo tomando a la mañana. Ayer me dio catorce ocho.\n' +
-        '[00:31] Profesional: Bien. ¿Seguís con el enalapril de diez?\n' +
-        '[00:38] Paciente: Sí, uno por día.',
-      summary_content: {
-        motivo: 'Control de hipertensión arterial.',
-        evolucion:
-          'Registros domiciliarios en torno a 140/80. Buena adherencia al tratamiento.',
-        plan: 'Continuar enalapril 10 mg/día. Control en 30 días con registro de presión.',
-      },
+      transcript: transcripcion([
+        [0, 'PROFESIONAL', 'Buenos días Julián, ¿cómo viene la presión?'],
+        [
+          14,
+          'PACIENTE',
+          'Bien, la vengo tomando a la mañana. Ayer me dio catorce ocho.',
+        ],
+        [31, 'PROFESIONAL', 'Bien. ¿Seguís con el enalapril de diez?'],
+        [38, 'PACIENTE', 'Sí, uno por día.'],
+      ]),
+      // Validado: el borrador ya está en la HC, no se guarda otra copia.
+      summary_content: Prisma.DbNull,
+      pipeline_status: 'LISTO',
       status: 'VALIDADO',
       validated_by: ana,
       generated_at: enMinutos(T.pasado1.scheduled_at, 30),
@@ -1018,14 +1031,21 @@ async function main(): Promise<void> {
     create: {
       id: idDemo('resumen:pasado3'),
       consultation_id: consultaDe.get(T.pasado3.id)!,
-      transcription_text:
-        '[00:00] Profesional: Hola Marina. Contame qué te trae.\n' +
-        '[00:09] Paciente: Vengo con dolor de garganta hace tres días y algo de fiebre.',
+      transcript: transcripcion([
+        [0, 'PROFESIONAL', 'Hola Marina. Contame qué te trae.'],
+        [
+          9,
+          'PACIENTE',
+          'Vengo con dolor de garganta hace tres días y algo de fiebre.',
+        ],
+      ]),
       summary_content: {
-        motivo: 'Odinofagia y registros febriles de tres días de evolución.',
-        evolucion: 'Sin dificultad respiratoria. Buen estado general.',
+        reason: 'Odinofagia y registros febriles de tres días de evolución.',
+        findings: 'Sin dificultad respiratoria. Buen estado general.',
+        diagnosis: 'Faringitis aguda, probablemente viral.',
         plan: 'Tratamiento sintomático. Consultar si persiste la fiebre más de 48 horas.',
       },
+      pipeline_status: 'LISTO',
       status: 'PENDIENTE_VALIDACION',
       generated_at: enMinutos(T.pasado3.scheduled_at, 30),
     },
