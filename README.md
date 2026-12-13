@@ -321,6 +321,34 @@ misma DEK del paciente (en el chat, la del paciente de la conversación):
 5. Verificar en el log del deploy: `Cifrado del contenido clínico activo (clave
    maestra k1).`
 
+### Cifrar la HC que quedó en claro (ENG-263)
+
+Las entradas de HC anteriores a prender el cifrado quedaron en claro: el
+backend las sigue leyendo, pero no están protegidas en la base.
+`pnpm keys:encrypt-existing` las cifra en el lugar con la DEK de cada paciente
+(la crea si no existe).
+
+- **No cambia la HC:** es el mismo contenido guardado cifrado. El hash de la
+  cadena se calcula sobre el contenido en claro, así que no cambia.
+- **El trigger append-only** solo deja pasar este cambio: tiene que pedirlo la
+  sesión (`mediconnect.encrypt_existing`), solo de claro a cifrado y sin tocar
+  ninguna otra columna (migración `eng263_cifrar_hc_existente`).
+- **Es idempotente**, y antes de escribir cada entrada comprueba que el
+  cifrado se pueda abrir y dé el contenido original.
+- Deja en `audit_logs` una fila `CLINICAL_RECORD_ENCRYPTED_AT_REST` por
+  paciente, con cuántas entradas se cifraron.
+
+Procedimiento (en producción, con el OK del equipo):
+
+1. Backup de la base y `pnpm verify:integrity`: tiene que dar OK.
+2. Dry run (no escribe nada, ni claves de paciente): `pnpm keys:encrypt-existing`.
+3. Aplicar: `pnpm keys:encrypt-existing --apply`. Termina con "Quedan en claro: 0".
+4. `pnpm verify:integrity` otra vez y abrir la HC de un paciente demo en web y
+   en mobile.
+
+Necesita la misma `DATA_ENCRYPTION_KEYS` que el backend: si se pierde, lo
+cifrado no se recupera (ver el manual de restauración, ENG-242).
+
 ### Rotar la clave maestra
 
 1. `pnpm run keys:generate k2` y agregarla **al final** de la variable, en Render y
