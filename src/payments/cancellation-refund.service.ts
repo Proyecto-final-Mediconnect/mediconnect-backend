@@ -110,7 +110,7 @@ const REFUNDABLE_SELECT = {
 } as const;
 
 /** `reason` del reembolso de un segundo pago sobre un turno ya pagado. */
-const DUPLICATE_REASON_PREFIX = 'PAGO_DUPLICADO:';
+export const DUPLICATE_REASON_PREFIX = 'PAGO_DUPLICADO:';
 
 /** Violación de unicidad en Prisma. */
 const PRISMA_UNIQUE_VIOLATION = 'P2002';
@@ -285,11 +285,19 @@ export class CancellationRefundService {
     const reasonText = `${reason}:${mpPaymentId}`;
 
     try {
-      const select = { id: true, status: true, created_at: true } as const;
+      const select = {
+        id: true,
+        status: true,
+        created_at: true,
+        manual_returned_at: true,
+      } as const;
       const where = { payment_id: paymentId, reason: reasonText };
       let refund = await this.prisma.refund.findFirst({ where, select });
 
       if (refund?.status === 'PROCESADO') return refund.status;
+      // ENG-261: ya se le devolvió a mano. Volver a pedirlo en MercadoPago
+      // sería devolverle dos veces.
+      if (refund?.manual_returned_at) return refund.status;
 
       // Una fila que quedó `PENDIENTE` o `RECHAZADO` (MercadoPago falló, o el
       // proceso murió antes de pedirlo) se reintenta con la misma fila y la
@@ -798,7 +806,7 @@ export class CancellationRefundService {
 
   /**
    * Se deja de insistir: RECHAZADO con el motivo, visible para el paciente en su
-   * turno ("Hubo un problema con el reembolso. Escribinos…") y con aviso al
+   * turno ("Te devolvemos la plata por transferencia…") y con aviso al
    * equipo. Solo desde PENDIENTE: el primer intento y `retryPending` pueden
    * llegar los dos, y avisa solo el que lo cambió. Nunca tira.
    */

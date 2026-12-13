@@ -1013,6 +1013,23 @@ describe('CancellationRefundService', () => {
       expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
     });
 
+    it('test_should_not_retry_in_mp_given_refund_already_returned_manually', async () => {
+      // ENG-261: un RECHAZADO que el equipo ya devolvió a mano no se vuelve a
+      // pedir aunque el webhook se repita dentro de las 24 h de la clave.
+      prisma.refund.findFirst.mockResolvedValue({
+        id: 'ref-1',
+        status: 'RECHAZADO',
+        created_at: NOW,
+        manual_returned_at: NOW,
+      });
+
+      await expect(
+        service.refundUnappliedPayment(DUPLICATE, NOW),
+      ).resolves.toBe('RECHAZADO');
+
+      expect(mercadoPago.refundPayment).not.toHaveBeenCalled();
+    });
+
     it('una fila PENDIENTE se reintenta con la misma fila y la misma clave', async () => {
       prisma.refund.findFirst.mockResolvedValue({
         id: 'ref-viejo',
