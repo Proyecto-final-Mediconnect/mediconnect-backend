@@ -15,7 +15,11 @@
 //
 // Variables: DATABASE_URL, DATA_ENCRYPTION_KEYS, SUPABASE_URL,
 // SUPABASE_SERVICE_ROLE_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY. Opcionales:
-// AI_SUMMARY_MODEL, AI_STUDY_MODEL, HF_CACHE_DIR.
+// AI_SUMMARY_MODEL, AI_STUDY_MODEL, HF_CACHE_DIR y AI_STUDY_DRAFTS_ENABLED.
+//
+// Los estudios en PDF se procesan solo con `AI_STUDY_DRAFTS_ENABLED=true`
+// (variable del repo, la misma que la del backend): apagar la función corta
+// también lo que haya quedado en la cola, no solo los pedidos nuevos.
 //
 // Si faltan las claves de los proveedores, no toma ningún trabajo: quedan en la
 // cola hasta que estén. Ningún log lleva contenido de una consulta.
@@ -82,6 +86,9 @@ function summary(markdown: string): void {
   console.log(markdown);
 }
 
+/** Apagado por defecto, como en el backend (`StudyDraftsService.enabled`). */
+const STUDIES_ENABLED = process.env.AI_STUDY_DRAFTS_ENABLED === 'true';
+
 async function main(): Promise<number> {
   const missing = REQUIRED.filter((name) => !process.env[name]);
   if (missing.length > 0) {
@@ -100,12 +107,14 @@ async function main(): Promise<number> {
         next_attempt_at: { lte: new Date() },
       },
     });
-    const pendingStudies = await prisma.studyAiDraft.count({
-      where: {
-        status: { in: ['EXTRAYENDO', 'GENERANDO'] },
-        next_attempt_at: { lte: new Date() },
-      },
-    });
+    const pendingStudies = STUDIES_ENABLED
+      ? await prisma.studyAiDraft.count({
+          where: {
+            status: { in: ['EXTRAYENDO', 'GENERANDO'] },
+            next_attempt_at: { lte: new Date() },
+          },
+        })
+      : 0;
     if (pending + pendingStudies === 0) {
       summary('## ENG-214 · Pipeline de IA\n\nNada pendiente.');
       return 0;
@@ -180,7 +189,9 @@ async function main(): Promise<number> {
     const started = Date.now();
     while (Date.now() - started < MAX_RUN_MS) {
       const result = await pipeline.runOnce(BATCH);
-      const studyResult = await studies.runOnce(BATCH);
+      const studyResult: StudyRunResult = STUDIES_ENABLED
+        ? await studies.runOnce(BATCH)
+        : { claimed: 0, toConfirm: 0, ready: 0, retrying: 0, failed: 0 };
       if (result.claimed === 0 && studyResult.claimed === 0) break;
       for (const key of Object.keys(total) as (keyof PipelineRunResult)[]) {
         total[key] += result[key];

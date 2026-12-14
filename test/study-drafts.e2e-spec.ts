@@ -6,6 +6,7 @@ import request from 'supertest';
 import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
 import { PrismaService } from './../src/prisma/prisma.service';
+import { StudyConsentService } from './../src/study-drafts/study-consent.service';
 import { StudyDraftsService } from './../src/study-drafts/study-drafts.service';
 import { SupabaseService } from './../src/supabase/supabase.service';
 import { legalAcceptedPrismaMock } from './legal-accepted.mock';
@@ -40,6 +41,7 @@ describe('Borradores de HC desde un PDF (e2e)', () => {
   let privateKey: CryptoKey;
   let publicKey: CryptoKey;
   let drafts: Record<string, jest.Mock>;
+  let consent: Record<string, jest.Mock>;
 
   beforeAll(async () => {
     ({ publicKey, privateKey } = await generateKeyPair('ES256'));
@@ -51,12 +53,24 @@ describe('Borradores de HC desde un PDF (e2e)', () => {
       request: jest.fn().mockResolvedValue(view),
       listForPatient: jest
         .fn()
-        .mockResolvedValue({ enabled: true, drafts: [] }),
+        .mockResolvedValue({ enabled: true, patientConsent: true, drafts: [] }),
       get: jest.fn().mockResolvedValue(view),
       confirm: jest.fn().mockResolvedValue(view),
       sign: jest.fn().mockResolvedValue({ ...view, state: 'FIRMADO' }),
       discard: jest.fn().mockResolvedValue(view),
       retry: jest.fn().mockResolvedValue(view),
+    };
+    const consentView = {
+      available: true,
+      version: '2026-12-14',
+      text: ['Texto'],
+      status: 'PENDING',
+    };
+    consent = {
+      get: jest.fn().mockResolvedValue(consentView),
+      decide: jest
+        .fn()
+        .mockResolvedValue({ ...consentView, status: 'GRANTED' }),
     };
     const roles: Record<string, string> = {
       [PATIENT]: 'PACIENTE',
@@ -86,6 +100,8 @@ describe('Borradores de HC desde un PDF (e2e)', () => {
       })
       .overrideProvider(StudyDraftsService)
       .useValue(drafts)
+      .overrideProvider(StudyConsentService)
+      .useValue(consent)
       .compile();
 
     app = moduleFixture.createNestApplication();
@@ -155,7 +171,7 @@ describe('Borradores de HC desde un PDF (e2e)', () => {
     await request(server)
       .get(`/patients/${PATIENT}/ai-drafts`)
       .set('Authorization', auth)
-      .expect(200, { enabled: true, drafts: [] });
+      .expect(200, { enabled: true, patientConsent: true, drafts: [] });
     await request(server)
       .get(`/study-drafts/${DRAFT}`)
       .set('Authorization', auth)
@@ -216,5 +232,50 @@ describe('Borradores de HC desde un PDF (e2e)', () => {
       DRAFT,
       expect.objectContaining({ studyType: 'Hemograma' }),
     );
+  });
+
+  describe('consentimiento del paciente (ENG-269)', () => {
+    it('el paciente lo lee y lo decide; el id sale del JWT', async () => {
+      const auth = `Bearer ${await token(PATIENT)}`;
+      const server = app.getHttpServer();
+      await request(server)
+        .get('/me/ai-study-consent')
+        .set('Authorization', auth)
+        .expect(200);
+      expect(consent.get).toHaveBeenCalledWith(PATIENT);
+      await request(server)
+        .put('/me/ai-study-consent')
+        .set('Authorization', auth)
+        .send({ accepted: true, version: '2026-12-14' })
+        .expect(200);
+      expect(consent.decide).toHaveBeenCalledWith(PATIENT, {
+        accepted: true,
+        version: '2026-12-14',
+      });
+    });
+
+    it('valida el body', async () => {
+      const auth = `Bearer ${await token(PATIENT)}`;
+      await request(app.getHttpServer())
+        .put('/me/ai-study-consent')
+        .set('Authorization', auth)
+        .send({ accepted: 'si', version: '2026-12-14' })
+        .expect(400);
+      await request(app.getHttpServer())
+        .put('/me/ai-study-consent')
+        .set('Authorization', auth)
+        .send({ accepted: true, version: '2026-12-14', patientId: PATIENT })
+        .expect(400);
+      expect(consent.decide).not.toHaveBeenCalled();
+    });
+
+    it('un profesional no puede consentir por el paciente (403)', async () => {
+      await request(app.getHttpServer())
+        .put('/me/ai-study-consent')
+        .set('Authorization', `Bearer ${await token(PROFESSIONAL)}`)
+        .send({ accepted: true, version: '2026-12-14' })
+        .expect(403);
+      expect(consent.decide).not.toHaveBeenCalled();
+    });
   });
 });

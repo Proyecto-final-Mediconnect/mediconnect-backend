@@ -12,7 +12,8 @@ name: Resúmenes con IA
 # SUPABASE_SERVICE_ROLE_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY.
 # Variables (opcionales): AI_SUMMARY_MODEL,
 # AI_STUDY_MODEL (borradores desde un estudio en PDF; claude-haiku-5-5 por
-# defecto).
+# defecto) y AI_STUDY_DRAFTS_ENABLED (ENG-269: solo con `true` se procesan los
+# estudios; se prende junto con la del backend).
 #
 # También procesa la cola de borradores de HC a partir de estudios en PDF
 # (`study_ai_drafts`).
@@ -87,4 +88,6 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           AI_SUMMARY_MODEL: ${{ vars.AI_SUMMARY_MODEL }}
           AI_STUDY_MODEL: ${{ vars.AI_STUDY_MODEL }}
+          # ENG-269: sin `true` no se procesa ningún estudio en PDF.
+          AI_STUDY_DRAFTS_ENABLED: ${{ vars.AI_STUDY_DRAFTS_ENABLED }}
         run: npm run summaries

@@ -2,6 +2,8 @@ import { Module } from '@nestjs/common';
 import { AiSummariesModule } from '../ai-summaries/ai-summaries.module';
 import { AuthModule } from '../auth/auth.module';
 import { ClinicalRecordsModule } from '../clinical-records/clinical-records.module';
+import { StudyConsentController } from './study-consent.controller';
+import { StudyConsentService } from './study-consent.service';
 import { StudyDraftsController } from './study-drafts.controller';
 import { StudyDraftsService } from './study-drafts.service';
 
@@ -13,8 +15,8 @@ import { StudyDraftsService } from './study-drafts.service';
  */
 @Module({
   imports: [AuthModule, ClinicalRecordsModule, AiSummariesModule],
-  controllers: [StudyDraftsController],
-  providers: [StudyDraftsService],
+  controllers: [StudyDraftsController, StudyConsentController],
+  providers: [StudyDraftsService, StudyConsentService],
   exports: [StudyDraftsService],
 })
 export class StudyDraftsModule {}

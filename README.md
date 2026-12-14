@@ -389,9 +389,16 @@ con el modelo real en cada PR que la toca.
 
 ## Borrador de HC a partir de un estudio en PDF (IA)
 
-Apagado por defecto. Se prende con `AI_STUDY_DRAFTS_ENABLED=true` y necesita
+Apagado por defecto. Se prende con `AI_STUDY_DRAFTS_ENABLED=true` en el backend
+**y** en la variable del repo del mismo nombre (la lee el pipeline), y necesita
 `DATA_ENCRYPTION_KEYS` (el texto y el borrador se guardan cifrados). Corre en el
-mismo workflow que los resúmenes (`ai-summaries.yml`, `ai-pipeline/`).
+mismo workflow que los resúmenes (`ai-summaries.yml`, `ai-pipeline/`). Apagado,
+todos los endpoints del borrador responden 503 y el pipeline no toma estudios.
+
+Hace falta el **consentimiento del paciente** (ENG-269): lo da o lo retira en
+Privacidad (`GET`/`PUT /me/ai-study-consent`, queda en `audit_logs` con la versión
+del texto, como el de grabación). Sin él no se pide, no se confirma ni se procesa
+nada (`SIN_CONSENTIMIENTO`); retirarlo descarta los borradores sin firmar.
 
 ```
 profesional: "Armar borrador con IA"  →  EXTRAYENDO

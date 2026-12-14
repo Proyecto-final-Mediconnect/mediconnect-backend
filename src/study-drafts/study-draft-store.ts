@@ -37,6 +37,7 @@ import {
 } from '../common/crypto/data-encryption';
 import type { PrismaService } from '../prisma/prisma.service';
 import { isEncryptedObject, objectIdOf } from '../stored-files/object-path';
+import { readStudyConsent } from './study-consent';
 
 /** El bucket de los documentos del paciente (`PATIENT_DOCUMENTS_BUCKET`). */
 export const STUDY_DOCUMENTS_BUCKET = 'patient-documents';
@@ -146,6 +147,10 @@ export class PrismaStudyStore implements StudyStore {
       },
     });
     return count > 0;
+  }
+
+  async patientConsented(job: StudyJob): Promise<boolean> {
+    return (await readStudyConsent(this.prisma, job.patientId)) === 'GRANTED';
   }
 
   async loadDocument(job: StudyJob): Promise<StudyDocument> {

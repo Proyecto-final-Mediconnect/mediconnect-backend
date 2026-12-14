@@ -22,6 +22,11 @@ export const STUDY_ERROR_CODES = [
   'TEXTO_CAMBIO',
   /** El documento se retiró o el profesional perdió el permiso sobre la HC. */
   'SIN_ACCESO',
+  /**
+   * El paciente no consintió (o el texto del consentimiento cambió y todavía no
+   * lo volvió a aceptar): no se procesó nada (ENG-269).
+   */
+  'SIN_CONSENTIMIENTO',
   /** El proveedor falló. */
   'EXTRACCION_FALLO',
   /** El modelo se negó (`stop_reason: refusal`). */
@@ -47,9 +52,13 @@ export class StudyPipelineError extends Error {
   }
 }
 
-/** Los que el profesional puede volver a intentar: dependen del proveedor o de la base. */
+/**
+ * Los que el profesional puede volver a intentar: dependen del proveedor, de la
+ * base o de que el paciente vuelva a dar su consentimiento (`retry` lo exige).
+ */
 export const STUDY_RETRYABLE_BY_PROFESSIONAL: ReadonlySet<StudyErrorCode> =
   new Set<StudyErrorCode>([
+    'SIN_CONSENTIMIENTO',
     'EXTRACCION_FALLO',
     'EXTRACCION_RECHAZADA',
     'EXTRACCION_INVALIDA',

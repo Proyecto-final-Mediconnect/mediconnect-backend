@@ -45,6 +45,7 @@ function memoryStore(options: {
   pages: string[][];
   known?: KnownIdentities;
   allowed?: boolean;
+  consented?: boolean;
   pdfBytes?: Buffer;
   sha256?: string;
 }) {
@@ -59,6 +60,8 @@ function memoryStore(options: {
     failed: null as { code: StudyErrorCode; retryAt: Date | null } | null,
     audits: [] as { action: string; metadata: Record<string, unknown> }[],
     claimable: true,
+    /** Si el paciente consintió (ENG-269); se puede cambiar entre etapas. */
+    consented: options.consented ?? true,
   };
   const store: StudyStore = {
     claim: () => {
@@ -70,6 +73,7 @@ function memoryStore(options: {
       ]);
     },
     stillAllowed: () => Promise.resolve(options.allowed ?? true),
+    patientConsented: () => Promise.resolve(state.consented),
     loadDocument: () =>
       Promise.resolve({
         bytes: pdf,
@@ -260,6 +264,44 @@ describe('StudyPipeline', () => {
     await pipeline.runOnce(5);
     expect(state.failed).toEqual({ code: 'SIN_ACCESO', retryAt: null });
     expect(pdf.extract).not.toHaveBeenCalled();
+  });
+
+  it('test_should_not_read_pdf_given_patient_without_consent', async () => {
+    const pages = STUDY_CASES[0].pages;
+    const { store, state } = memoryStore({ pages, consented: false });
+    const pdf = { extract: jest.fn() };
+    const pipeline = new StudyPipeline(
+      store,
+      pdf,
+      new Pseudonymizer(recognizer([])),
+      fakeModel(() => VALID_ANSWER).extractor,
+      silent,
+    );
+    await pipeline.runOnce(5);
+    expect(state.failed).toEqual({ code: 'SIN_CONSENTIMIENTO', retryAt: null });
+    expect(pdf.extract).not.toHaveBeenCalled();
+  });
+
+  it('test_should_send_nothing_given_consent_withdrawn_after_extraction', async () => {
+    const pages = STUDY_CASES[0].pages;
+    const { store, state, confirm } = memoryStore({ pages });
+    const model = fakeModel(() => VALID_ANSWER);
+    const pipeline = new StudyPipeline(
+      store,
+      pagesOf(pages),
+      new Pseudonymizer(recognizer(STUDY_CASES[0].entities)),
+      model.extractor,
+      silent,
+    );
+    await pipeline.runOnce(5);
+    expect(state.pseudonymized).not.toBeNull();
+
+    state.consented = false;
+    confirm();
+    await pipeline.runOnce(5);
+    expect(state.failed).toEqual({ code: 'SIN_CONSENTIMIENTO', retryAt: null });
+    expect(model.received).toHaveLength(0);
+    expect(state.draft).toBeNull();
   });
 
   it('test_should_fail_given_file_does_not_match_stored_sha256', async () => {

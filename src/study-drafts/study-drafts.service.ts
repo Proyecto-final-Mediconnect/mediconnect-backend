@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -26,6 +27,7 @@ import { readablePatientWhere } from '../clinical-records/readable-patient';
 import { ClinicalDataCipher } from '../common/crypto/clinical-data-cipher';
 import { PrismaService } from '../prisma/prisma.service';
 import { studyFieldAt } from './study-draft-store';
+import { readStudyConsent } from './study-consent';
 import type { ConfirmStudyDraftDto } from './dto/confirm-study-draft.dto';
 import type { SignStudyDraftDto } from './dto/sign-study-draft.dto';
 
@@ -82,6 +84,13 @@ export interface StudyDraftView extends StudyDraftSummaryView {
 export interface StudyDraftList {
   /** Si se puede pedir un borrador nuevo en este entorno. */
   enabled: boolean;
+  /**
+   * Si el paciente consintió que sus estudios se procesen con IA (ENG-269).
+   * `false` también si el profesional no puede leer su HC o la función está
+   * apagada: no confirma nada de un paciente ajeno.
+   */
+  patientConsent: boolean;
+  /** Con la función apagada, vacía: no aparece nada. */
   drafts: StudyDraftSummaryView[];
 }
 
@@ -98,6 +107,8 @@ const DISABLED = 'Armar borradores con IA no está disponible en este momento.';
 const STALE = 'Este borrador cambió de estado. Actualizá la pantalla.';
 const WITHDRAWN =
   'El paciente retiró este documento: el borrador ya no se puede usar.';
+export const NO_CONSENT =
+  'El paciente no autorizó que sus estudios se procesen con IA. Si querés usarlo, pedile que lo active desde Privacidad, en su cuenta.';
 
 const DRAFT_SELECT = {
   id: true,
@@ -166,7 +177,10 @@ export class StudyDraftsService {
     );
   }
 
-  /** Pide un borrador para un PDF del paciente. Si ya hay uno vivo, es ese. */
+  /**
+   * Pide un borrador para un PDF del paciente. Si ya hay uno vivo, es ese.
+   * Sin el consentimiento del paciente (ENG-269), 403.
+   */
   async request(
     professionalId: string,
     documentId: string,
@@ -187,6 +201,7 @@ export class StudyDraftsService {
         'Solo se puede armar un borrador a partir de un estudio en PDF.',
       );
     }
+    await this.assertPatientConsent(doc.patient_id);
 
     const existing = await this.findActive(professionalId, documentId);
     if (existing) return this.toView(existing, null);
@@ -223,11 +238,26 @@ export class StudyDraftsService {
     return this.toView(await this.read(professionalId, id), null);
   }
 
-  /** Los borradores del profesional para un paciente, del más nuevo al más viejo. */
+  /**
+   * Los borradores del profesional para un paciente, del más nuevo al más
+   * viejo. Con la función apagada no devuelve ninguno.
+   */
   async listForPatient(
     professionalId: string,
     patientId: string,
   ): Promise<StudyDraftList> {
+    if (!this.enabled) {
+      return { enabled: false, patientConsent: false, drafts: [] };
+    }
+    const readable = await this.prisma.patient.count({
+      where: {
+        profile_id: patientId,
+        ...readablePatientWhere(professionalId),
+      },
+    });
+    const patientConsent =
+      readable > 0 &&
+      (await readStudyConsent(this.prisma, patientId)) === 'GRANTED';
     const rows = await this.prisma.studyAiDraft.findMany({
       where: {
         patient_id: patientId,
@@ -246,7 +276,8 @@ export class StudyDraftsService {
       take: 100,
     });
     return {
-      enabled: this.enabled,
+      enabled: true,
+      patientConsent,
       drafts: rows.map((row) => ({
         id: row.id,
         documentId: row.document_id,
@@ -264,6 +295,7 @@ export class StudyDraftsService {
    * registrar, no se devuelve (como la lectura de la HC).
    */
   async get(professionalId: string, draftId: string): Promise<StudyDraftView> {
+    this.assertEnabled();
     const row = await this.read(professionalId, draftId);
     if (row.status !== 'PARA_CONFIRMAR' && row.status !== 'LISTO') {
       return this.toView(row, null);
@@ -305,6 +337,8 @@ export class StudyDraftsService {
         'El texto cambió desde que lo viste. Actualizá la pantalla y revisalo de nuevo.',
       );
     }
+    // Es lo que manda el texto al proveedor: el consentimiento se mira de nuevo.
+    await this.assertPatientConsent(row.patient_id);
 
     const { count } = await this.prisma.studyAiDraft.updateMany({
       where: {
@@ -346,6 +380,7 @@ export class StudyDraftsService {
     dto: SignStudyDraftDto,
     now: Date = new Date(),
   ): Promise<StudyDraftView> {
+    this.assertEnabled();
     const row = await this.read(professionalId, draftId);
     if (row.document.withdrawn_at) throw new ConflictException(WITHDRAWN);
     if (row.status !== 'LISTO') throw new ConflictException(STALE);
@@ -431,6 +466,7 @@ export class StudyDraftsService {
     draftId: string,
     now: Date = new Date(),
   ): Promise<StudyDraftView> {
+    this.assertEnabled();
     const row = await this.read(professionalId, draftId);
     const { count } = await this.prisma.studyAiDraft.updateMany({
       where: {
@@ -470,6 +506,7 @@ export class StudyDraftsService {
         'Este borrador no se puede volver a generar. Cargá el estudio a mano.',
       );
     }
+    await this.assertPatientConsent(row.patient_id);
     // Si ya había confirmado el envío, se reintenta solo la segunda etapa.
     const status = row.confirmed_at ? 'GENERANDO' : 'EXTRAYENDO';
     const { count } = await this.prisma.studyAiDraft.updateMany({
@@ -532,8 +569,19 @@ export class StudyDraftsService {
     return { expired, cleaned };
   }
 
+  /**
+   * Con la función apagada no se puede llamar a nada: ni pedir, ni leer, ni
+   * firmar ni descartar (los borradores que quedaron los vence la purga).
+   */
   private assertEnabled(): void {
     if (!this.enabled) throw new ServiceUnavailableException(DISABLED);
+  }
+
+  /** ENG-269: sin el consentimiento vigente del paciente no se manda nada. */
+  private async assertPatientConsent(patientId: string): Promise<void> {
+    if ((await readStudyConsent(this.prisma, patientId)) !== 'GRANTED') {
+      throw new ForbiddenException(NO_CONSENT);
+    }
   }
 
   /** Del profesional que lo pidió, y mientras pueda leer la HC del paciente. */

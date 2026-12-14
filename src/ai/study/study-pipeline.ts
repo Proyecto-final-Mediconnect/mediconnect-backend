@@ -83,6 +83,8 @@ export interface StudyStore {
   claim(limit: number, now: Date): Promise<StudyJob[]>;
   /** Documento vigente y el profesional con permiso de lectura sobre la HC. */
   stillAllowed(job: StudyJob): Promise<boolean>;
+  /** El paciente consintió que sus estudios se procesen con IA (ENG-269). */
+  patientConsented(job: StudyJob): Promise<boolean>;
   loadDocument(job: StudyJob): Promise<StudyDocument>;
   knownIdentities(job: StudyJob): Promise<KnownIdentities>;
   /** Guarda el texto (cifrado) y deja el borrador PARA_CONFIRMAR. */
@@ -177,6 +179,11 @@ export class StudyPipeline {
       try {
         if (!(await this.store.stillAllowed(job))) {
           throw new StudyPipelineError('SIN_ACCESO', false);
+        }
+        // En cada etapa: si lo retiró entre que se pidió y se confirmó, no se
+        // manda nada.
+        if (!(await this.store.patientConsented(job))) {
+          throw new StudyPipelineError('SIN_CONSENTIMIENTO', false);
         }
         if (job.stage === 'EXTRAER') {
           await this.extractText(job, clock);

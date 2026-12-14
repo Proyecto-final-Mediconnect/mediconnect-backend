@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
   ConflictException,
+  ForbiddenException,
   NotFoundException,
   ServiceUnavailableException,
   UnprocessableEntityException,
@@ -22,6 +23,8 @@ import {
 import { ClinicalRecordsService } from '../src/clinical-records/clinical-records.service';
 import { isEncryptedJson } from '../src/common/crypto/data-encryption';
 import type { PrismaService } from '../src/prisma/prisma.service';
+import { STUDY_CONSENT_VERSION } from '../src/study-drafts/study-consent';
+import { StudyConsentService } from '../src/study-drafts/study-consent.service';
 import { PrismaStudyStore } from '../src/study-drafts/study-draft-store';
 import { StudyDraftsService } from '../src/study-drafts/study-drafts.service';
 import type { SupabaseService } from '../src/supabase/supabase.service';
@@ -51,6 +54,11 @@ describe('Borradores de HC desde un PDF (integration)', () => {
     dispatcher,
     config,
   );
+  const consent = new StudyConsentService(db, service);
+  const grant = (id: string) =>
+    consent.decide(id, { accepted: true, version: STUDY_CONSENT_VERSION });
+  const revoke = (id: string) =>
+    consent.decide(id, { accepted: false, version: STUDY_CONSENT_VERSION });
 
   const testCase = STUDY_CASES[0];
   const PDF = Buffer.from('%PDF-1.4 ficticio');
@@ -201,6 +209,7 @@ describe('Borradores de HC desde un PDF (integration)', () => {
         status: 'COMPLETADO',
       },
     });
+    await grant(patientId);
   });
 
   afterAll(async () => {
@@ -432,9 +441,29 @@ describe('Borradores de HC desde un PDF (integration)', () => {
       await expect(
         service.request(proA, await pdfDocument()),
       ).rejects.toBeInstanceOf(ServiceUnavailableException);
-      expect((await service.listForPatient(proA, patientId)).enabled).toBe(
-        false,
-      );
+      expect(await service.listForPatient(proA, patientId)).toEqual({
+        enabled: false,
+        patientConsent: false,
+        drafts: [],
+      });
+      // Con la función apagada no se puede llamar a nada.
+      const someDraft = (
+        await prisma.studyAiDraft.findFirstOrThrow({
+          where: { requested_by: proA },
+          select: { id: true },
+        })
+      ).id;
+      for (const call of [
+        () => service.get(proA, someDraft),
+        () => service.sign(proA, someDraft, SIGN),
+        () => service.discard(proA, someDraft),
+        () => service.retry(proA, someDraft),
+        () => service.confirm(proA, someDraft, { textSha256: 'f'.repeat(64) }),
+      ]) {
+        await expect(call()).rejects.toBeInstanceOf(
+          ServiceUnavailableException,
+        );
+      }
     } finally {
       flags.AI_STUDY_DRAFTS_ENABLED = 'true';
     }
@@ -465,5 +494,142 @@ describe('Borradores de HC desde un PDF (integration)', () => {
     expect(purged.status).toBe('DESCARTADO');
     expect(purged.draft_content).toBeNull();
     expect(purged.content_deleted_at).not.toBeNull();
+  });
+  describe('consentimiento del paciente (ENG-269)', () => {
+    /** Otro paciente, atendido por proA, que todavía no decidió nada. */
+    async function patientWithoutConsent() {
+      const id = await profile('PACIENTE');
+      await prisma.patient.create({
+        data: { profile_id: id, first_name: 'Ana', last_name: 'Ruiz' },
+      });
+      await prisma.appointment.create({
+        data: {
+          patient_id: id,
+          professional_id: proA,
+          scheduled_at: new Date('2026-12-03T15:00:00.000Z'),
+          duration_minutes: 30,
+          price: 10000,
+          status: 'COMPLETADO',
+        },
+      });
+      const doc = await prisma.patientDocument.create({
+        data: {
+          patient_id: id,
+          type: 'ESTUDIO',
+          title: 'Hemograma',
+          storage_path: `${id}/${randomUUID()}.pdf`,
+          sha256: createHash('sha256').update(PDF).digest('hex'),
+          mime_type: 'application/pdf',
+          size_bytes: PDF.length,
+        },
+      });
+      return { id, docId: doc.id };
+    }
+
+    it('test_should_reject_request_given_patient_without_consent', async () => {
+      const other = await patientWithoutConsent();
+      expect((await consent.get(other.id)).status).toBe('PENDING');
+      await expect(service.request(proA, other.docId)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+      expect(
+        await prisma.studyAiDraft.count({ where: { patient_id: other.id } }),
+      ).toBe(0);
+      expect(
+        (await service.listForPatient(proA, other.id)).patientConsent,
+      ).toBe(false);
+
+      // Si dice que no, tampoco.
+      await revoke(other.id);
+      expect((await consent.get(other.id)).status).toBe('DECLINED');
+      await expect(service.request(proA, other.docId)).rejects.toBeInstanceOf(
+        ForbiddenException,
+      );
+    });
+
+    it('test_should_allow_request_given_patient_consent', async () => {
+      const other = await patientWithoutConsent();
+      await grant(other.id);
+      expect((await consent.get(other.id)).status).toBe('GRANTED');
+      expect(
+        (await service.listForPatient(proA, other.id)).patientConsent,
+      ).toBe(true);
+      // Un profesional sin acceso a la HC no se entera del consentimiento.
+      expect(
+        (await service.listForPatient(proB, other.id)).patientConsent,
+      ).toBe(false);
+      const draft = await service.request(proA, other.docId);
+      expect(draft.state).toBe('EXTRAYENDO');
+    });
+
+    it('test_should_discard_drafts_and_send_nothing_given_consent_revoked', async () => {
+      // El paciente del PDF ficticio: tiene que pasar la extracción.
+      const docId = await pdfDocument();
+      const draft = await service.request(proA, docId);
+      await drain();
+      const toConfirm = await service.get(proA, draft.id);
+      expect(toConfirm.state).toBe('PARA_CONFIRMAR');
+
+      const before = sent.length;
+      await revoke(patientId);
+      try {
+        const row = await prisma.studyAiDraft.findUniqueOrThrow({
+          where: { id: draft.id },
+        });
+        expect(row.status).toBe('DESCARTADO');
+        expect(row.extracted_text).toBeNull();
+        expect(row.pseudonymized_text).toBeNull();
+        await expect(
+          service.confirm(proA, draft.id, {
+            textSha256: toConfirm.textSha256!,
+          }),
+        ).rejects.toBeInstanceOf(ConflictException);
+        await expect(
+          service.request(proA, await pdfDocument()),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        await drain();
+        expect(sent).toHaveLength(before);
+      } finally {
+        await grant(patientId);
+      }
+    });
+
+    it('test_should_stop_pipeline_given_consent_text_changed', async () => {
+      const other = await patientWithoutConsent();
+      await grant(other.id);
+      const draft = await service.request(proA, other.docId);
+      // Una decisión con una versión vieja del texto ya no vale.
+      await prisma.auditLog.create({
+        data: {
+          actor_id: other.id,
+          action: 'AI_STUDY_CONSENT_GRANTED',
+          resource_type: 'patients',
+          resource_id: other.id,
+          metadata: { version: '2000-01-01' },
+        },
+      });
+      await drain();
+      const row = await prisma.studyAiDraft.findUniqueOrThrow({
+        where: { id: draft.id },
+      });
+      expect(row.status).toBe('ERROR');
+      expect(row.last_error).toBe('SIN_CONSENTIMIENTO');
+      expect(row.extracted_text).toBeNull();
+    });
+
+    it('test_should_reject_stale_version_and_grant_with_flag_off', async () => {
+      const other = await patientWithoutConsent();
+      await expect(
+        consent.decide(other.id, { accepted: true, version: '2000-01-01' }),
+      ).rejects.toBeInstanceOf(ConflictException);
+      flags.AI_STUDY_DRAFTS_ENABLED = 'false';
+      try {
+        await expect(grant(other.id)).rejects.toBeInstanceOf(ConflictException);
+        // Retirarlo se puede siempre.
+        expect((await revoke(other.id)).status).toBe('DECLINED');
+      } finally {
+        flags.AI_STUDY_DRAFTS_ENABLED = 'true';
+      }
+    });
   });
 });

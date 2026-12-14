@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pseudonymization patterns (protocol numbers, requesting physician,
   third-party licenses) and `eval:study-pdf`, which fails CI if an identifier
   from the fictitious test PDFs leaks.
+- Patient consent for AI study drafts (ENG-269): `GET`/`PUT /me/ai-study-consent`
+  (patients only), stored in `audit_logs` with a versioned text like the
+  recording consent. Without it, requesting, confirming or retrying a draft
+  answers 403 and the pipeline sends nothing (`SIN_CONSENTIMIENTO`); revoking
+  it discards the patient's unsigned drafts. With `AI_STUDY_DRAFTS_ENABLED`
+  off, every draft endpoint answers 503, the list comes back empty and the
+  pipeline skips study jobs (new repo variable `AI_STUDY_DRAFTS_ENABLED`).
+  `LEGAL_VERSION` moves to `2026-12-14`.
 
 ### Fixed
 - Payments: an approved payment now confirms the appointment even when the
