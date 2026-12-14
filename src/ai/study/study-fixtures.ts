@@ -147,6 +147,7 @@ export const STUDY_CASES: StudyCase[] = [
         'Hemoglobina 14,8 g/dl - Leucocitos 6.900/mm3 - Plaquetas 248.000/mm3',
         'Glucemia 98 mg/dl - Creatinina 0,94 mg/dl - Urea 32 mg/dl',
         'Colesterol total 221 mg/dl - HDL 46 mg/dl - LDL 142 mg/dl',
+        'GOT (AST) 28 U/L - GPT (ALT) 46 U/L - TSH 2,31 uUI/mL',
         'Bioq. Laura Pereyra - MP 4.512',
       ],
     ],
@@ -155,10 +156,13 @@ export const STUDY_CASES: StudyCase[] = [
       'Hemoglobina 14,8 g/dl',
       'Glucemia 98 mg/dl',
       'Colesterol total 221 mg/dl',
+      'GOT (AST) 28 U/L',
+      'TSH 2,31 uUI/mL',
     ],
     entities: [
       { kind: 'ORGANIZACION', text: 'Laboratorio Hidalgo\nHemoglobina' },
       { kind: 'PERSONA', text: 'Laura Pereyra' },
+      { kind: 'ORGANIZACION', text: 'AST' },
     ],
   },
 ];

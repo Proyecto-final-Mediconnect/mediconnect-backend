@@ -91,7 +91,9 @@ export class PseudonymizationLeakError extends Error {
 
 /**
  * Palabras que el modelo a veces toma por un nombre y no lo son: los rótulos de
- * quién habla y los tratamientos.
+ * quién habla, los tratamientos y las siglas de análisis de laboratorio (en una
+ * prueba real tapó "AST" de "GOT (AST)" como organización). No van siglas que
+ * también son nombres ("ANA").
  */
 const NOT_A_NAME: ReadonlySet<string> = new Set(
   [
@@ -110,6 +112,30 @@ const NOT_A_NAME: ReadonlySet<string> = new Set(
     'señora',
     'sr',
     'sra',
+    // Siglas de laboratorio.
+    'ast',
+    'alt',
+    'got',
+    'gpt',
+    'ggt',
+    'fal',
+    'tsh',
+    'hdl',
+    'ldl',
+    'vldl',
+    'vsg',
+    'eritrosedimentacion',
+    'pcr',
+    'cpk',
+    'ldh',
+    'inr',
+    'kptt',
+    'hba1c',
+    'psa',
+    'rdw',
+    'vcm',
+    'hcm',
+    'chcm',
   ].map(foldText),
 );
 
