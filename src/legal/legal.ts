@@ -8,7 +8,7 @@
  *
  * Formato `AAAA-MM-DD`, la fecha de publicación de los textos.
  */
-export const LEGAL_VERSION = '2026-10-13';
+export const LEGAL_VERSION = '2026-12-13';
 
 /**
  * Lo que responde el backend cuando falta la aceptación, o llega una versión
