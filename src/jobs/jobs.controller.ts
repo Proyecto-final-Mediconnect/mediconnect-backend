@@ -16,6 +16,10 @@ import {
   type PurgeSummary,
   type QueueSweepSummary,
 } from '../ai-summaries/ai-summary-queue.service';
+import {
+  StudyDraftsService,
+  type StudyDraftPurgeSummary,
+} from '../study-drafts/study-drafts.service';
 import { AppointmentClosingService } from '../appointments/appointment-closing.service';
 import {
   ProfessionalCancellationService,
@@ -83,6 +87,7 @@ export class JobsController {
     private readonly push: PushService,
     private readonly reconciliation: PaymentReconciliationService,
     private readonly licenseRecheck: LicenseRecheckService,
+    private readonly studyDrafts: StudyDraftsService,
   ) {}
 
   /**
@@ -237,12 +242,18 @@ export class JobsController {
   /**
    * ENG-214 (ADR-020 §7): descarta los borradores que nadie revisó en 30 días,
    * borra las transcripciones 30 días después de validar o descartar el
-   * resumen, y el audio que quedó después de 72 h.
+   * resumen, y el audio que quedó después de 72 h. También los borradores de
+   * estudios en PDF que nadie terminó en 30 días (`studyDrafts`).
    */
   @Post('purge-ai-data')
   @HttpCode(HttpStatus.OK)
-  purgeAiData(): Promise<PurgeSummary | SkippedRun> {
-    return this.runner.run('purge-ai-data', () => this.aiSummaries.purge());
+  purgeAiData(): Promise<
+    (PurgeSummary & { studyDrafts: StudyDraftPurgeSummary }) | SkippedRun
+  > {
+    return this.runner.run('purge-ai-data', async () => ({
+      ...(await this.aiSummaries.purge()),
+      studyDrafts: await this.studyDrafts.purge(),
+    }));
   }
 
   /**

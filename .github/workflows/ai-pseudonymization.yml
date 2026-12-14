@@ -91,3 +91,9 @@ jobs:
 
       - name: Evaluar la seudonimización
         run: npm run eval:pseudonymization
+
+      # Borrador de HC desde un PDF: estudios FICTICIOS armados como PDF, con el
+      # extractor y el modelo de entidades reales. Falla si se escapa un
+      # identificador o si se tapa un dato clínico. No llama a ningún proveedor.
+      - name: Evaluar los estudios en PDF
+        run: npm run eval:study-pdf

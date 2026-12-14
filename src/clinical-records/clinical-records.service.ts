@@ -19,6 +19,10 @@ import {
 } from '../video/consultation.config';
 
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  READABLE_APPOINTMENT_STATUSES,
+  readablePatientWhere,
+} from './readable-patient';
 import { SupabaseService } from '../supabase/supabase.service';
 import {
   ClinicalDataCipher,
@@ -40,6 +44,7 @@ import {
 import {
   CLINICAL_ENTRY_RESOURCE_TYPE,
   toClinicalImpression,
+  type AiEntryOptions,
 } from './clinical-entry.fhir';
 import { CorrectClinicalEntryDto } from './dto/correct-clinical-entry.dto';
 import { CreateClinicalEntryDto } from './dto/create-clinical-entry.dto';
@@ -189,29 +194,7 @@ const ATTENDED_STATUSES = [
   'NO_ASISTIO',
 ] as const;
 
-/**
- * Estados de turno que habilitan a un profesional a **leer** la HC del paciente
- * (ENG-60).
- *
- * **Lista de habilitados y no de excluidos**, y la diferencia importa:
- * `appointment_status` tiene seis valores y un `!== 'CANCELADO'` le abre la HC a
- * todo estado que se agregue después. Así, un valor nuevo empieza cerrado.
- *
- * Espeja `clinical_record_entries_select_assigned_professional`: si cambia uno,
- * tiene que cambiar el otro.
- *
- * **Es más chico que `ATTENDED_STATUSES`, y es deliberado.** `NO_ASISTIO`
- * habilita a escribir —"el paciente no vino" es un asiento legítimo— pero no a
- * leer la historia COMPLETA, con las entradas de todos los demás profesionales:
- * eso es una decisión de privacidad, y un paciente que no se presentó no la
- * habilita. La asimetría no deja a nadie encerrado, porque `assertCanReadFor`
- * admite además a quien firmó alguna entrada de esa historia.
- */
-export const READABLE_APPOINTMENT_STATUSES = [
-  'RESERVADO_SIN_PAGAR',
-  'CONFIRMADO',
-  'COMPLETADO',
-] as const;
+export { READABLE_APPOINTMENT_STATUSES, readablePatientWhere };
 
 const ENTRY_SELECT = {
   id: true,
@@ -366,8 +349,11 @@ export class ClinicalRecordsService {
     patientId: string,
     dto: CreateClinicalEntryDto,
     now: Date = new Date(),
-    /** ENG-214: el asiento sale del resumen de IA que el profesional revisó. */
-    options: { aiAssisted?: boolean } = {},
+    /**
+     * ENG-214: el asiento sale del resumen de IA que el profesional revisó, o
+     * de un estudio en PDF del paciente (`sourceDocumentId`).
+     */
+    options: AiEntryOptions = {},
   ): Promise<ClinicalEntryView> {
     await this.assertCanWriteFor(professionalId, patientId);
 

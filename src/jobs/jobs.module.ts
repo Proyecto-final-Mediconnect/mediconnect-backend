@@ -5,6 +5,7 @@ import { AppointmentsModule } from '../appointments/appointments.module';
 import { MediPassModule } from '../medipass/medipass.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { PaymentsModule } from '../payments/payments.module';
+import { StudyDraftsModule } from '../study-drafts/study-drafts.module';
 import { JobRunnerService } from './job-runner.service';
 import { JobSecretGuard } from './job-secret.guard';
 import { JobsController } from './jobs.controller';
@@ -18,6 +19,7 @@ import { JobsController } from './jobs.controller';
     NotificationsModule,
     MediPassModule,
     PaymentsModule,
+    StudyDraftsModule,
   ],
   controllers: [JobsController],
   providers: [JobSecretGuard, JobRunnerService],

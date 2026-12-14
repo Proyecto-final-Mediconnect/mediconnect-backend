@@ -163,8 +163,15 @@ describe('patient_documents (integration, ENG-164)', () => {
   it('TRUNCATE falla con 42501', async () => {
     await createDocument();
 
+    // Sin CASCADE lo frena antes la FK de `study_ai_drafts` (0A000); con
+    // CASCADE llega al trigger, que es lo que se prueba.
     await expect(
       sqlState(prisma.$executeRawUnsafe('truncate public.patient_documents')),
+    ).resolves.toBe('0A000');
+    await expect(
+      sqlState(
+        prisma.$executeRawUnsafe('truncate public.patient_documents cascade'),
+      ),
     ).resolves.toBe('42501');
   });
 });

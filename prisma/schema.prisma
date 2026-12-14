@@ -169,6 +169,19 @@ enum summary_pipeline_status {
   ERROR
 }
 
+/// Borrador de HC a partir de un estudio en PDF (`study_ai_drafts`). El
+/// profesional confirma el envío entre PARA_CONFIRMAR y GENERANDO, y firma o
+/// descarta en LISTO.
+enum study_draft_status {
+  EXTRAYENDO
+  PARA_CONFIRMAR
+  GENERANDO
+  LISTO
+  ERROR
+  FIRMADO
+  DESCARTADO
+}
+
 /// De quién es la pista de audio (ADR-020 punto 2: una pista por participante).
 /// `PACIENTE_RESPALDO` (ENG-268): la voz del paciente grabada en el navegador del
 /// profesional, tal como llega por la llamada. Se usa si falta la del paciente.
@@ -295,6 +308,7 @@ model Patient {
   medipass_access_logs     MediPassAccessLog[]
   medipass_emergency_cards MediPassEmergencyCard[]
   data_key                 PatientDataKey?
+  study_ai_drafts          StudyAiDraft[]
 
   @@map("patients")
 }
@@ -334,6 +348,7 @@ model Professional {
   clinical_record_entries ClinicalRecordEntry[]
   conversations           Conversation[]
   validated_summaries     ConsultationSummary[]
+  study_ai_drafts         StudyAiDraft[]
   debts                   ProfessionalDebt[]
 
   @@index([status])
@@ -783,6 +798,7 @@ model ClinicalRecordEntry {
   corrects     ClinicalRecordEntry? @relation("EntryCorrections", fields: [corrects_entry_id], references: [id])
   corrected_by ClinicalRecordEntry? @relation("EntryCorrections")
   summary      ConsultationSummary?
+  study_draft  StudyAiDraft?
 
   @@unique([patient_id, sequence_number])
   @@index([patient_id, sequence_number])
@@ -1091,10 +1107,64 @@ model PatientDocument {
   uploaded_at        DateTime              @default(now()) @db.Timestamptz(6)
   withdrawn_at       DateTime?             @db.Timestamptz(6)
 
-  patient Patient @relation(fields: [patient_id], references: [profile_id], onDelete: Restrict, onUpdate: Restrict)
+  patient         Patient        @relation(fields: [patient_id], references: [profile_id], onDelete: Restrict, onUpdate: Restrict)
+  study_ai_drafts StudyAiDraft[]
 
   @@index([patient_id, uploaded_at(sort: Desc)])
   @@map("patient_documents")
+}
+
+/// Borrador de HC a partir de un estudio en PDF que subió el paciente, con IA.
+///
+/// Es a la vez la cola del pipeline (GitHub Actions, como los resúmenes de
+/// consulta: `attempts`, `next_attempt_at`, `locked_until`) y el borrador que
+/// revisa el profesional. La IA nunca escribe la HC: al firmar se crea la
+/// entrada (`incorporated_entry_id`) y se borra todo el contenido de acá.
+///
+/// Lo ve solo el profesional que lo pidió (`requested_by`), mientras tenga
+/// permiso de lectura sobre la HC del paciente. RLS activa sin políticas: se
+/// lee solo por el backend.
+///
+/// Un solo borrador vivo por documento y profesional: índice único parcial
+/// `study_ai_drafts_one_active_per_document` (fuera de Prisma, ver la migración).
+model StudyAiDraft {
+  id                    String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  document_id           String             @db.Uuid
+  patient_id            String             @db.Uuid
+  requested_by          String             @db.Uuid
+  status                study_draft_status @default(EXTRAYENDO)
+  /// Texto de cada página, cifrado con la DEK del paciente. Para marcar los
+  /// valores que no figuran tal cual y para volver a seudonimizar.
+  extracted_text        Json?              @db.JsonB
+  /// Lo que vio el profesional y lo único que puede ir al proveedor. Cifrado.
+  pseudonymized_text    Json?              @db.JsonB
+  /// SHA-256 (hex) del texto seudonimizado: el profesional confirma este.
+  pseudonymized_sha256  String?            @db.Char(64)
+  /// Lo que propone la IA, con las marcas de verificación. Cifrado.
+  draft_content         Json?              @db.JsonB
+  attempts              Int                @default(0)
+  next_attempt_at       DateTime           @default(now()) @db.Timestamptz(6)
+  locked_until          DateTime?          @db.Timestamptz(6)
+  /// Código del último error (`StudyErrorCode`), nunca contenido.
+  last_error            String?            @db.VarChar(40)
+  confirmed_at          DateTime?          @db.Timestamptz(6)
+  generated_at          DateTime?          @db.Timestamptz(6)
+  signed_at             DateTime?          @db.Timestamptz(6)
+  discarded_at          DateTime?          @db.Timestamptz(6)
+  incorporated_entry_id String?            @unique @db.Uuid
+  content_deleted_at    DateTime?          @db.Timestamptz(6)
+  created_at            DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at            DateTime           @default(now()) @db.Timestamptz(6)
+
+  document           PatientDocument      @relation(fields: [document_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  patient            Patient              @relation(fields: [patient_id], references: [profile_id], onDelete: Restrict, onUpdate: Restrict)
+  requester          Professional         @relation(fields: [requested_by], references: [profile_id], onDelete: Restrict, onUpdate: Restrict)
+  incorporated_entry ClinicalRecordEntry? @relation(fields: [incorporated_entry_id], references: [id], onDelete: Restrict, onUpdate: Restrict)
+
+  @@index([status, next_attempt_at])
+  @@index([patient_id, requested_by])
+  @@index([document_id])
+  @@map("study_ai_drafts")
 }
 
 /// Bitácora inmutable de accesos a HC/MediPass y acciones sensibles.

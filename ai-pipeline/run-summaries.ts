@@ -9,9 +9,13 @@
 //
 // Corre fuera de Nest, como `verify-integrity.ts`: arma las piezas a mano.
 //
+// Procesa también la cola de borradores de HC a partir de estudios en PDF
+// (`study_ai_drafts`): sacar el texto, seudonimizar y, después de que el
+// profesional confirma, extraer el borrador con Claude (`StudyPipeline`).
+//
 // Variables: DATABASE_URL, DATA_ENCRYPTION_KEYS, SUPABASE_URL,
 // SUPABASE_SERVICE_ROLE_KEY, OPENAI_API_KEY, ANTHROPIC_API_KEY. Opcionales:
-// AI_SUMMARY_MODEL, HF_CACHE_DIR.
+// AI_SUMMARY_MODEL, AI_STUDY_MODEL, HF_CACHE_DIR.
 //
 // Si faltan las claves de los proveedores, no toma ningún trabajo: quedan en la
 // cola hasta que estén. Ningún log lleva contenido de una consulta.
@@ -32,6 +36,19 @@ import {
   SupabaseAudioStore,
 } from '../src/ai-summaries/audio-store';
 import { PrismaPipelineStore } from '../src/ai-summaries/pipeline-store';
+import {
+  StudyPipeline,
+  type StudyRunResult,
+} from '../src/ai/study/study-pipeline';
+import {
+  PrismaStudyStore,
+  serviceDocumentsBucket,
+} from '../src/study-drafts/study-draft-store';
+import {
+  ClaudeStudyExtractor,
+  DEFAULT_STUDY_MODEL,
+} from './claude-study-extractor';
+import { PdfJsTextExtractor } from './pdf-text';
 import { ClinicalDataCipher } from '../src/common/crypto/clinical-data-cipher';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { ClaudeSummarizer, DEFAULT_SUMMARY_MODEL } from './claude-summarizer';
@@ -83,7 +100,13 @@ async function main(): Promise<number> {
         next_attempt_at: { lte: new Date() },
       },
     });
-    if (pending === 0) {
+    const pendingStudies = await prisma.studyAiDraft.count({
+      where: {
+        status: { in: ['EXTRAYENDO', 'GENERANDO'] },
+        next_attempt_at: { lte: new Date() },
+      },
+    });
+    if (pending + pendingStudies === 0) {
       summary('## ENG-214 · Pipeline de IA\n\nNada pendiente.');
       return 0;
     }
@@ -121,6 +144,33 @@ async function main(): Promise<number> {
       summarizer,
     );
 
+    const studies = new StudyPipeline(
+      new PrismaStudyStore(
+        prisma,
+        cipher,
+        serviceDocumentsBucket(
+          process.env.SUPABASE_URL!,
+          process.env.SUPABASE_SERVICE_ROLE_KEY!,
+        ),
+      ),
+      new PdfJsTextExtractor(),
+      pseudonymizer,
+      new ClaudeStudyExtractor(
+        new Anthropic({
+          apiKey: process.env.ANTHROPIC_API_KEY,
+          ...PROVIDER_LIMITS,
+        }),
+        process.env.AI_STUDY_MODEL || DEFAULT_STUDY_MODEL,
+      ),
+    );
+    const studyTotal: StudyRunResult = {
+      claimed: 0,
+      toConfirm: 0,
+      ready: 0,
+      retrying: 0,
+      failed: 0,
+    };
+
     const total: PipelineRunResult = {
       claimed: 0,
       ready: 0,
@@ -130,9 +180,13 @@ async function main(): Promise<number> {
     const started = Date.now();
     while (Date.now() - started < MAX_RUN_MS) {
       const result = await pipeline.runOnce(BATCH);
-      if (result.claimed === 0) break;
+      const studyResult = await studies.runOnce(BATCH);
+      if (result.claimed === 0 && studyResult.claimed === 0) break;
       for (const key of Object.keys(total) as (keyof PipelineRunResult)[]) {
         total[key] += result[key];
+      }
+      for (const key of Object.keys(studyTotal) as (keyof StudyRunResult)[]) {
+        studyTotal[key] += studyResult[key];
       }
     }
 
@@ -148,6 +202,16 @@ async function main(): Promise<number> {
         `| En error (los ve el profesional) | ${total.failed} |`,
         `| Transcripción | ${transcriber.name} |`,
         `| Resumen | ${summarizer.name} |`,
+        '',
+        '### Estudios en PDF',
+        '',
+        '| | |',
+        '|---|---|',
+        `| Procesados | ${studyTotal.claimed} |`,
+        `| Texto para confirmar | ${studyTotal.toConfirm} |`,
+        `| Borradores listos | ${studyTotal.ready} |`,
+        `| Se reintentan solos | ${studyTotal.retrying} |`,
+        `| En error (los ve el profesional) | ${studyTotal.failed} |`,
       ].join('\n'),
     );
     return 0;

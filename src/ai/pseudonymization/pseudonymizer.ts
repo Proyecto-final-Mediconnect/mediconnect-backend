@@ -274,9 +274,15 @@ export class Pseudonymizer {
     private readonly chunkWords: number = DEFAULT_CHUNK_WORDS,
   ) {}
 
+  /**
+   * `extraPatterns` va entre la capa 1 y los patrones generales: los de un tipo
+   * de texto en particular (los informes de estudios tienen nº de protocolo,
+   * médico solicitante y matrículas de terceros, ver `src/ai/study/`).
+   */
   async pseudonymize(
     text: string,
     known: KnownIdentities,
+    extraPatterns: readonly (readonly [MarkerKind, RegExp])[] = [],
   ): Promise<PseudonymizedText> {
     const table = new ReidentificationTable(
       `${known.patient.firstName} ${known.patient.lastName}`.trim(),
@@ -293,7 +299,7 @@ export class Pseudonymizer {
     }
 
     // Capa 2.
-    for (const [kind, pattern] of IDENTIFIER_PATTERNS) {
+    for (const [kind, pattern] of [...extraPatterns, ...IDENTIFIER_PATTERNS]) {
       result = replaceOutsideMarkers(result, pattern, (match) =>
         table.markerFor(kind, match),
       );

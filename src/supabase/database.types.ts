@@ -1987,6 +1987,108 @@ export type Database = {
         };
         Relationships: [];
       };
+      study_ai_drafts: {
+        Row: {
+          attempts: number;
+          confirmed_at: string | null;
+          content_deleted_at: string | null;
+          created_at: string;
+          discarded_at: string | null;
+          document_id: string;
+          draft_content: Json | null;
+          extracted_text: Json | null;
+          generated_at: string | null;
+          id: string;
+          incorporated_entry_id: string | null;
+          last_error: string | null;
+          locked_until: string | null;
+          next_attempt_at: string;
+          patient_id: string;
+          pseudonymized_sha256: string | null;
+          pseudonymized_text: Json | null;
+          requested_by: string;
+          signed_at: string | null;
+          status: Database['public']['Enums']['study_draft_status'];
+          updated_at: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          attempts?: number;
+          confirmed_at?: string | null;
+          content_deleted_at?: string | null;
+          created_at?: string;
+          discarded_at?: string | null;
+          document_id: string;
+          draft_content?: Json | null;
+          extracted_text?: Json | null;
+          generated_at?: string | null;
+          id?: string;
+          incorporated_entry_id?: string | null;
+          last_error?: string | null;
+          locked_until?: string | null;
+          next_attempt_at?: string;
+          patient_id: string;
+          pseudonymized_sha256?: string | null;
+          pseudonymized_text?: Json | null;
+          requested_by: string;
+          signed_at?: string | null;
+          status?: Database['public']['Enums']['study_draft_status'];
+          updated_at?: string;
+        };
+        Update: {
+          attempts?: number;
+          confirmed_at?: string | null;
+          content_deleted_at?: string | null;
+          created_at?: string;
+          discarded_at?: string | null;
+          document_id?: string;
+          draft_content?: Json | null;
+          extracted_text?: Json | null;
+          generated_at?: string | null;
+          id?: string;
+          incorporated_entry_id?: string | null;
+          last_error?: string | null;
+          locked_until?: string | null;
+          next_attempt_at?: string;
+          patient_id?: string;
+          pseudonymized_sha256?: string | null;
+          pseudonymized_text?: Json | null;
+          requested_by?: string;
+          signed_at?: string | null;
+          status?: Database['public']['Enums']['study_draft_status'];
+          updated_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'study_ai_drafts_document_id_fkey';
+            columns: ['document_id'];
+            isOneToOne: false;
+            referencedRelation: 'patient_documents';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'study_ai_drafts_incorporated_entry_id_fkey';
+            columns: ['incorporated_entry_id'];
+            isOneToOne: false;
+            referencedRelation: 'clinical_record_entries';
+            referencedColumns: ['id'];
+          },
+          {
+            foreignKeyName: 'study_ai_drafts_patient_id_fkey';
+            columns: ['patient_id'];
+            isOneToOne: false;
+            referencedRelation: 'patients';
+            referencedColumns: ['profile_id'];
+          },
+          {
+            foreignKeyName: 'study_ai_drafts_requested_by_fkey';
+            columns: ['requested_by'];
+            isOneToOne: false;
+            referencedRelation: 'professionals';
+            referencedColumns: ['profile_id'];
+          },
+        ];
+      };
       video_sessions: {
         Row: {
           audio_recording_url: string | null;
@@ -2125,6 +2227,14 @@ export type Database = {
         | 'SUSPENDIDO';
       refund_status: 'PENDIENTE' | 'PROCESADO' | 'RECHAZADO';
       review_status: 'PENDIENTE_MODERACION' | 'APROBADA' | 'RECHAZADA';
+      study_draft_status:
+        | 'EXTRAYENDO'
+        | 'PARA_CONFIRMAR'
+        | 'GENERANDO'
+        | 'LISTO'
+        | 'ERROR'
+        | 'FIRMADO'
+        | 'DESCARTADO';
       summary_pipeline_status: 'EN_COLA' | 'PROCESANDO' | 'LISTO' | 'ERROR';
       summary_status: 'PENDIENTE_VALIDACION' | 'VALIDADO' | 'DESCARTADO';
       user_role: 'PACIENTE' | 'PROFESIONAL' | 'ADMINISTRADOR';
@@ -2339,6 +2449,15 @@ export const Constants = {
       ],
       refund_status: ['PENDIENTE', 'PROCESADO', 'RECHAZADO'],
       review_status: ['PENDIENTE_MODERACION', 'APROBADA', 'RECHAZADA'],
+      study_draft_status: [
+        'EXTRAYENDO',
+        'PARA_CONFIRMAR',
+        'GENERANDO',
+        'LISTO',
+        'ERROR',
+        'FIRMADO',
+        'DESCARTADO',
+      ],
       summary_pipeline_status: ['EN_COLA', 'PROCESANDO', 'LISTO', 'ERROR'],
       summary_status: ['PENDIENTE_VALIDACION', 'VALIDADO', 'DESCARTADO'],
       user_role: ['PACIENTE', 'PROFESIONAL', 'ADMINISTRADOR'],

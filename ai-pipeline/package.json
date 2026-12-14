@@ -6,13 +6,15 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "eval:pseudonymization": "node --import tsx eval-pseudonymization.ts",
-    "summaries": "node --import tsx run-summaries.ts"
+    "summaries": "node --import tsx run-summaries.ts",
+    "eval:study-pdf": "node --import tsx eval-study-pdf.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.19.0",
     "@huggingface/transformers": "3.8.1",
     "openai": "7.72.0",
-    "tsx": "4.23.0"
+    "tsx": "4.23.0",
+    "unpdf": "3.1.0"
   },
   "devDependencies": {
     "@types/node": "24.13.2",

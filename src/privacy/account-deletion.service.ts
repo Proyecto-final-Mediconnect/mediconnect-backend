@@ -209,6 +209,29 @@ export class AccountDeletionService {
           data: { withdrawn_at: now },
         });
         paths = docs.map((d) => d.storage_path);
+        // Los borradores de IA de esos documentos, con su texto, también.
+        await tx.studyAiDraft.updateMany({
+          where: { patient_id: userId, content_deleted_at: null },
+          data: {
+            extracted_text: Prisma.DbNull,
+            pseudonymized_text: Prisma.DbNull,
+            draft_content: Prisma.DbNull,
+            content_deleted_at: now,
+            updated_at: now,
+          },
+        });
+        await tx.studyAiDraft.updateMany({
+          where: {
+            patient_id: userId,
+            status: { notIn: ['FIRMADO', 'DESCARTADO'] },
+          },
+          data: {
+            status: 'DESCARTADO',
+            locked_until: null,
+            discarded_at: now,
+            updated_at: now,
+          },
+        });
 
         await tx.conversation.updateMany({
           where: { patient_id: userId },
