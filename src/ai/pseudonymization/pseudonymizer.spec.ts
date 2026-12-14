@@ -157,6 +157,18 @@ describe('Pseudonymizer', () => {
     );
   });
 
+  it('no tapa siglas de laboratorio que el modelo toma por organizaciones', async () => {
+    const { recognizer } = fakeRecognizer([
+      { kind: 'ORGANIZACION', text: 'AST' },
+      { kind: 'ORGANIZACION', text: 'TSH' },
+    ]);
+    const { text } = await new Pseudonymizer(recognizer).pseudonymize(
+      'GOT (AST) 28 U/L\nTSH 2,31 uUI/mL',
+      KNOWN,
+    );
+    expect(text).toBe('GOT (AST) 28 U/L\nTSH 2,31 uUI/mL');
+  });
+
   it('ignora lo que el modelo devuelve y no es un nombre: rótulos, marcadores y números', async () => {
     const { recognizer } = fakeRecognizer([
       { kind: 'PERSONA', text: 'Paciente' },
