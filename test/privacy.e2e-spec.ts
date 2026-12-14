@@ -204,8 +204,40 @@ describe('Derechos ARCO (e2e)', () => {
       });
 
     expect(auditCreate).toHaveBeenCalledWith({
-      data: expect.objectContaining({ action: 'FHIR_EXPORT_CLINICAL_RECORD' }),
+      data: expect.objectContaining({
+        actor_id: SUB,
+        action: 'CLINICAL_RECORD_EXPORT',
+        resource_type: 'clinical_record_entries',
+        resource_id: SUB,
+        metadata: expect.objectContaining({ role: 'PACIENTE', format: 'FHIR' }),
+      }),
     });
+  });
+
+  it('test_should_not_deliver_fhir_export_given_audit_log_fails', async () => {
+    patientFindUnique.mockResolvedValue({
+      profile_id: SUB,
+      first_name: 'Marina',
+      last_name: 'Paz',
+      birth_date: null,
+      sex: null,
+      dni: null,
+      phone: null,
+      address: null,
+      blood_type: null,
+      allergies: null,
+      medications: null,
+      conditions: null,
+      emergency_contact: null,
+    });
+    auditCreate.mockRejectedValue(new Error('base caída'));
+
+    const res = await request(app.getHttpServer())
+      .get('/me/fhir/medipass')
+      .set('Authorization', `Bearer ${await token()}`)
+      .expect(500);
+
+    expect(res.body.resourceType).toBeUndefined();
   });
 
   it('test_should_reject_fhir_export_given_user_is_not_patient', async () => {

@@ -340,6 +340,13 @@ export function clinicalRecordResources(
     subject: ref(patientId),
     date: d.uploaded_at.toISOString(),
     description: d.title,
+    ...(d.withdrawn_at && {
+      note: [
+        {
+          text: `El paciente retiró este documento el ${day(d.withdrawn_at)}.`,
+        },
+      ],
+    }),
     ...(d.source_institution && {
       custodian: { display: d.source_institution },
     }),

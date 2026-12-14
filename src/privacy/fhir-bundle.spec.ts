@@ -229,6 +229,7 @@ describe('clinicalRecordResources (ENG-265)', () => {
       status: 'superseded',
       subject: { reference: `urn:uuid:${PACIENTE}` },
       custodian: { display: 'Hospital Privado' },
+      note: [{ text: 'El paciente retiró este documento el 2026-12-13.' }],
     });
     expect(doc.content[0].attachment).toMatchObject({
       contentType: 'application/pdf',

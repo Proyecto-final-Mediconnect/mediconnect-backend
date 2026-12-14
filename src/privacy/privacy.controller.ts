@@ -7,6 +7,8 @@ import {
   Header,
   HttpCode,
   HttpStatus,
+  InternalServerErrorException,
+  Logger,
   Put,
   Req,
   Res,
@@ -43,6 +45,8 @@ import { PreferencesService } from './preferences.service';
 @UseGuards(JwtAuthGuard)
 @SkipLegal()
 export class PrivacyController {
+  private readonly logger = new Logger(PrivacyController.name);
+
   constructor(
     private readonly dataExport: DataExportService,
     private readonly fhirExport: FhirExportService,
@@ -101,7 +105,7 @@ export class PrivacyController {
     const { userId } = requireAuth(req);
     const now = new Date();
     const bundle = await this.fhirExport.clinicalRecord(userId, now);
-    await this.logExport(userId, 'FHIR_EXPORT_CLINICAL_RECORD');
+    await this.logFhirExport(userId, 'historia', bundle.entry.length);
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="mediconnect-historia-clinica-fhir-${now.toISOString().slice(0, 10)}.json"`,
@@ -121,7 +125,7 @@ export class PrivacyController {
     const { userId } = requireAuth(req);
     const now = new Date();
     const bundle = await this.fhirExport.medipass(userId, now);
-    await this.logExport(userId, 'FHIR_EXPORT_MEDIPASS');
+    await this.logFhirExport(userId, 'medipass', bundle.entry.length);
     res.setHeader(
       'Content-Disposition',
       `attachment; filename="mediconnect-medipass-fhir-${now.toISOString().slice(0, 10)}.json"`,
@@ -129,18 +133,39 @@ export class PrivacyController {
     return bundle;
   }
 
-  /** Que conste la exportación. Sin tirar, igual que la descarga de datos. */
-  private logExport(userId: string, action: string): Promise<unknown> {
-    return this.prisma.auditLog
-      .create({
+  /**
+   * Que conste la exportación, igual que la descarga en PDF de la HC
+   * (`CLINICAL_RECORD_EXPORT` sobre `clinical_record_entries`, con el rol en la
+   * metadata). Falla cerrado: sin registro no se entrega el archivo.
+   */
+  private async logFhirExport(
+    userId: string,
+    scope: 'historia' | 'medipass',
+    resourceCount: number,
+  ): Promise<void> {
+    try {
+      await this.prisma.auditLog.create({
         data: {
           actor_id: userId,
-          action,
-          resource_type: 'profiles',
+          action: 'CLINICAL_RECORD_EXPORT',
+          resource_type: 'clinical_record_entries',
           resource_id: userId,
+          metadata: {
+            role: 'PACIENTE',
+            format: 'FHIR',
+            scope,
+            resourceCount,
+          },
         },
-      })
-      .catch(() => undefined);
+      });
+    } catch (error) {
+      this.logger.error(
+        `No se pudo auditar la exportación FHIR de ${userId}: ${String(error)}`,
+      );
+      throw new InternalServerErrorException(
+        'No pudimos registrar la descarga, así que no la generamos. Probá de nuevo en unos minutos.',
+      );
+    }
   }
 
   @Get('preferences')
