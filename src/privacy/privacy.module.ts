@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { AccountDeletionService } from './account-deletion.service';
 import { DataExportService } from './data-export.service';
+import { FhirExportService } from './fhir-export.service';
 import { PreferencesService } from './preferences.service';
 import { PrivacyController } from './privacy.controller';
 
@@ -9,6 +10,11 @@ import { PrivacyController } from './privacy.controller';
 @Module({
   imports: [AuthModule],
   controllers: [PrivacyController],
-  providers: [DataExportService, AccountDeletionService, PreferencesService],
+  providers: [
+    DataExportService,
+    FhirExportService,
+    AccountDeletionService,
+    PreferencesService,
+  ],
 })
 export class PrivacyModule {}
