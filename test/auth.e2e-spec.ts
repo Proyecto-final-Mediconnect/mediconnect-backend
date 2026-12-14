@@ -478,7 +478,7 @@ describe('Auth registro (e2e)', () => {
           /Si hay una cuenta con ese email/,
         ) as string,
       });
-    });
+    }, 10_000); // el endpoint tarda al menos 3 s (ENG-146)
 
     it('400 POST /auth/password/forgot con un email inválido', () => {
       return request(app.getHttpServer())
@@ -501,7 +501,7 @@ describe('Auth registro (e2e)', () => {
         .post('/auth/password/forgot')
         .send({ email: 'a@test.com' })
         .expect(429);
-    });
+    }, 20_000); // 3 pedidos de al menos 3 s cada uno (ENG-146)
 
     it('200 POST /auth/password/reset cambia la contraseña y no setea cookies de sesión', async () => {
       verifyOtp.mockResolvedValue({

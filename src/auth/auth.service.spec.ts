@@ -5,7 +5,7 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
-import { AuthService } from './auth.service';
+import { AuthService, FORGOT_PASSWORD_MIN_RESPONSE_MS } from './auth.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { RegisterPatientDto } from './dto/register-patient.dto';
 import { RegisterProfessionalDto } from './dto/register-professional.dto';
@@ -708,6 +708,88 @@ describe('AuthService', () => {
       await expect(
         service.forgotPassword({ email: 'a@test.com' }),
       ).rejects.toThrow(ServiceUnavailableException);
+    });
+
+    describe('tiempo mínimo de respuesta (ENG-146)', () => {
+      const MIN = FORGOT_PASSWORD_MIN_RESPONSE_MS;
+
+      beforeEach(() => jest.useFakeTimers());
+      afterEach(() => jest.useRealTimers());
+
+      /** Marca cuándo se resolvió o rechazó la promesa, sin esperar a nadie. */
+      function track<T>(promise: Promise<T>) {
+        const state = { settled: false, error: undefined as unknown };
+        promise.then(
+          () => (state.settled = true),
+          (e: unknown) => {
+            state.settled = true;
+            state.error = e;
+          },
+        );
+        return state;
+      }
+
+      it('test_should_wait_minimum_time_given_unknown_email', async () => {
+        // Cuenta inexistente: Supabase contesta enseguida.
+        resetPasswordForEmail.mockResolvedValue({ data: {}, error: null });
+
+        const state = track(service.forgotPassword({ email: 'no@test.com' }));
+        await jest.advanceTimersByTimeAsync(MIN - 1);
+        expect(state.settled).toBe(false);
+
+        await jest.advanceTimersByTimeAsync(1);
+        expect(state.settled).toBe(true);
+        expect(state.error).toBeUndefined();
+      });
+
+      it('test_should_wait_minimum_time_given_existing_account', async () => {
+        // Cuenta existente: Supabase tarda (manda el mail dentro del request).
+        resetPasswordForEmail.mockImplementation(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(() => resolve({ data: {}, error: null }), 1500),
+            ),
+        );
+
+        const state = track(service.forgotPassword({ email: 'a@test.com' }));
+        await jest.advanceTimersByTimeAsync(MIN - 1);
+        expect(state.settled).toBe(false);
+
+        await jest.advanceTimersByTimeAsync(1);
+        expect(state.settled).toBe(true);
+        expect(state.error).toBeUndefined();
+      });
+
+      it('test_should_not_cut_wait_given_supabase_slower_than_minimum', async () => {
+        resetPasswordForEmail.mockImplementation(
+          () =>
+            new Promise((resolve) =>
+              setTimeout(() => resolve({ data: {}, error: null }), MIN + 2000),
+            ),
+        );
+
+        const state = track(service.forgotPassword({ email: 'a@test.com' }));
+        await jest.advanceTimersByTimeAsync(MIN + 1999);
+        expect(state.settled).toBe(false);
+
+        await jest.advanceTimersByTimeAsync(1);
+        expect(state.settled).toBe(true);
+      });
+
+      it('test_should_still_return_503_given_supabase_down', async () => {
+        resetPasswordForEmail.mockResolvedValue({
+          data: null,
+          error: { message: 'fetch failed' },
+        });
+
+        const state = track(service.forgotPassword({ email: 'a@test.com' }));
+        await jest.advanceTimersByTimeAsync(MIN - 1);
+        expect(state.settled).toBe(false);
+
+        await jest.advanceTimersByTimeAsync(1);
+        expect(state.settled).toBe(true);
+        expect(state.error).toBeInstanceOf(ServiceUnavailableException);
+      });
     });
 
     it('canjea el token, cambia la contraseña y cierra todas las sesiones', async () => {

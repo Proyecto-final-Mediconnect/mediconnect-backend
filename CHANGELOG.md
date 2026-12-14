@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the fictitious test PDFs leaks.
 
 ### Fixed
+- Auth: `POST /auth/password/forgot` now takes at least 3 s to respond whether
+  or not the account exists (including the 503 when Supabase is down), so
+  response time no longer reveals which emails are registered (ENG-146).
 - Payments: an approved payment now confirms the appointment even when the
   MercadoPago notification fails its signature check (seen with QR payments
   from the MercadoPago app). While the patient's payment screen checks the
