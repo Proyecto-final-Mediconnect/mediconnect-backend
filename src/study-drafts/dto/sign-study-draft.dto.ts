@@ -56,6 +56,13 @@ export class SignStudyDraftDto {
   @MaxLength(STUDY_LIMITS.date)
   date?: string;
 
+  /** El laboratorio o la institución que hizo el estudio. */
+  @trimmed()
+  @IsOptional()
+  @IsString()
+  @MaxLength(STUDY_LIMITS.institution)
+  institution?: string;
+
   @IsArray()
   @ArrayMaxSize(STUDY_LIMITS.results)
   @ValidateNested({ each: true })

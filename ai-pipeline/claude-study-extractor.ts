@@ -27,6 +27,7 @@ Reglas:
 Campos:
 - studyType: el tipo de estudio (por ejemplo "Hemograma", "Ecografía abdominal").
 - date: la fecha del estudio tal como figura, o "".
+- institution: el laboratorio, centro o institución que hizo el estudio, tal como figura (puede ser un marcador como [ORGANIZACION_1]), o "".
 - results: un elemento por cada valor medido: analyte (qué se midió), value, unit y referenceRange. Para un informe sin valores numéricos (una ecografía), results va vacío.
 - conclusion: la conclusión o el informe del profesional que lo firmó, copiada del texto, o "".`;
 
