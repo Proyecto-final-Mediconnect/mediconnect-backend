@@ -227,6 +227,7 @@ describe('clinicalRecordResources (ENG-265)', () => {
     expect(doc).toMatchObject({
       resourceType: 'DocumentReference',
       status: 'superseded',
+      description: `Hemograma (retirado por el paciente el ${NOW.toISOString().slice(0, 10)})`,
       subject: { reference: `urn:uuid:${PACIENTE}` },
       custodian: { display: 'Hospital Privado' },
     });

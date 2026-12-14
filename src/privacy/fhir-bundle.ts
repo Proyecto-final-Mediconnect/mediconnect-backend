@@ -334,12 +334,16 @@ export function clinicalRecordResources(
   const docs: Resource[] = documents.map((d) => ({
     resourceType: 'DocumentReference',
     id: d.id,
-    // Un documento retirado por el paciente queda, pero marcado.
+    // Un documento retirado por el paciente queda, pero marcado. R5 no tiene
+    // un estado "retirado" (`superseded` es el más cercano) ni `note` en
+    // DocumentReference: el motivo va en la descripción.
     status: d.withdrawn_at ? 'superseded' : 'current',
     type: { text: d.type },
     subject: ref(patientId),
     date: d.uploaded_at.toISOString(),
-    description: d.title,
+    description: d.withdrawn_at
+      ? `${d.title} (retirado por el paciente el ${day(d.withdrawn_at)})`
+      : d.title,
     ...(d.source_institution && {
       custodian: { display: d.source_institution },
     }),
