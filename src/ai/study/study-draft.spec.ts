@@ -10,6 +10,7 @@ import {
 const DRAFT: StudyDraft = {
   studyType: 'Hemograma',
   date: '03/11/2026',
+  institution: '',
   results: [
     {
       analyte: 'Hemoglobina',
@@ -42,8 +43,23 @@ describe('parseStudyDraft', () => {
       { ...DRAFT, results: Array(101).fill(DRAFT.results[0]) },
     ],
     ['no es objeto', 'Hemograma'],
+    ['institución que no es texto', { ...DRAFT, institution: 3 }],
   ])('test_should_reject_given_%s', (_, value) => {
     expect(parseStudyDraft(value)).toBeNull();
+  });
+});
+
+describe('parseStudyDraft con la institución (ENG-269)', () => {
+  it('test_should_read_stored_draft_without_institution_as_empty', () => {
+    const { institution, ...old } = DRAFT;
+    expect(institution).toBe('');
+    expect(parseStudyDraft(old)).toEqual(DRAFT);
+  });
+
+  it('test_should_keep_institution_given_model_found_it', () => {
+    expect(
+      parseStudyDraft({ ...DRAFT, institution: ' Laboratorio Hidalgo ' }),
+    ).toEqual({ ...DRAFT, institution: 'Laboratorio Hidalgo' });
   });
 });
 
@@ -85,6 +101,20 @@ describe('renderStudyEntry', () => {
       findings:
         '- Hemoglobina: 13,5 g/dL (ref.: 12,0 - 16,0)\n\nConclusión: Dentro de rango.',
     });
+  });
+
+  it('test_should_show_institution_in_reason_given_one', () => {
+    expect(
+      renderStudyEntry({ ...DRAFT, institution: 'Laboratorio Hidalgo' }).reason,
+    ).toBe('Estudio: Hemograma (03/11/2026) · Laboratorio Hidalgo');
+  });
+
+  it('test_should_flag_institution_not_in_source', () => {
+    const reviewed = reviewStudyDraft(
+      { ...DRAFT, institution: 'Laboratorio Hidalgo' },
+      'Fecha: 03/11/2026\nHemoglobina 13,5 g/dL 12,0 - 16,0',
+    );
+    expect(reviewed.unverified).toContain('institution');
   });
 
   it('test_should_omit_findings_given_no_results_nor_conclusion', () => {

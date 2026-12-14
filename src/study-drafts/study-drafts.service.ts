@@ -116,7 +116,12 @@ const DRAFT_SELECT = {
   discarded_at: true,
   incorporated_entry_id: true,
   document: {
-    select: { title: true, document_date: true, withdrawn_at: true },
+    select: {
+      title: true,
+      document_date: true,
+      source_institution: true,
+      withdrawn_at: true,
+    },
   },
 } as const satisfies Prisma.StudyAiDraftSelect;
 
@@ -275,8 +280,14 @@ export class StudyDraftsService {
             studyFieldAt(row.id, 'pseudonymized_text'),
             row.pseudonymized_text,
           )
-        : parseReviewedStudyDraft(
-            openValue(studyFieldAt(row.id, 'draft_content'), row.draft_content),
+        : withInstitution(
+            parseReviewedStudyDraft(
+              openValue(
+                studyFieldAt(row.id, 'draft_content'),
+                row.draft_content,
+              ),
+            ),
+            row.document.source_institution,
           );
     await this.audit(professionalId, 'AI_STUDY_DRAFT_READ', row.id, {
       documentId: row.document_id,
@@ -353,6 +364,7 @@ export class StudyDraftsService {
     const signed: StudyDraft = {
       studyType: dto.studyType,
       date: dto.date ?? '',
+      institution: dto.institution ?? '',
       conclusion: dto.conclusion ?? '',
       results: dto.results.map((r) => ({
         analyte: r.analyte,
@@ -641,11 +653,24 @@ function canRetry(row: Pick<DraftRow, 'last_error'>): boolean {
   );
 }
 
+/**
+ * Si la IA no encontró la institución y el paciente la cargó al subir el PDF,
+ * se propone esa. No se marca: la escribió el paciente, no la IA.
+ */
+function withInstitution(
+  draft: ReviewedStudyDraft | null,
+  sourceInstitution: string | null,
+): ReviewedStudyDraft | null {
+  if (!draft || draft.institution || !sourceInstitution) return draft;
+  return { ...draft, institution: sourceInstitution };
+}
+
 function wasEdited(proposed: StudyDraft, signed: StudyDraft): boolean {
   const plain = (d: StudyDraft) =>
     JSON.stringify({
       studyType: d.studyType,
       date: d.date,
+      institution: d.institution,
       conclusion: d.conclusion,
       results: d.results.map((r) => [
         r.analyte,

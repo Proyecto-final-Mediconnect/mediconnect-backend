@@ -19,6 +19,8 @@ export interface StudyDraft {
   studyType: string;
   /** Tal como figura en el estudio (no se interpreta). Vacío si no figura. */
   date: string;
+  /** El laboratorio o la institución que hizo el estudio. Vacío si no figura. */
+  institution: string;
   results: StudyResult[];
   conclusion: string;
 }
@@ -27,6 +29,7 @@ export interface StudyDraft {
 export const STUDY_LIMITS = {
   studyType: 200,
   date: 40,
+  institution: 200,
   results: 100,
   analyte: 200,
   value: 100,
@@ -36,7 +39,18 @@ export const STUDY_LIMITS = {
 } as const;
 
 const RESULT_FIELDS = ['analyte', 'value', 'unit', 'referenceRange'] as const;
-const TOP_FIELDS = ['studyType', 'date', 'results', 'conclusion'] as const;
+const TOP_FIELDS = [
+  'studyType',
+  'date',
+  'institution',
+  'results',
+  'conclusion',
+] as const;
+/**
+ * Los borradores guardados antes de que existiera `institution` no lo traen:
+ * se leen igual, con la institución vacía.
+ */
+const OPTIONAL_TOP_FIELDS: readonly string[] = ['institution'];
 
 /** El esquema que se le pide al modelo (salida estructurada). */
 export const STUDY_JSON_SCHEMA = {
@@ -44,6 +58,7 @@ export const STUDY_JSON_SCHEMA = {
   properties: {
     studyType: { type: 'string' },
     date: { type: 'string' },
+    institution: { type: 'string' },
     results: {
       type: 'array',
       items: {
@@ -87,13 +102,32 @@ function text(value: unknown, max: number): string | null {
 export function parseStudyDraft(value: unknown): StudyDraft | null {
   if (!isRecord(value)) return null;
   const keys = Object.keys(value).filter((k) => k !== 'unverified');
-  if (keys.length !== TOP_FIELDS.length) return null;
-  if (!TOP_FIELDS.every((k) => keys.includes(k))) return null;
+  if (!keys.every((k) => (TOP_FIELDS as readonly string[]).includes(k))) {
+    return null;
+  }
+  if (
+    !TOP_FIELDS.every(
+      (k) => keys.includes(k) || OPTIONAL_TOP_FIELDS.includes(k),
+    )
+  ) {
+    return null;
+  }
 
   const studyType = text(value.studyType, STUDY_LIMITS.studyType);
   const date = text(value.date, STUDY_LIMITS.date);
+  const institution =
+    value.institution === undefined
+      ? ''
+      : text(value.institution, STUDY_LIMITS.institution);
   const conclusion = text(value.conclusion, STUDY_LIMITS.conclusion);
-  if (studyType === null || date === null || conclusion === null) return null;
+  if (
+    studyType === null ||
+    date === null ||
+    institution === null ||
+    conclusion === null
+  ) {
+    return null;
+  }
   if (
     !Array.isArray(value.results) ||
     value.results.length > STUDY_LIMITS.results
@@ -116,7 +150,7 @@ export function parseStudyDraft(value: unknown): StudyDraft | null {
     }
     results.push(result);
   }
-  return { studyType, date, results, conclusion };
+  return { studyType, date, institution, results, conclusion };
 }
 
 /** Aplica una transformación de texto a todos los campos (reidentificar). */
@@ -127,6 +161,7 @@ export function mapStudyDraft(
   return {
     studyType: fn(draft.studyType),
     date: fn(draft.date),
+    institution: fn(draft.institution),
     conclusion: fn(draft.conclusion),
     results: draft.results.map((r) => ({
       analyte: fn(r.analyte),
@@ -138,7 +173,7 @@ export function mapStudyDraft(
 }
 
 export type StudyResultField = (typeof RESULT_FIELDS)[number];
-export type StudyTopField = 'studyType' | 'date' | 'conclusion';
+export type StudyTopField = 'studyType' | 'date' | 'institution' | 'conclusion';
 
 /** El borrador con lo que no figura tal cual en el texto del PDF. */
 export interface ReviewedStudyDraft extends StudyDraft {
@@ -188,9 +223,9 @@ export function reviewStudyDraft(
 
   return {
     ...draft,
-    unverified: (['studyType', 'date', 'conclusion'] as const).filter((f) =>
-      missing(draft[f]),
-    ),
+    unverified: (
+      ['studyType', 'date', 'institution', 'conclusion'] as const
+    ).filter((f) => missing(draft[f])),
     results: draft.results.map((r) => ({
       ...r,
       unverified: RESULT_FIELDS.filter((f) => missing(r[f])),
@@ -214,6 +249,7 @@ export function parseReviewedStudyDraft(
     unverified: flags(value.unverified, [
       'studyType',
       'date',
+      'institution',
       'conclusion',
     ] as const),
     results: draft.results.map((r, i) => ({
@@ -246,7 +282,7 @@ export interface StudyEntryContent {
  * conclusión, uno por renglón.
  */
 export function renderStudyEntry(draft: StudyDraft): StudyEntryContent {
-  const reason = `Estudio: ${draft.studyType}${draft.date ? ` (${draft.date})` : ''}`;
+  const reason = `Estudio: ${draft.studyType}${draft.date ? ` (${draft.date})` : ''}${draft.institution ? ` · ${draft.institution}` : ''}`;
   const lines = draft.results.map((r) => {
     const value = [r.value, r.unit].filter(Boolean).join(' ');
     const range = r.referenceRange ? ` (ref.: ${r.referenceRange})` : '';
