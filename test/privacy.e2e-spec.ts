@@ -26,6 +26,7 @@ describe('Derechos ARCO (e2e)', () => {
   const updateUserById = jest.fn();
   const legalFindUnique = jest.fn();
   const auditCreate = jest.fn();
+  const patientFindUnique = jest.fn();
 
   beforeAll(async () => {
     ({ publicKey, privateKey } = await generateKeyPair('ES256'));
@@ -38,7 +39,9 @@ describe('Derechos ARCO (e2e)', () => {
       updateUserById,
       legalFindUnique,
       auditCreate,
+      patientFindUnique,
     ].forEach((fn) => fn.mockReset());
+    patientFindUnique.mockResolvedValue(null);
     profileFindUnique.mockResolvedValue({
       email: 'marina@test.com',
       role: 'ADMINISTRADOR',
@@ -69,6 +72,9 @@ describe('Derechos ARCO (e2e)', () => {
       pushToken: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
       appointment: { count: jest.fn().mockResolvedValue(0) },
       auditLog: { create: auditCreate },
+      patient: { findUnique: patientFindUnique },
+      clinicalRecordEntry: { findMany: jest.fn().mockResolvedValue([]) },
+      patientDocument: { findMany: jest.fn().mockResolvedValue([]) },
       $transaction: (fn: (tx: unknown) => unknown) => fn(prismaMock),
     };
 
@@ -129,6 +135,8 @@ describe('Derechos ARCO (e2e)', () => {
   it('sin sesión, ninguna ruta ARCO responde', async () => {
     const server = app.getHttpServer();
     await request(server).get('/me/data-export').expect(401);
+    await request(server).get('/me/fhir').expect(401);
+    await request(server).get('/me/fhir/medipass').expect(401);
     await request(server).get('/me/preferences').expect(401);
     await request(server).put('/me/preferences').expect(401);
     await request(server).delete('/me').expect(401);
@@ -155,6 +163,56 @@ describe('Derechos ARCO (e2e)', () => {
         action: 'ARCO_ACCESS_EXPORT',
       }),
     });
+  });
+
+  it('test_should_download_fhir_bundle_given_patient', async () => {
+    patientFindUnique.mockResolvedValue({
+      profile_id: SUB,
+      first_name: 'Marina',
+      last_name: 'Paz',
+      birth_date: null,
+      sex: null,
+      dni: null,
+      phone: null,
+      address: null,
+      blood_type: 'A+',
+      allergies: null,
+      medications: null,
+      conditions: null,
+      emergency_contact: null,
+    });
+
+    await request(app.getHttpServer())
+      .get('/me/fhir')
+      .set('Authorization', `Bearer ${await token()}`)
+      .expect(200)
+      .expect('Content-Type', /application\/fhir\+json/)
+      .expect('Cache-Control', 'no-store')
+      .expect(
+        'Content-Disposition',
+        /^attachment; filename="mediconnect-historia-clinica-fhir-\d{4}-\d{2}-\d{2}\.json"$/,
+      )
+      .expect((res) => {
+        expect(res.body.resourceType).toBe('Bundle');
+        expect(res.body.type).toBe('collection');
+        expect(
+          res.body.entry.map(
+            (e: { resource: { resourceType: string } }) =>
+              e.resource.resourceType,
+          ),
+        ).toEqual(['Patient', 'Observation']);
+      });
+
+    expect(auditCreate).toHaveBeenCalledWith({
+      data: expect.objectContaining({ action: 'FHIR_EXPORT_CLINICAL_RECORD' }),
+    });
+  });
+
+  it('test_should_reject_fhir_export_given_user_is_not_patient', async () => {
+    await request(app.getHttpServer())
+      .get('/me/fhir/medipass')
+      .set('Authorization', `Bearer ${await token()}`)
+      .expect(403);
   });
 
   it('oposición: lee y apaga los recordatorios', async () => {

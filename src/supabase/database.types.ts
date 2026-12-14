@@ -2164,7 +2164,7 @@ export type Database = {
         | 'NO_ASISTIO'
         | 'LIBERADO'
         | 'A_REPROGRAMAR';
-      audio_track: 'PROFESIONAL' | 'PACIENTE';
+      audio_track: 'PROFESIONAL' | 'PACIENTE' | 'PACIENTE_RESPALDO';
       debt_recovery_source: 'COBRO' | 'PAGO_MANUAL';
       entry_type:
         | 'CONSULTA'
@@ -2380,7 +2380,7 @@ export const Constants = {
         'LIBERADO',
         'A_REPROGRAMAR',
       ],
-      audio_track: ['PROFESIONAL', 'PACIENTE'],
+      audio_track: ['PROFESIONAL', 'PACIENTE', 'PACIENTE_RESPALDO'],
       debt_recovery_source: ['COBRO', 'PAGO_MANUAL'],
       entry_type: [
         'CONSULTA',

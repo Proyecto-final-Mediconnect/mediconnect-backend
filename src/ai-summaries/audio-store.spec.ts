@@ -1,6 +1,10 @@
 import type { ClinicalDataCipher } from '../common/crypto/clinical-data-cipher';
 import type { PrismaService } from '../prisma/prisma.service';
-import { SupabaseAudioStore, type AudioBucket } from './audio-store';
+import {
+  backupReplacesPatient,
+  SupabaseAudioStore,
+  type AudioBucket,
+} from './audio-store';
 
 const HEADER = Buffer.from([0x1a, 0x45, 0xdf, 0xa3]);
 const LEGACY = '00000000-0000-0000-0000-000000000000';
@@ -14,6 +18,7 @@ function storeWith(
     recording_id: string;
     object_path: string;
     segment_started_at: Date | null;
+    size_bytes?: number;
   }[],
 ) {
   const prisma = {
@@ -137,5 +142,93 @@ describe('SupabaseAudioStore.tracks', () => {
         ['PROFESIONAL', 85, 4],
       ],
     );
+  });
+});
+
+describe('pista de respaldo del paciente (ENG-268)', () => {
+  const MEDIO = Buffer.concat([HEADER, Buffer.from('respaldo')]);
+  const row = (track: string, object_path: string, size_bytes: number) => ({
+    track,
+    recording_id: 'aaaaaaaa-0000-4000-8000-000000000000',
+    object_path,
+    segment_started_at: at(0),
+    size_bytes,
+  });
+
+  it('test_should_use_backup_as_patient_given_patient_did_not_record', async () => {
+    const store = storeWith({ pro: HEADER, resp: MEDIO }, [
+      row('PACIENTE_RESPALDO', 'resp', 1000),
+      row('PROFESIONAL', 'pro', 1000),
+    ]);
+
+    const tracks = await store.tracks(job as never);
+
+    expect(tracks.map((t) => t.speaker).sort()).toEqual([
+      'PACIENTE',
+      'PROFESIONAL',
+    ]);
+    expect(
+      tracks.find((t) => t.speaker === 'PACIENTE')?.audio.equals(MEDIO),
+    ).toBe(true);
+  });
+
+  it('test_should_prefer_patient_own_recording_given_both_tracks', async () => {
+    const download = jest.fn((path: string) =>
+      Promise.resolve({
+        data: new Blob([new Uint8Array({ pac: HEADER, resp: MEDIO }[path]!)]),
+        error: null,
+      }),
+    );
+    const store = new SupabaseAudioStore(
+      {
+        consultationAudioChunk: {
+          findMany: jest
+            .fn()
+            .mockResolvedValue([
+              row('PACIENTE', 'pac', 900),
+              row('PACIENTE_RESPALDO', 'resp', 1000),
+            ]),
+        },
+      } as unknown as PrismaService,
+      {} as ClinicalDataCipher,
+      { download } as unknown as AudioBucket,
+    );
+
+    const tracks = await store.tracks(job as never);
+
+    expect(tracks).toHaveLength(1);
+    expect(tracks[0].audio.equals(HEADER)).toBe(true);
+    // El respaldo que no se usa ni se baja.
+    expect(download).not.toHaveBeenCalledWith('resp');
+  });
+});
+
+describe('backupReplacesPatient', () => {
+  const chunk = (track: string, size_bytes: number) => ({ track, size_bytes });
+
+  it('sin respaldo, usa la del paciente', () => {
+    expect(backupReplacesPatient([chunk('PACIENTE', 10)])).toBe(false);
+  });
+
+  it('el paciente no grabó: usa el respaldo', () => {
+    expect(backupReplacesPatient([chunk('PACIENTE_RESPALDO', 10)])).toBe(true);
+  });
+
+  it('el paciente grabó menos de la mitad: usa el respaldo', () => {
+    expect(
+      backupReplacesPatient([
+        chunk('PACIENTE', 4),
+        chunk('PACIENTE_RESPALDO', 10),
+      ]),
+    ).toBe(true);
+  });
+
+  it('el paciente grabó la mitad o más: usa la suya', () => {
+    expect(
+      backupReplacesPatient([
+        chunk('PACIENTE', 5),
+        chunk('PACIENTE_RESPALDO', 10),
+      ]),
+    ).toBe(false);
   });
 });

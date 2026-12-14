@@ -20,6 +20,7 @@ import { SkipLegal } from '../legal/skip-legal.decorator';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccountDeletionService } from './account-deletion.service';
 import { DataExportService } from './data-export.service';
+import { FhirExportService } from './fhir-export.service';
 import { DeleteAccountDto, FRASE_DE_BAJA } from './dto/delete-account.dto';
 import { UpdatePreferencesDto } from './dto/update-preferences.dto';
 import { PreferencesService } from './preferences.service';
@@ -44,6 +45,7 @@ import { PreferencesService } from './preferences.service';
 export class PrivacyController {
   constructor(
     private readonly dataExport: DataExportService,
+    private readonly fhirExport: FhirExportService,
     private readonly deletion: AccountDeletionService,
     private readonly preferences: PreferencesService,
     private readonly prisma: PrismaService,
@@ -82,6 +84,63 @@ export class PrivacyController {
       `attachment; filename="mediconnect-mis-datos-${now.toISOString().slice(0, 10)}.json"`,
     );
     return datos;
+  }
+
+  /**
+   * ENG-265 — La historia clínica completa como Bundle FHIR R5 (ADR-015): el
+   * MediPass, los asientos, los profesionales que los firmaron y los documentos.
+   */
+  @Get('fhir')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Header('Cache-Control', 'no-store')
+  @Header('Content-Type', 'application/fhir+json; fhirVersion=5.0')
+  async exportFhir(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { userId } = requireAuth(req);
+    const now = new Date();
+    const bundle = await this.fhirExport.clinicalRecord(userId, now);
+    await this.logExport(userId, 'FHIR_EXPORT_CLINICAL_RECORD');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="mediconnect-historia-clinica-fhir-${now.toISOString().slice(0, 10)}.json"`,
+    );
+    return bundle;
+  }
+
+  /** ENG-265 — Solo el MediPass (bloque vital) como Bundle FHIR R5. */
+  @Get('fhir/medipass')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Header('Cache-Control', 'no-store')
+  @Header('Content-Type', 'application/fhir+json; fhirVersion=5.0')
+  async exportFhirMedipass(
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const { userId } = requireAuth(req);
+    const now = new Date();
+    const bundle = await this.fhirExport.medipass(userId, now);
+    await this.logExport(userId, 'FHIR_EXPORT_MEDIPASS');
+    res.setHeader(
+      'Content-Disposition',
+      `attachment; filename="mediconnect-medipass-fhir-${now.toISOString().slice(0, 10)}.json"`,
+    );
+    return bundle;
+  }
+
+  /** Que conste la exportación. Sin tirar, igual que la descarga de datos. */
+  private logExport(userId: string, action: string): Promise<unknown> {
+    return this.prisma.auditLog
+      .create({
+        data: {
+          actor_id: userId,
+          action,
+          resource_type: 'profiles',
+          resource_id: userId,
+        },
+      })
+      .catch(() => undefined);
   }
 
   @Get('preferences')

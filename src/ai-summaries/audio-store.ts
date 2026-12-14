@@ -14,6 +14,9 @@
  * consulta está abierta en dos pestañas. Cada fragmento trae el `recording_id`
  * de su grabación; los de la web anterior (id en ceros) se separan por la
  * cabecera WebM.
+ *
+ * ENG-268: el profesional además graba la voz del paciente que le llega por la
+ * llamada (`PACIENTE_RESPALDO`). De las dos fuentes del paciente se usa una.
  */
 import { createClient } from '@supabase/supabase-js';
 import type {
@@ -70,8 +73,10 @@ export class SupabaseAudioStore implements AudioSource {
         recording_id: true,
         object_path: true,
         segment_started_at: true,
+        size_bytes: true,
       },
     });
+    const useBackup = backupReplacesPatient(chunks);
 
     const recordings: {
       key: string;
@@ -81,12 +86,16 @@ export class SupabaseAudioStore implements AudioSource {
       startedAt: number | null;
     }[] = [];
     for (const chunk of chunks) {
+      // De la voz del paciente se usa una sola fuente: la suya o el respaldo.
+      if (chunk.track === (useBackup ? 'PACIENTE' : BACKUP_TRACK)) continue;
+      const speaker: AudioTrack['speaker'] =
+        chunk.track === BACKUP_TRACK ? 'PACIENTE' : chunk.track;
       const key = `${chunk.track}/${chunk.recording_id}`;
       const bytes = await this.read(job.patientId, chunk.object_path);
       if (startsWebmRecording(bytes)) {
         recordings.push({
           key,
-          speaker: chunk.track,
+          speaker,
           parts: [bytes],
           extension: extensionOf(chunk.object_path),
           startedAt: chunk.segment_started_at?.getTime() ?? null,
@@ -135,6 +144,29 @@ export class SupabaseAudioStore implements AudioSource {
       blob,
     );
   }
+}
+
+/** La voz del paciente grabada en el navegador del profesional (ENG-268). */
+export const BACKUP_TRACK = 'PACIENTE_RESPALDO';
+
+/**
+ * Si la voz del paciente sale del respaldo (ENG-268). El profesional siempre
+ * graba, además de su micrófono, lo que le llega del paciente por la llamada.
+ * La grabación del propio paciente suena mejor (no pasa por la red), así que se
+ * prefiere; se usa el respaldo cuando el paciente no grabó (entró desde la app
+ * mobile o desde un iPhone) o grabó menos de la mitad (se le cortó). Las dos
+ * pistas son Opus a la misma tasa: los bytes miden la duración.
+ */
+export function backupReplacesPatient(
+  chunks: { track: string; size_bytes: number }[],
+): boolean {
+  let own = 0;
+  let backup = 0;
+  for (const chunk of chunks) {
+    if (chunk.track === 'PACIENTE') own += chunk.size_bytes;
+    if (chunk.track === BACKUP_TRACK) backup += chunk.size_bytes;
+  }
+  return backup > 0 && own < backup / 2;
 }
 
 /**
