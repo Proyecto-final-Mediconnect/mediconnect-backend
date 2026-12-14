@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   InternalServerErrorException,
   NotFoundException,
@@ -14,7 +15,10 @@ import { startsWebmRecording } from '../ai/summary/webm';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { joinWindowFor } from './consultation.config';
-import type { UploadAudioChunkDto } from './dto/upload-audio-chunk.dto';
+import {
+  BACKUP_TRACK,
+  type UploadAudioChunkDto,
+} from './dto/upload-audio-chunk.dto';
 import { RecordingAvailability } from './recording-availability';
 import { readConsent } from './recording-consent';
 
@@ -38,8 +42,12 @@ export const LEGACY_RECORDING_ID = '00000000-0000-0000-0000-000000000000';
  * ENG-125 — Recibe los fragmentos de audio que graba cada participante de su
  * propio micrófono, los cifra con la clave del paciente y los deja donde los lee
  * el pipeline (`ai-summaries/audio-store.ts`). La pista sale del turno, no del
- * cliente: nadie puede hablar en nombre del otro.
+ * cliente: nadie puede hablar en nombre del otro. La única excepción es la pista
+ * de respaldo (ENG-268): el profesional sube la voz del paciente tal como le
+ * llega por la llamada, y el pipeline la usa solo si falta la del paciente.
  */
+type AudioTrackName = 'PROFESIONAL' | 'PACIENTE' | typeof BACKUP_TRACK;
+
 @Injectable()
 export class ConsultationAudioService {
   constructor(
@@ -118,8 +126,18 @@ export class ConsultationAudioService {
     ) {
       throw new ConflictException('Todavía no entraron los dos: no se graba.');
     }
-    const track =
-      appointment.patient_id === userId ? 'PACIENTE' : 'PROFESIONAL';
+    const isPatient = appointment.patient_id === userId;
+    // La voz del paciente que llega por la llamada solo la sube el profesional
+    // (ENG-268): el paciente graba su propio micrófono o no graba.
+    if (chunk.track === BACKUP_TRACK && isPatient) {
+      throw new ForbiddenException('Esa pista la sube el profesional.');
+    }
+    const track: AudioTrackName =
+      chunk.track === BACKUP_TRACK
+        ? BACKUP_TRACK
+        : isPatient
+          ? 'PACIENTE'
+          : 'PROFESIONAL';
     const recordingId = chunk.recordingId ?? LEGACY_RECORDING_ID;
     const inTrack = await this.prisma.consultationAudioChunk.aggregate({
       where: { consultation_id: consultationId, track },
@@ -196,7 +214,7 @@ export class ConsultationAudioService {
 
   private async exists(key: {
     consultation_id: string;
-    track: 'PROFESIONAL' | 'PACIENTE';
+    track: AudioTrackName;
     recording_id: string;
     sequence: number;
   }): Promise<boolean> {

@@ -1,5 +1,8 @@
 import { Type } from 'class-transformer';
-import { IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
+import { IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
+
+/** La pista de respaldo con la voz del paciente (ENG-268). */
+export const BACKUP_TRACK = 'PACIENTE_RESPALDO';
 
 /** Décimas de segundo desde que abre la sala: cubre varios días. */
 export const MAX_AUDIO_SEQUENCE = 10_000_000;
@@ -35,4 +38,14 @@ export class UploadAudioChunkDto {
   @IsOptional()
   @IsUUID()
   recordingId?: string;
+
+  /**
+   * ENG-268 — `PACIENTE_RESPALDO`: el navegador del profesional sube la voz del
+   * paciente tal como llega por la llamada. Es el respaldo para cuando el
+   * paciente no graba su micrófono (entra desde la app o desde un iPhone). Solo
+   * lo puede mandar el profesional; sin este campo, la pista es la de quien sube.
+   */
+  @IsOptional()
+  @IsIn([BACKUP_TRACK])
+  track?: typeof BACKUP_TRACK;
 }

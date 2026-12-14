@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
 import type { ClinicalDataCipher } from '../common/crypto/clinical-data-cipher';
@@ -119,6 +120,41 @@ describe('ConsultationAudioService', () => {
 
     const [path] = upload.mock.calls[0] as [string];
     expect(path.startsWith('c1/PACIENTE/')).toBe(true);
+  });
+
+  it('test_should_store_backup_track_given_professional_sends_patient_voice', async () => {
+    const { service, upload, prisma } = build();
+
+    await service.store(
+      'pro',
+      'c1',
+      { ...FIRST, track: 'PACIENTE_RESPALDO' },
+      WEBM,
+      NOW,
+    );
+
+    const [path] = upload.mock.calls[0] as [string];
+    expect(path.startsWith('c1/PACIENTE_RESPALDO/')).toBe(true);
+    expect(prisma.consultationAudioChunk.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({
+        track: 'PACIENTE_RESPALDO',
+      }) as unknown,
+    });
+  });
+
+  it('test_should_reject_backup_track_given_patient_sends_it', async () => {
+    const { service, upload } = build();
+
+    await expect(
+      service.store(
+        'paciente',
+        'c1',
+        { ...FIRST, track: 'PACIENTE_RESPALDO' },
+        WEBM,
+        NOW,
+      ),
+    ).rejects.toThrow(ForbiddenException);
+    expect(upload).not.toHaveBeenCalled();
   });
 
   it('un reintento no duplica el fragmento', async () => {
