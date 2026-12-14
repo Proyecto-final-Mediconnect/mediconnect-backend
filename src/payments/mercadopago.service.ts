@@ -432,20 +432,38 @@ export class MercadoPagoService {
       accessToken,
     );
 
-    return {
-      id: String(body.id),
-      status: body.status,
-      statusDetail: body.status_detail ?? '',
-      transactionAmount: body.transaction_amount,
-      currencyId: body.currency_id,
-      externalReference: body.external_reference ?? null,
-      paymentMethodId: body.payment_method_id ?? null,
-      approvedAt: body.date_approved ?? null,
-      mercadopagoFee: mercadopagoFeeOf(body.fee_details),
-      moneyReleaseDate: body.money_release_date ?? null,
-      collectorId: body.collector_id == null ? null : String(body.collector_id),
-      marketplaceFee: feeSumOf(body.fee_details, 'application_fee'),
-    };
+    return toPayment(body);
+  }
+
+  /**
+   * Pagos de una preferencia, buscados por `external_reference` (el id del
+   * turno), del más nuevo al más viejo.
+   *
+   * Es el respaldo del webhook: si la notificación no llega o no pasa la firma,
+   * la pantalla de espera igual se entera de un pago aprobado preguntándole
+   * acá. Lo que devuelve sale de la API con nuestro token, igual que
+   * `getPayment`, así que vale como fuente de verdad.
+   */
+  async searchPayments(
+    externalReference: string,
+    accessToken?: string,
+  ): Promise<MercadoPagoPayment[]> {
+    this.assertConfigured();
+
+    const query = new URLSearchParams({
+      external_reference: externalReference,
+      sort: 'date_created',
+      criteria: 'desc',
+    });
+    const body = await this.request<{ results?: PaymentResponse[] }>(
+      'GET',
+      `/v1/payments/search?${query.toString()}`,
+      undefined,
+      undefined,
+      accessToken,
+    );
+
+    return (body.results ?? []).map(toPayment);
   }
 
   /**
@@ -614,6 +632,24 @@ export class MercadoPagoService {
  * webhook falso o de otra cuenta) de un fallo real. `providerStatus` en 0
  * significa que no hubo respuesta: timeout o error de red.
  */
+/** Un pago de la API de MercadoPago, con los nombres de este proyecto. */
+function toPayment(body: PaymentResponse): MercadoPagoPayment {
+  return {
+    id: String(body.id),
+    status: body.status,
+    statusDetail: body.status_detail ?? '',
+    transactionAmount: body.transaction_amount,
+    currencyId: body.currency_id,
+    externalReference: body.external_reference ?? null,
+    paymentMethodId: body.payment_method_id ?? null,
+    approvedAt: body.date_approved ?? null,
+    mercadopagoFee: mercadopagoFeeOf(body.fee_details),
+    moneyReleaseDate: body.money_release_date ?? null,
+    collectorId: body.collector_id == null ? null : String(body.collector_id),
+    marketplaceFee: feeSumOf(body.fee_details, 'application_fee'),
+  };
+}
+
 export class MercadoPagoApiError extends HttpException {
   constructor(
     readonly providerStatus: number,

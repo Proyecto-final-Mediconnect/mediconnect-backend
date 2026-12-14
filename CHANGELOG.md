@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## Unreleased
 
 ### Added
 - AI draft of a clinical record entry from a study PDF the patient uploaded
@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pseudonymization patterns (protocol numbers, requesting physician,
   third-party licenses) and `eval:study-pdf`, which fails CI if an identifier
   from the fictitious test PDFs leaks.
+
+### Fixed
+- Payments: an approved payment now confirms the appointment even when the
+  MercadoPago notification fails its signature check (seen with QR payments
+  from the MercadoPago app). While the patient's payment screen checks the
+  status, the backend searches MercadoPago for an approved payment of the
+  appointment, at most every 10 s, and applies it like the webhook. Rejected
+  notifications now log their topic and whether the payment is split.
 
 ## 2.0.0 - 2026-12-13
 

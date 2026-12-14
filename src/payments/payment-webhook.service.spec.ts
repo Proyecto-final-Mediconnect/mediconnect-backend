@@ -11,6 +11,7 @@ import {
   breakdownOf,
   IncomingWebhook,
   PaymentWebhookService,
+  RECONCILE_INTERVAL_MS,
   CHARGEBACK_REFUND_NOTE,
 } from './payment-webhook.service';
 
@@ -139,7 +140,7 @@ describe('PaymentWebhookService', () => {
     paymentWebhookEvent: { create: jest.Mock; update: jest.Mock };
     $transaction: jest.Mock;
   };
-  let mercadopago: { getPayment: jest.Mock };
+  let mercadopago: { getPayment: jest.Mock; searchPayments: jest.Mock };
   let accounts: { getAccessToken: jest.Mock; tokenForPayment: jest.Mock };
   let notifications: { sendConfirmation: jest.Mock };
   let inApp: {
@@ -184,7 +185,10 @@ describe('PaymentWebhookService', () => {
     prisma.$transaction.mockImplementation((fn: (tx: unknown) => unknown) =>
       fn(prisma),
     );
-    mercadopago = { getPayment: jest.fn().mockResolvedValue(mpPayment()) };
+    mercadopago = {
+      getPayment: jest.fn().mockResolvedValue(mpPayment()),
+      searchPayments: jest.fn().mockResolvedValue([]),
+    };
     accounts = {
       getAccessToken: jest.fn().mockResolvedValue(undefined),
       tokenForPayment: jest.fn().mockResolvedValue(undefined),
@@ -888,5 +892,126 @@ describe('PaymentWebhookService', () => {
       'timeout',
     );
     expect(prisma.paymentWebhookEvent.create).not.toHaveBeenCalled();
+  });
+
+  describe('reconcileAppointment (pago sin webhook)', () => {
+    const ROW_WITH_APPOINTMENT = {
+      ...PAYMENT_ROW,
+      model: 'CENTRALIZADO',
+      appointment: { professional_id: 'pro-1' },
+    };
+
+    beforeEach(() => {
+      prisma.payment.findUnique.mockResolvedValue(ROW_WITH_APPOINTMENT);
+    });
+
+    it('test_should_confirm_appointment_given_approved_payment_found_in_mercadopago', async () => {
+      mercadopago.searchPayments.mockResolvedValue([
+        mpPayment({ id: '999', status: 'rejected' }),
+        mpPayment(),
+      ]);
+
+      await expect(
+        service.reconcileAppointment(APPOINTMENT_ID, NOW),
+      ).resolves.toBe('turno-confirmado');
+
+      expect(mercadopago.searchPayments).toHaveBeenCalledWith(APPOINTMENT_ID);
+      expect(prisma.payment.updateMany).toHaveBeenCalledWith({
+        where: { id: 'pay-1', status: { in: ['PENDIENTE', 'RECHAZADO'] } },
+        data: expect.objectContaining({
+          status: 'APROBADO',
+          mercadopago_payment_id: MP_PAYMENT_ID,
+        }),
+      });
+      expect(prisma.appointment.updateMany).toHaveBeenCalledWith({
+        where: { id: APPOINTMENT_ID, status: 'RESERVADO_SIN_PAGAR' },
+        data: { status: 'CONFIRMADO', updated_at: NOW },
+      });
+    });
+
+    it('test_should_do_nothing_given_no_approved_payment_yet', async () => {
+      mercadopago.searchPayments.mockResolvedValue([
+        mpPayment({ status: 'pending' }),
+      ]);
+
+      await expect(
+        service.reconcileAppointment(APPOINTMENT_ID, NOW),
+      ).resolves.toBeNull();
+      expect(prisma.payment.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('test_should_ignore_payment_of_other_appointment', async () => {
+      mercadopago.searchPayments.mockResolvedValue([
+        mpPayment({ externalReference: 'otro-turno' }),
+      ]);
+
+      await expect(
+        service.reconcileAppointment(APPOINTMENT_ID, NOW),
+      ).resolves.toBeNull();
+      expect(prisma.payment.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('test_should_not_ask_mercadopago_given_payment_already_approved', async () => {
+      prisma.payment.findUnique.mockResolvedValue({
+        ...ROW_WITH_APPOINTMENT,
+        status: 'APROBADO',
+      });
+
+      await expect(
+        service.reconcileAppointment(APPOINTMENT_ID, NOW),
+      ).resolves.toBeNull();
+      expect(mercadopago.searchPayments).not.toHaveBeenCalled();
+    });
+
+    it('test_should_search_with_professional_token_given_split_payment', async () => {
+      prisma.payment.findUnique.mockResolvedValue({
+        ...ROW_WITH_APPOINTMENT,
+        model: 'SPLIT',
+      });
+      accounts.getAccessToken.mockResolvedValue('token-pro');
+
+      await service.reconcileAppointment(APPOINTMENT_ID, NOW);
+
+      expect(accounts.getAccessToken).toHaveBeenCalledWith('pro-1', NOW);
+      expect(mercadopago.searchPayments).toHaveBeenCalledWith(
+        APPOINTMENT_ID,
+        'token-pro',
+      );
+    });
+
+    it('test_should_skip_split_payment_given_professional_without_token', async () => {
+      prisma.payment.findUnique.mockResolvedValue({
+        ...ROW_WITH_APPOINTMENT,
+        model: 'SPLIT',
+      });
+
+      await expect(
+        service.reconcileAppointment(APPOINTMENT_ID, NOW),
+      ).resolves.toBeNull();
+      expect(mercadopago.searchPayments).not.toHaveBeenCalled();
+    });
+
+    it('test_should_ask_at_most_once_per_interval_per_appointment', async () => {
+      await service.reconcileAppointment(APPOINTMENT_ID, NOW);
+      await service.reconcileAppointment(
+        APPOINTMENT_ID,
+        new Date(NOW.getTime() + RECONCILE_INTERVAL_MS - 1),
+      );
+      expect(mercadopago.searchPayments).toHaveBeenCalledTimes(1);
+
+      await service.reconcileAppointment(
+        APPOINTMENT_ID,
+        new Date(NOW.getTime() + RECONCILE_INTERVAL_MS),
+      );
+      expect(mercadopago.searchPayments).toHaveBeenCalledTimes(2);
+    });
+
+    it('test_should_not_throw_given_mercadopago_error', async () => {
+      mercadopago.searchPayments.mockRejectedValue(new Error('timeout'));
+
+      await expect(
+        service.reconcileAppointment(APPOINTMENT_ID, NOW),
+      ).resolves.toBeNull();
+    });
   });
 });
