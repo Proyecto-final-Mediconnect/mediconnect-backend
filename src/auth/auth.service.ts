@@ -29,6 +29,15 @@ const GENERIC_REGISTER_MESSAGE =
 const GENERIC_FORGOT_PASSWORD_MESSAGE =
   'Si hay una cuenta con ese email, te mandamos un enlace para elegir una contraseña nueva. Revisá tu correo.';
 
+/** Tiempo mínimo, en ms, que tarda `forgotPassword` en responder (ENG-146).
+ *  Con cuenta existente GoTrue manda el mail dentro del request y tarda más
+ *  que sin cuenta; completar hasta este piso, exista o no, tapa esa diferencia.
+ *  Tiene que quedar por encima del caso lento (el envío del mail). 3 s es un
+ *  valor conservador, elegido sin medir: confirmarlo midiendo en staging. Si
+ *  Supabase tarda más que el piso, la respuesta sale cuando termina (no se
+ *  corta la espera). */
+export const FORGOT_PASSWORD_MIN_RESPONSE_MS = 3000;
+
 const INVALID_RECOVERY_LINK_MESSAGE =
   'El enlace para restablecer la contraseña no es válido o ya venció. Pedí uno nuevo.';
 
@@ -377,33 +386,43 @@ export class AuthService {
    * informa: no dice nada sobre la cuenta y el usuario necesita saber que el
    * mail no salió.
    *
-   * Decisión sobre el canal lateral de tiempo (con cuenta existente GoTrue
-   * manda el mail dentro del request y tarda más): NO se dispara sin `await`.
-   * Hacerlo implicaría perder el 503 cuando Supabase no responde, y el usuario
-   * quedaría esperando un mail que nunca sale sin ningún aviso. El riesgo
-   * residual es bajo: el throttle de 3/min por IP limita mucho la medición.
-   * Si más adelante se quiere cerrar, la opción es igualar el tiempo de
-   * respuesta (delay mínimo) sin dejar de esperar a Supabase.
+   * Canal lateral de tiempo (ENG-146): con cuenta existente GoTrue manda el
+   * mail dentro del request y tarda más. NO se dispara sin `await`: se perdería
+   * el 503 cuando Supabase no responde y el usuario esperaría un mail que
+   * nunca sale, sin aviso. En cambio se espera a Supabase y, además, se
+   * completa hasta `FORGOT_PASSWORD_MIN_RESPONSE_MS`, exista o no la cuenta.
+   * El piso también rige para el 503: se lanza recién pasado el mínimo (el
+   * error no se oculta, solo se demora), así ninguna rama es distinguible por
+   * tiempo. El throttle de 3/min por IP sigue limitando la medición.
    */
   async forgotPassword(dto: ForgotPasswordDto): Promise<{ message: string }> {
-    const { error } = await this.supabase
-      .getClient()
-      .auth.resetPasswordForEmail(dto.email, {
-        redirectTo: passwordResetRedirectUrl(),
-      });
+    const startedAt = Date.now();
+    try {
+      const { error } = await this.supabase
+        .getClient()
+        .auth.resetPasswordForEmail(dto.email, {
+          redirectTo: passwordResetRedirectUrl(),
+        });
 
-    if (error) {
-      if (!error.status) {
-        throw new ServiceUnavailableException(
-          'No pudimos conectar con el servicio. Probá de nuevo en unos minutos.',
+      if (error) {
+        if (!error.status) {
+          throw new ServiceUnavailableException(
+            'No pudimos conectar con el servicio. Probá de nuevo en unos minutos.',
+          );
+        }
+        this.logger.warn(
+          `No se pudo enviar el mail de recuperación (status ${error.status}): ${error.message}`,
         );
       }
-      this.logger.warn(
-        `No se pudo enviar el mail de recuperación (status ${error.status}): ${error.message}`,
-      );
-    }
 
-    return { message: GENERIC_FORGOT_PASSWORD_MESSAGE };
+      return { message: GENERIC_FORGOT_PASSWORD_MESSAGE };
+    } finally {
+      const remaining =
+        FORGOT_PASSWORD_MIN_RESPONSE_MS - (Date.now() - startedAt);
+      if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+      }
+    }
   }
 
   /**
