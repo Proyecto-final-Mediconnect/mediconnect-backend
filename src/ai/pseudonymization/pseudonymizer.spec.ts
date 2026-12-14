@@ -144,6 +144,19 @@ describe('Pseudonymizer', () => {
     }
   });
 
+  it('una entidad que el modelo estira al renglón de abajo no tapa el dato clínico', async () => {
+    const { recognizer } = fakeRecognizer([
+      { kind: 'ORGANIZACION', text: 'Laboratorio Hidalgo\nHemoglobina' },
+    ]);
+    const { text } = await new Pseudonymizer(recognizer).pseudonymize(
+      'Fecha de extracción - Laboratorio Hidalgo\nHemoglobina 14,8 g/dl',
+      KNOWN,
+    );
+    expect(text).toBe(
+      'Fecha de extracción - [ORGANIZACION_1]\nHemoglobina 14,8 g/dl',
+    );
+  });
+
   it('ignora lo que el modelo devuelve y no es un nombre: rótulos, marcadores y números', async () => {
     const { recognizer } = fakeRecognizer([
       { kind: 'PERSONA', text: 'Paciente' },

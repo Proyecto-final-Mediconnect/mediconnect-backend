@@ -114,6 +114,7 @@ describe('STUDY_PATTERNS', () => {
     ['Historia clínica 45123', 'Historia clínica [PROTOCOLO]'],
     ['Dr. Pérez M.N. 112233', 'Dr. [PERSONA] [MATRICULA]'],
     ['MP 4512', '[MATRICULA]'],
+    ['Bioq. Laura Pereyra - MP 4.512', 'Bioq. [PERSONA] - [MATRICULA]'],
     ['Matrícula 33210', '[MATRICULA]'],
     ['Médico solicitante: Dr. Juan Pérez', 'Médico solicitante: [PERSONA]'],
     ['Validado por: Bioq. ANA RUIZ', 'Validado por: [PERSONA]'],
