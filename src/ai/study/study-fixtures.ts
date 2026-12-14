@@ -133,6 +133,34 @@ export const STUDY_CASES: StudyCase[] = [
       },
     ],
   },
+  {
+    // Caso real de una prueba (14/12): el modelo estiraba "Laboratorio
+    // Hidalgo" al renglón de abajo y tapaba "Hemoglobina"; la matrícula con
+    // punto de miles ("MP 4.512") quedaba a la vista.
+    name: 'laboratorio de rutina con los resultados en renglones seguidos',
+    known: STUDY_PATIENT,
+    pages: [
+      [
+        'Laboratorio de rutina',
+        'Paciente: Lucía Fernández - DNI 30.123.456',
+        'Fecha: 02/09/2026 - Laboratorio Hidalgo',
+        'Hemoglobina 14,8 g/dl - Leucocitos 6.900/mm3 - Plaquetas 248.000/mm3',
+        'Glucemia 98 mg/dl - Creatinina 0,94 mg/dl - Urea 32 mg/dl',
+        'Colesterol total 221 mg/dl - HDL 46 mg/dl - LDL 142 mg/dl',
+        'Bioq. Laura Pereyra - MP 4.512',
+      ],
+    ],
+    mustHide: ['Fernández', 'Lucía', '30.123.456', 'Laura Pereyra', '4.512'],
+    mustKeep: [
+      'Hemoglobina 14,8 g/dl',
+      'Glucemia 98 mg/dl',
+      'Colesterol total 221 mg/dl',
+    ],
+    entities: [
+      { kind: 'ORGANIZACION', text: 'Laboratorio Hidalgo\nHemoglobina' },
+      { kind: 'PERSONA', text: 'Laura Pereyra' },
+    ],
+  },
 ];
 
 /** Un estudio de OTRA persona (otro DNI): se rechaza aunque el nombre coincida. */

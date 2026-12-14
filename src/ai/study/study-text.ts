@@ -219,10 +219,10 @@ export const STUDY_PATTERNS: readonly (readonly [MarkerKind, RegExp])[] = [
     'PROTOCOLO',
     /(?<=\b(?:protocolo|orden|muestra|ingreso|pedido|historia\s+cl(?:í|i)nica|h\.?\s?c\.?)[ \t]{0,3}(?:n(?:ú|u)mero|nro\.?|n[°º]|#)?[ \t]{0,3}:?[ \t]{0,3})[A-Za-z]{0,4}-?\d[\d/.-]{2,20}/giu,
   ],
-  // Matrículas de terceros: "M.N. 123456", "MP 4512", "Matrícula 33210".
+  // Matrículas de terceros: "M.N. 123456", "MP 4512", "MP 4.512", "Matrícula 33210".
   [
     'MATRICULA',
-    /\b(?:m\.[ \t]?[np]\.?|m[np]|mat(?:r(?:í|i)cula)?\.?)[ \t]{0,3}(?:n[°º]|nro\.?)?[ \t]{0,3}:?[ \t]{0,3}\d{3,7}\b/giu,
+    /\b(?:m\.[ \t]?[np]\.?|m[np]|mat(?:r(?:í|i)cula)?\.?)[ \t]{0,3}(?:n[°º]|nro\.?)?[ \t]{0,3}:?[ \t]{0,3}(?:\d{1,3}(?:\.\d{3}){1,2}|\d{3,7})\b/giu,
   ],
   // El que pide, firma o valida: "Médico solicitante: Dr. Juan Pérez",
   // "Validado por: Bioq. ANA RUIZ".

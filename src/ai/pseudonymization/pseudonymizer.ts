@@ -311,7 +311,11 @@ export class Pseudonymizer {
     const found = new Map<string, RecognizedEntity>();
     for (const chunk of splitIntoChunks(result, this.chunkWords)) {
       for (const entity of await this.recognizer.recognize(chunk)) {
-        const surface = entity.text.trim();
+        // Una entidad no cruza renglones. El modelo a veces sigue una
+        // organización en el renglón de abajo ("Laboratorio Hidalgo" +
+        // "Hemoglobina" en un estudio) y taparía el dato clínico: se queda el
+        // primer renglón, que es donde empieza.
+        const surface = entity.text.split(/\r?\n/)[0].trim();
         if (!this.isReplaceable(surface)) continue;
         found.set(`${entity.kind}|${surface}`, { ...entity, text: surface });
       }

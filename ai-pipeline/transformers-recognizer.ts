@@ -83,6 +83,10 @@ export class TransformersRecognizer implements EntityRecognizer {
         last.kind === kind &&
         token.index === last.lastIndex + 1 &&
         (token.word.startsWith('##') || token.entity.startsWith('I-'));
+      // Un I- que sigue a la entidad del renglón de arriba es la misma
+      // entidad desbordada ("Laboratorio Hidalgo" + "Hemoglobina"): no se
+      // junta ni se tapa solo.
+      if (continues && /\n/.test(chunk.slice(last.end, start))) continue;
       if (continues) {
         last.end = end;
         last.lastIndex = token.index;
