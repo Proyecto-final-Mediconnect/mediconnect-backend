@@ -15,6 +15,7 @@ import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { requireAuth } from '../common/http/require-auth';
 import { AppointmentPaymentService } from './appointment-payment.service';
+import { PaymentWebhookService } from './payment-webhook.service';
 import { CreateCheckoutDto } from './dto/create-checkout.dto';
 
 /**
@@ -30,7 +31,10 @@ import { CreateCheckoutDto } from './dto/create-checkout.dto';
 @Controller('appointments/:appointmentId/payment')
 @UseGuards(JwtAuthGuard)
 export class AppointmentPaymentController {
-  constructor(private readonly payments: AppointmentPaymentService) {}
+  constructor(
+    private readonly payments: AppointmentPaymentService,
+    private readonly webhooks: PaymentWebhookService,
+  ) {}
 
   /**
    * Devuelve el link de Checkout Pro del turno, creándolo la primera vez.
@@ -67,14 +71,33 @@ export class AppointmentPaymentController {
    * Es una lectura y se puede pollear: la pantalla de vuelta no sabe si el
    * webhook ya llegó —MercadoPago redirige antes de notificar— así que consulta
    * hasta que el estado se mueva.
+   *
+   * Si el pago sigue sin acreditarse, además le pregunta a MercadoPago: el
+   * webhook no siempre sirve (un pago con QR desde la app llegó con
+   * notificaciones que no pasaron la firma) y sin esto el turno quedaba sin
+   * confirmar con la plata cobrada. Ver `reconcileAppointment`.
    */
   @Get()
-  status(
+  async status(
     @Req() req: Request,
     @Param('appointmentId', new ParseUUIDPipe({ version: '4' }))
     appointmentId: string,
   ) {
     const { userId, accessToken } = requireAuth(req);
-    return this.payments.readStatus(accessToken, userId, appointmentId);
+    // Primero la lectura, que valida que el turno sea de este paciente.
+    const current = await this.payments.readStatus(
+      accessToken,
+      userId,
+      appointmentId,
+    );
+    const waiting =
+      (current.status === 'PENDIENTE' || current.status === 'RECHAZADO') &&
+      current.appointmentStatus === 'RESERVADO_SIN_PAGAR';
+    if (!waiting) return current;
+
+    const outcome = await this.webhooks.reconcileAppointment(appointmentId);
+    return outcome === null
+      ? current
+      : this.payments.readStatus(accessToken, userId, appointmentId);
   }
 }

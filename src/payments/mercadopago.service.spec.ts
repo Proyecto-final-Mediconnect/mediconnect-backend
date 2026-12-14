@@ -360,6 +360,35 @@ describe('MercadoPagoService', () => {
     });
   });
 
+  describe('searchPayments', () => {
+    it('test_should_search_by_external_reference_newest_first', async () => {
+      fetchMock.mockResolvedValue(ok({ results: [PAYMENT_BODY] }));
+
+      const found = await service.searchPayments(APPOINTMENT_ID);
+
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        `https://api.mercadopago.com/v1/payments/search?external_reference=${APPOINTMENT_ID}&sort=date_created&criteria=desc`,
+      );
+      expect(fetchMock.mock.calls[0][1].method).toBe('GET');
+      expect(found).toEqual([
+        expect.objectContaining({
+          id: '1234567890',
+          status: 'approved',
+          externalReference: APPOINTMENT_ID,
+        }),
+      ]);
+    });
+
+    it('test_should_use_professional_token_given_split', async () => {
+      fetchMock.mockResolvedValue(ok({ results: [] }));
+
+      await expect(
+        service.searchPayments(APPOINTMENT_ID, 'token-pro'),
+      ).resolves.toEqual([]);
+      expect(headersOf().Authorization).toBe('Bearer token-pro');
+    });
+  });
+
   describe('getPayment', () => {
     it('normaliza la respuesta de MercadoPago', async () => {
       fetchMock.mockResolvedValue(ok(PAYMENT_BODY));

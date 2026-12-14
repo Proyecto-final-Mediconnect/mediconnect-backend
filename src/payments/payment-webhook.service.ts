@@ -74,6 +74,15 @@ const DUPLICATE_REFUND_PREFIX = 'PAGO_DUPLICADO:';
 export const CHARGEBACK_REFUND_NOTE =
   'Contracargo: el banco ya le devolvió el pago al paciente. No devolverlo a mano.';
 
+/**
+ * Cada cuánto se le pregunta a MercadoPago por el pago de un turno cuando el
+ * webhook no lo confirmó. La pantalla de espera consulta cada 2 s: esto deja una
+ * búsqueda cada 10 s por turno.
+ */
+export const RECONCILE_INTERVAL_MS = 10_000;
+/** Cuántos turnos recuerda el freno de arriba antes de olvidar el más viejo. */
+const RECONCILE_MEMORY = 1_000;
+
 /** Estados de MercadoPago que significan "este intento no cobró". */
 const REJECTED_STATUSES = ['rejected', 'cancelled'];
 /** Todavía no hay resultado: llega otra notificación cuando lo haya. */
@@ -102,6 +111,8 @@ const PENDING_STATUSES = ['pending', 'in_process', 'authorized'];
 @Injectable()
 export class PaymentWebhookService {
   private readonly logger = new Logger(PaymentWebhookService.name);
+  /** Cuándo se le preguntó a MercadoPago por cada turno (`reconcileAppointment`). */
+  private readonly lastReconcile = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -141,7 +152,9 @@ export class PaymentWebhookService {
       // Sin escribir en la base: una notificación sin firma válida no merece
       // fila, y escribir le daría a cualquiera una forma de llenar la tabla.
       this.logger.warn(
-        `Webhook de MercadoPago rechazado (${check.reason}) para data.id=${incoming.dataId ?? 'ausente'}`,
+        // Tipo y profesional para poder distinguir qué notificaciones fallan
+        // (formato viejo de IPN, merchant_order, pagos con split).
+        `Webhook de MercadoPago rechazado (${check.reason}) para data.id=${incoming.dataId ?? 'ausente'} topic=${incoming.topic ?? 'ausente'} split=${incoming.professionalId ? 'sí' : 'no'}`,
       );
       return 'firma-invalida';
     }
@@ -238,6 +251,85 @@ export class PaymentWebhookService {
       `Webhook de MercadoPago payment_id=${mpPaymentId} status=${mpPayment.status} → ${outcome}`,
     );
     return outcome;
+  }
+
+  /**
+   * Respaldo del webhook: le pregunta a MercadoPago si el turno ya tiene un
+   * pago aprobado y, si lo tiene, lo aplica igual que una notificación.
+   *
+   * Existe porque el aviso de MercadoPago no siempre se puede usar: un pago
+   * hecho desde la app escaneando el QR llegó con notificaciones que no pasaron
+   * la firma, y el turno quedó sin confirmar con la plata cobrada. La pantalla
+   * de espera llama a esto mientras pollea, así que el paciente ve la
+   * confirmación aunque el webhook no haya servido.
+   *
+   * Es seguro sin firma porque no le cree nada al que llama: busca los pagos
+   * con nuestro token y por el id del turno, y aplica lo mismo que el webhook
+   * (idempotente, con el estado de origen en el `where`).
+   *
+   * Pregunta como mucho una vez cada {@link RECONCILE_INTERVAL_MS} por turno, y
+   * **nunca tira**: si MercadoPago no contesta, queda para la próxima consulta
+   * o para el webhook. Devuelve el resultado, o `null` si no aplicó nada.
+   */
+  async reconcileAppointment(
+    appointmentId: string,
+    now: Date = new Date(),
+  ): Promise<WebhookOutcome | null> {
+    const last = this.lastReconcile.get(appointmentId);
+    if (last !== undefined && now.getTime() - last < RECONCILE_INTERVAL_MS) {
+      return null;
+    }
+    this.lastReconcile.set(appointmentId, now.getTime());
+    if (this.lastReconcile.size > RECONCILE_MEMORY) {
+      // Un Map que solo crece: alcanza con olvidar el más viejo.
+      const oldest = this.lastReconcile.keys().next().value;
+      if (oldest !== undefined) this.lastReconcile.delete(oldest);
+    }
+
+    try {
+      const payment = await this.prisma.payment.findUnique({
+        where: { appointment_id: appointmentId },
+        include: { appointment: { select: { professional_id: true } } },
+      });
+      if (!payment || !['PENDIENTE', 'RECHAZADO'].includes(payment.status)) {
+        return null;
+      }
+
+      let token: string | undefined;
+      if (payment.model === 'SPLIT') {
+        token =
+          (await this.accounts.getAccessToken(
+            payment.appointment.professional_id,
+            now,
+          )) ?? undefined;
+        // Sin token del profesional MercadoPago no muestra el pago: queda para
+        // el webhook, que con split también lo necesita.
+        if (!token) return null;
+      }
+
+      const found = await this.mercadopago.searchPayments(
+        appointmentId,
+        ...tokenArg(token),
+      );
+      const approved = found.find(
+        (mp) =>
+          mp.status === APPROVED_STATUS &&
+          mp.externalReference === appointmentId,
+      );
+      if (!approved) return null;
+
+      // La relación extra no molesta: `apply` solo lee columnas del pago.
+      const outcome = await this.apply(payment, approved, now);
+      this.logger.log(
+        `Pago confirmado consultando a MercadoPago (sin webhook) payment_id=${approved.id} turno=${appointmentId} → ${outcome}`,
+      );
+      return outcome;
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo consultar a MercadoPago el pago del turno ${appointmentId}: ${String(error)}`,
+      );
+      return null;
+    }
   }
 
   private async apply(
