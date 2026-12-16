@@ -35,6 +35,10 @@ export interface PaymentAccountView {
     | 'SIN_VINCULAR'
     | Exclude<payment_account_status, 'DESVINCULADA' | 'PENDIENTE'>;
   mpUserId: string | null;
+  /** Titular de la cuenta, para que el profesional la reconozca. */
+  holderName: string | null;
+  /** Email del titular, enmascarado (`ju***@gmail.com`). */
+  holderEmail: string | null;
   linkedAt: Date | null;
   /** `false` si es una cuenta o un token de prueba. */
   liveMode: boolean | null;
@@ -216,6 +220,8 @@ export class MercadoPagoAccountService {
       select: {
         status: true,
         mp_user_id: true,
+        holder_name: true,
+        holder_email_masked: true,
         linked_at: true,
         live_mode: true,
       },
@@ -235,6 +241,8 @@ export class MercadoPagoAccountService {
       available: this.isAvailable(),
       status,
       mpUserId: linked ? (row?.mp_user_id ?? null) : null,
+      holderName: linked ? (row?.holder_name ?? null) : null,
+      holderEmail: linked ? (row?.holder_email_masked ?? null) : null,
       linkedAt: linked ? (row?.linked_at ?? null) : null,
       liveMode: linked ? (row?.live_mode ?? null) : null,
       upcomingSplitAppointments,
@@ -390,12 +398,16 @@ export class MercadoPagoAccountService {
       return this.returnUrl(origen, 'turnos-pendientes');
     }
 
+    // Si MercadoPago no lo devuelve, se vincula igual y se ve el número.
+    const holder = await this.fetchHolder(professionalId, tokens.access_token);
     await this.prisma.$transaction([
       this.prisma.professionalPaymentAccount.update({
         where: { professional_id: professionalId },
         data: {
           status: 'VINCULADA',
           mp_user_id: mpUserId,
+          holder_name: holder?.name ?? null,
+          holder_email_masked: holder?.emailMasked ?? null,
           ...this.tokenData(professionalId, tokens, now),
           linked_at: now,
           last_error: null,
@@ -452,6 +464,8 @@ export class MercadoPagoAccountService {
             status: 'DESVINCULADA',
             access_token_enc: null,
             refresh_token_enc: null,
+            holder_name: null,
+            holder_email_masked: null,
             public_key: null,
             token_expires_at: null,
             oauth_state_hash: null,
@@ -604,10 +618,20 @@ export class MercadoPagoAccountService {
         grant_type: 'refresh_token',
         refresh_token: refreshToken,
       });
+      // Se actualiza si cambió (y completa las cuentas vinculadas antes de que
+      // existiera). Si MercadoPago no lo devuelve, queda el que había.
+      const holder = await this.fetchHolder(
+        professionalId,
+        tokens.access_token,
+      );
       await this.prisma.professionalPaymentAccount.update({
         where: { professional_id: professionalId },
         data: {
           status: 'VINCULADA',
+          ...(holder && {
+            holder_name: holder.name,
+            holder_email_masked: holder.emailMasked,
+          }),
           ...this.tokenData(professionalId, tokens, now),
           last_refreshed_at: now,
           last_error: null,
@@ -712,6 +736,35 @@ export class MercadoPagoAccountService {
       live_mode: tokens.live_mode ?? null,
       token_expires_at: new Date(now.getTime() + tokens.expires_in * 1000),
     };
+  }
+
+  /**
+   * El titular de la cuenta (`GET /users/me` con su token), para mostrarle al
+   * profesional cuál vinculó. MercadoPago no expone el CVU ni el alias. Nunca
+   * corta la vinculación ni la renovación: si falla, `null`.
+   */
+  private async fetchHolder(
+    professionalId: string,
+    accessToken: string,
+  ): Promise<{ name: string | null; emailMasked: string | null } | null> {
+    const baseUrl =
+      this.config.get<string>('MERCADOPAGO_API_URL') ?? MERCADOPAGO_API_URL;
+    try {
+      const response = await fetch(`${baseUrl}/users/me`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const user = JSON.parse(await response.text()) as MercadoPagoUser;
+      const name = holderName(user);
+      const emailMasked = maskEmail(user.email);
+      return name || emailMasked ? { name, emailMasked } : null;
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo leer el titular de la cuenta de MercadoPago del profesional ${professionalId}: ${describe(error)}`,
+      );
+      return null;
+    }
   }
 
   /**
@@ -832,4 +885,34 @@ function hashState(state: string): string {
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/** Lo que se usa de `GET /users/me`. */
+interface MercadoPagoUser {
+  first_name?: unknown;
+  last_name?: unknown;
+  nickname?: unknown;
+  email?: unknown;
+}
+
+const clean = (value: unknown): string =>
+  typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : '';
+
+/** Nombre y apellido del titular; si no hay, el apodo de la cuenta. */
+export function holderName(user: MercadoPagoUser): string | null {
+  const full = [clean(user.first_name), clean(user.last_name)]
+    .filter(Boolean)
+    .join(' ');
+  const name = full || clean(user.nickname);
+  return name ? name.slice(0, 120) : null;
+}
+
+/** `juan.perez@gmail.com` → `ju***@gmail.com`. */
+export function maskEmail(email: unknown): string | null {
+  const value = clean(email);
+  const at = value.lastIndexOf('@');
+  if (at < 1 || at === value.length - 1) return null;
+  const local = value.slice(0, at);
+  const visible = local.length > 2 ? local.slice(0, 2) : local.slice(0, 1);
+  return `${visible}***${value.slice(at)}`.slice(0, 120);
 }

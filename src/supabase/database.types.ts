@@ -1423,6 +1423,8 @@ export type Database = {
         Row: {
           access_token_enc: string | null;
           created_at: string;
+          holder_email_masked: string | null;
+          holder_name: string | null;
           last_error: string | null;
           last_refreshed_at: string | null;
           linked_at: string | null;
@@ -1444,6 +1446,8 @@ export type Database = {
         Insert: {
           access_token_enc?: string | null;
           created_at?: string;
+          holder_email_masked?: string | null;
+          holder_name?: string | null;
           last_error?: string | null;
           last_refreshed_at?: string | null;
           linked_at?: string | null;
@@ -1464,6 +1468,8 @@ export type Database = {
         Update: {
           access_token_enc?: string | null;
           created_at?: string;
+          holder_email_masked?: string | null;
+          holder_name?: string | null;
           last_error?: string | null;
           last_refreshed_at?: string | null;
           linked_at?: string | null;

@@ -10,6 +10,8 @@ import {
 } from '../common/crypto/data-encryption';
 import { PrismaService } from '../prisma/prisma.service';
 import {
+  holderName,
+  maskEmail,
   MercadoPagoAccountService,
   NoPaymentAccountError,
   OAuthError,
@@ -58,6 +60,36 @@ function okFetch(body: unknown) {
     text: () => Promise.resolve(JSON.stringify(body)),
   });
 }
+
+/** `/oauth/token` responde los tokens y `/users/me`, el titular (o falla). */
+function fetchWithUser(tokens: unknown, user: object | null) {
+  return jest.fn((url: string) => {
+    if (url.endsWith('/users/me')) {
+      return Promise.resolve(
+        user === null
+          ? { ok: false, status: 500, text: () => Promise.resolve('caído') }
+          : {
+              ok: true,
+              status: 200,
+              text: () => Promise.resolve(JSON.stringify(user)),
+            },
+      );
+    }
+    return Promise.resolve({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve(JSON.stringify(tokens)),
+    });
+  });
+}
+
+const USER = {
+  id: 3250900469,
+  nickname: 'JUANPEREZ123',
+  first_name: 'Juan',
+  last_name: 'Pérez',
+  email: 'juan.perez@gmail.com',
+};
 
 describe('MercadoPagoAccountService', () => {
   let service: MercadoPagoAccountService;
@@ -231,6 +263,42 @@ describe('MercadoPagoAccountService', () => {
   });
 
   describe('completeLink', () => {
+    it('guarda el titular de la cuenta, con el email enmascarado', async () => {
+      const state = await start();
+      global.fetch = fetchWithUser(tokenResponse(), USER);
+
+      await service.completeLink({ code: 'TG-code', state }, NOW);
+
+      expect(row).toMatchObject({
+        status: 'VINCULADA',
+        holder_name: 'Juan Pérez',
+        holder_email_masked: 'ju***@gmail.com',
+      });
+      const me = (global.fetch as jest.Mock).mock.calls.find(([url]) =>
+        String(url).endsWith('/users/me'),
+      );
+      expect(me?.[1].headers.Authorization).toBe(
+        'Bearer TEST-access-del-profesional',
+      );
+    });
+
+    it('si MercadoPago no devuelve el titular, vincula igual sin él', async () => {
+      const state = await start();
+      global.fetch = fetchWithUser(tokenResponse(), null);
+
+      const target = await service.completeLink(
+        { code: 'TG-code', state },
+        NOW,
+      );
+
+      expect(target).toContain('vinculacion=ok');
+      expect(row).toMatchObject({
+        status: 'VINCULADA',
+        holder_name: null,
+        holder_email_masked: null,
+      });
+    });
+
     it('canjea el code, guarda los tokens cifrados y vuelve a la web', async () => {
       const state = await start();
       global.fetch = okFetch(tokenResponse());
@@ -333,6 +401,30 @@ describe('MercadoPagoAccountService', () => {
   });
 
   describe('getStatus y unlink', () => {
+    it('muestra el titular mientras está vinculada y lo borra al desvincular', async () => {
+      const state = await start();
+      global.fetch = fetchWithUser(tokenResponse(), USER);
+      await service.completeLink({ code: 'TG-code', state }, NOW);
+      const onlySelected = ({ select }: { select: Record<string, boolean> }) =>
+        Promise.resolve(
+          Object.fromEntries(Object.keys(select).map((k) => [k, row?.[k]])),
+        );
+      prisma.professionalPaymentAccount.findUnique.mockImplementationOnce(
+        onlySelected,
+      );
+
+      await expect(service.getStatus(PRO)).resolves.toMatchObject({
+        holderName: 'Juan Pérez',
+        holderEmail: 'ju***@gmail.com',
+      });
+
+      await service.unlink(PRO, NOW);
+      expect(row).toMatchObject({
+        holder_name: null,
+        holder_email_masked: null,
+      });
+    });
+
     it('sin fila, SIN_VINCULAR', async () => {
       await expect(service.getStatus(PRO)).resolves.toMatchObject({
         available: true,
@@ -446,6 +538,27 @@ describe('MercadoPagoAccountService', () => {
         { professional_id: PRO },
       ]);
     }
+
+    it('al renovar actualiza el titular, y si no llega deja el que había', async () => {
+      const state = await start();
+      global.fetch = fetchWithUser(tokenResponse({ expires_in: 86_400 }), USER);
+      await service.completeLink({ code: 'TG-code', state }, NOW);
+      prisma.professionalPaymentAccount.findMany.mockResolvedValue([
+        { professional_id: PRO },
+      ]);
+
+      global.fetch = fetchWithUser(tokenResponse({ expires_in: 86_400 }), {
+        ...USER,
+        first_name: 'Juan Carlos',
+      });
+      await service.refreshExpiring(NOW);
+      expect(row?.holder_name).toBe('Juan Carlos Pérez');
+
+      global.fetch = fetchWithUser(tokenResponse({ expires_in: 86_400 }), null);
+      await service.refreshExpiring(NOW);
+      expect(row?.holder_name).toBe('Juan Carlos Pérez');
+      expect(row?.holder_email_masked).toBe('ju***@gmail.com');
+    });
 
     it('renueva los que vencen pronto y guarda el token nuevo cifrado', async () => {
       await linked(86_400);
@@ -837,5 +950,24 @@ describe('MercadoPagoTokenCipher', () => {
     expect(cipher.decrypt(PRO, 'access_token', stored)).toBe('APP_USR-secreto');
     expect(() => cipher.decrypt(OTHER_PRO, 'access_token', stored)).toThrow();
     expect(() => cipher.decrypt(PRO, 'refresh_token', stored)).toThrow();
+  });
+});
+
+describe('titular de la cuenta', () => {
+  it('arma el nombre y si no hay usa el apodo', () => {
+    expect(holderName({ first_name: ' Juan ', last_name: 'Pérez' })).toBe(
+      'Juan Pérez',
+    );
+    expect(holderName({ first_name: '', nickname: 'CONSULTORIO_JP' })).toBe(
+      'CONSULTORIO_JP',
+    );
+    expect(holderName({})).toBeNull();
+  });
+
+  it('enmascara el email', () => {
+    expect(maskEmail('juan.perez@gmail.com')).toBe('ju***@gmail.com');
+    expect(maskEmail('jp@x.com')).toBe('j***@x.com');
+    expect(maskEmail('sin-arroba')).toBeNull();
+    expect(maskEmail(undefined)).toBeNull();
   });
 });

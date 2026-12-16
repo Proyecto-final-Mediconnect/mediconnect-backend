@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- Linked MercadoPago account: on linking and on every token refresh the backend reads
+  the account holder (`GET /users/me`) and stores their name and a masked email
+  (`ju***@gmail.com`), returned as `holderName` and `holderEmail` so the professional
+  can recognize which account they linked. A failed lookup never blocks linking.
+  Unlinking clears them. Migration `20261216000000_titular_cuenta_mp`.
 - AI draft of a clinical record entry from a study PDF the patient uploaded
   (off by default, `AI_STUDY_DRAFTS_ENABLED`). The professional asks for it,
   reviews the pseudonymized text before anything is sent, and compares, fixes
