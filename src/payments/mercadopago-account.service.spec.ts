@@ -62,8 +62,8 @@ function okFetch(body: unknown) {
 }
 
 /** `/oauth/token` responde los tokens y `/users/me`, el titular (o falla). */
-function fetchWithUser(tokens: unknown, user: object | null) {
-  return jest.fn((url: string) => {
+function fetchWithUser(tokens: unknown, user: object | null): typeof fetch {
+  const mock = jest.fn((url: string) => {
     if (url.endsWith('/users/me')) {
       return Promise.resolve(
         user === null
@@ -81,6 +81,7 @@ function fetchWithUser(tokens: unknown, user: object | null) {
       text: () => Promise.resolve(JSON.stringify(tokens)),
     });
   });
+  return mock as unknown as typeof fetch;
 }
 
 const USER = {
