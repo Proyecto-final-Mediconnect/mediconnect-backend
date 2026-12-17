@@ -561,6 +561,76 @@ describe('MercadoPagoAccountService', () => {
       expect(row?.holder_email_masked).toBe('ju***@gmail.com');
     });
 
+    /** Renueva, y corre `during` mientras MercadoPago responde el titular. */
+    function fetchDuringHolder(during: () => Promise<void> | void) {
+      const base = fetchWithUser(
+        tokenResponse({ access_token: 'TEST-access-nuevo' }),
+        USER,
+      );
+      return (async (url: string) => {
+        if (url.endsWith('/users/me')) await during();
+        return base(url);
+      }) as typeof fetch;
+    }
+
+    it('guarda el token renovado antes de consultar el titular', async () => {
+      await linked(86_400);
+      let stored = '';
+      global.fetch = fetchDuringHolder(() => {
+        stored = cipher.decrypt(
+          PRO,
+          'access_token',
+          row?.access_token_enc as string,
+        );
+      });
+
+      await service.refreshExpiring(NOW);
+
+      expect(stored).toBe('TEST-access-nuevo');
+      expect(row?.holder_name).toBe('Juan Pérez');
+    });
+
+    it('si desvincula mientras se consulta el titular, queda desvinculada', async () => {
+      await linked(86_400);
+      global.fetch = fetchDuringHolder(async () => {
+        await service.unlink(PRO, NOW);
+      });
+
+      await service.refreshExpiring(NOW);
+
+      expect(row).toMatchObject({
+        status: 'DESVINCULADA',
+        access_token_enc: null,
+        refresh_token_enc: null,
+        holder_name: null,
+        holder_email_masked: null,
+      });
+    });
+
+    it('solo actualiza el titular de la misma cuenta, y si no se puede guardar renueva igual', async () => {
+      await linked(86_400);
+      global.fetch = fetchDuringHolder(() => undefined);
+      prisma.professionalPaymentAccount.updateMany.mockRejectedValueOnce(
+        new Error('base caída'),
+      );
+
+      await expect(service.refreshExpiring(NOW)).resolves.toMatchObject({
+        refreshed: 1,
+        failed: 0,
+      });
+
+      expect(prisma.professionalPaymentAccount.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            professional_id: PRO,
+            mp_user_id: String(tokenResponse().user_id),
+            status: 'VINCULADA',
+          },
+        }),
+      );
+      expect(row).toMatchObject({ status: 'VINCULADA', refresh_failures: 0 });
+    });
+
     it('renueva los que vencen pronto y guarda el token nuevo cifrado', async () => {
       await linked(86_400);
       global.fetch = okFetch(

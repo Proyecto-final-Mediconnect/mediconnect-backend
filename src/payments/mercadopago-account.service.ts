@@ -591,7 +591,7 @@ export class MercadoPagoAccountService {
   ): Promise<'refreshed' | 'revoked' | 'failed'> {
     const row = await this.prisma.professionalPaymentAccount.findUnique({
       where: { professional_id: professionalId },
-      select: { refresh_token_enc: true, status: true },
+      select: { refresh_token_enc: true, status: true, mp_user_id: true },
     });
     if (!row?.refresh_token_enc) return 'failed';
     if (!this.isAvailable()) {
@@ -600,6 +600,7 @@ export class MercadoPagoAccountService {
     }
 
     let refreshToken: string;
+    let accessToken: string;
     try {
       refreshToken = this.cipher.decrypt(
         professionalId,
@@ -618,20 +619,11 @@ export class MercadoPagoAccountService {
         grant_type: 'refresh_token',
         refresh_token: refreshToken,
       });
-      // Se actualiza si cambió (y completa las cuentas vinculadas antes de que
-      // existiera). Si MercadoPago no lo devuelve, queda el que había.
-      const holder = await this.fetchHolder(
-        professionalId,
-        tokens.access_token,
-      );
+      accessToken = tokens.access_token;
       await this.prisma.professionalPaymentAccount.update({
         where: { professional_id: professionalId },
         data: {
           status: 'VINCULADA',
-          ...(holder && {
-            holder_name: holder.name,
-            holder_email_masked: holder.emailMasked,
-          }),
           ...this.tokenData(professionalId, tokens, now),
           last_refreshed_at: now,
           last_error: null,
@@ -644,6 +636,7 @@ export class MercadoPagoAccountService {
     if (row.status !== 'VINCULADA') {
       await this.notices.paymentAccountRestored(professionalId, now);
     }
+    await this.refreshHolder(professionalId, row.mp_user_id, accessToken);
     return 'refreshed';
   }
 
@@ -764,6 +757,40 @@ export class MercadoPagoAccountService {
         `No se pudo leer el titular de la cuenta de MercadoPago del profesional ${professionalId}: ${describe(error)}`,
       );
       return null;
+    }
+  }
+
+  /**
+   * Actualiza el titular si cambió (y completa las cuentas vinculadas antes de
+   * que existiera). Si MercadoPago no lo devuelve, queda el que había.
+   *
+   * Va **después** de guardar el token renovado: la consulta puede tardar, y un
+   * reinicio en el medio perdería el token nuevo. Solo escribe si la cuenta sigue
+   * vinculada y es la misma: en el medio la pudo desvincular o cambiar. Nunca tira.
+   */
+  private async refreshHolder(
+    professionalId: string,
+    mpUserId: string | null,
+    accessToken: string,
+  ): Promise<void> {
+    const holder = await this.fetchHolder(professionalId, accessToken);
+    if (!holder) return;
+    try {
+      await this.prisma.professionalPaymentAccount.updateMany({
+        where: {
+          professional_id: professionalId,
+          mp_user_id: mpUserId,
+          status: 'VINCULADA',
+        },
+        data: {
+          holder_name: holder.name,
+          holder_email_masked: holder.emailMasked,
+        },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `No se pudo guardar el titular de la cuenta de MercadoPago del profesional ${professionalId}: ${describe(error)}`,
+      );
     }
   }
 
