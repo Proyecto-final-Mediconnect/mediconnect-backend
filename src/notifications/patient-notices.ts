@@ -188,6 +188,78 @@ export function patientNoticeText(
   };
 }
 
+/**
+ * El mail del turno que el profesional no puede atender. A diferencia de la
+ * campanita y el push, que entran en dos líneas, acá hay lugar para explicar
+ * qué pasó, con qué motivo, y qué puede hacer el paciente.
+ */
+export function professionalCancellationEmail(data: PatientNoticeData): {
+  subject: string;
+  eyebrow: string;
+  title: string;
+  body: string;
+  details: { label: string; value: string }[];
+  closing: string[];
+  note?: string;
+} {
+  const pro = data.professional ?? 'el profesional';
+  const when = formatWhen(data.scheduledAt);
+  const del = when ? ` del ${when}` : '';
+  const details = (fecha: string) => [
+    ...(data.professional
+      ? [{ label: 'Profesional', value: data.professional }]
+      : []),
+    ...(when ? [{ label: fecha, value: `${when} (hora de Argentina)` }] : []),
+    ...(data.reason ? [{ label: 'Motivo', value: data.reason }] : []),
+  ];
+
+  if (data.outcome === 'CANCELADO') {
+    return {
+      subject: `Se canceló tu reserva con ${pro}`,
+      eyebrow: 'Reserva cancelada',
+      title: 'Se canceló tu reserva',
+      body: `Lamentamos avisarte que se canceló la reserva que tenías con ${pro}.`,
+      details: details('Reserva'),
+      closing: [
+        'Como todavía no estaba paga, no se te cobró nada. Podés reservar otro turno cuando quieras.',
+      ],
+    };
+  }
+
+  const copy =
+    data.reprogramCause === 'AUSENCIA_PROFESIONAL'
+      ? {
+          subject: `Tu consulta con ${pro} no se realizó`,
+          eyebrow: 'Consulta no realizada',
+          title: 'Tu consulta no se realizó',
+          body: `Lamentamos lo que pasó con tu consulta: ${pro} no se conectó a la videollamada en el horario acordado.`,
+        }
+      : data.reprogramCause === 'FALLA_TECNICA'
+        ? {
+            subject: `Tu consulta con ${pro} no se pudo completar`,
+            eyebrow: 'Consulta no realizada',
+            title: 'Tu consulta no se pudo completar',
+            body: `Lamentamos lo que pasó con tu consulta: ${pro} informó que no se pudo hacer por una falla técnica.`,
+          }
+        : {
+            subject: `${data.professional ?? 'Tu profesional'} canceló tu turno${del}`,
+            eyebrow: 'Turno cancelado',
+            title: 'Tu turno fue cancelado',
+            body: `Lamentamos avisarte que ${pro} tuvo que cancelar el turno que tenías reservado.`,
+          };
+  const deadline = formatWhen(data.deadline);
+  return {
+    ...copy,
+    details: details('Turno'),
+    closing: [
+      'Tu pago está a salvo. Podés elegir otro horario con el mismo profesional sin volver a pagar, o pedir el reembolso del 100 %.',
+    ],
+    note: deadline
+      ? `Tenés tiempo para elegir hasta el ${deadline} (hora de Argentina). Si no elegís, te devolvemos el 100 % automáticamente.`
+      : undefined,
+  };
+}
+
 /** Qué pasa con la plata, según el estado del reembolso al momento del aviso. */
 function refundSuffix(status?: string): string {
   if (status === 'RECHAZADO') {

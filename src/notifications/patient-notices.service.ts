@@ -11,6 +11,7 @@ import {
   type PatientNoticeType,
   type ProfessionalCancellationOutcome,
   patientNoticeText,
+  professionalCancellationEmail,
 } from './patient-notices';
 import { PushService } from './push.service';
 
@@ -272,7 +273,10 @@ export class PatientNoticesService {
   ): Promise<void> {
     if (!this.email.isConfigured()) return;
     try {
-      const { title, body } = patientNoticeText(type, data);
+      const content =
+        type === 'TURNO_CANCELADO_PROFESIONAL'
+          ? professionalCancellationEmail(data)
+          : patientNoticeText(type, data);
       const eligir =
         (type === 'TURNO_CANCELADO_PROFESIONAL' &&
           data.outcome === 'A_REPROGRAMAR') ||
@@ -281,9 +285,8 @@ export class PatientNoticesService {
       await this.email.send({
         to: a.patient.profile.email,
         ...renderNoticeEmail({
-          greeting: `Hola ${a.patient.first_name}:`,
-          title,
-          body,
+          greeting: `Hola, ${a.patient.first_name}:`,
+          ...content,
           url: this.webUrl(`/turnos/${a.id}`),
           label: eligir ? 'Elegir qué hacer con mi turno' : 'Ver el turno',
         }),

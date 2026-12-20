@@ -1,4 +1,5 @@
 import { AR_TIMEZONE, toLocalDateTime } from '../common/time/argentina-time';
+import { renderEmailLayout } from './email-layout';
 
 /** Tipos de aviso de turno que se mandan por email (enum `notification_type`). */
 export type AppointmentEmailKind =
@@ -36,8 +37,8 @@ const LONG_DATE = new Intl.DateTimeFormat('es-AR', {
 /**
  * Arma el email de un aviso de turno, en HTML y en texto plano.
  *
- * Los nombres vienen de la base y los cargan los propios usuarios: se escapan
- * antes de meterlos en el HTML. Sin eso, un profesional que se pusiera
+ * Los nombres vienen de la base y los cargan los propios usuarios:
+ * `renderEmailLayout` los escapa antes de meterlos en el HTML. Sin eso, un profesional que se pusiera
  * `<a href=…>` en el apellido inyectaría un link en el mail de cada paciente.
  * El asunto y el texto plano no se interpretan como HTML, así que van sin
  * escapar.
@@ -51,26 +52,36 @@ export function renderAppointmentEmail(
   const when = `el ${date} a las ${startTime} (hora de Argentina)`;
   const pro = data.professionalName;
 
-  const copy: Record<AppointmentEmailKind, { subject: string; lead: string }> =
-    {
-      TURNO_RESERVADO: {
-        subject: `Tu turno con ${pro} está confirmado`,
-        lead: `Recibimos el pago y tu turno con ${pro} quedó confirmado para ${when}.`,
-      },
-      RECORDATORIO_24H: {
-        subject: `Recordatorio: tu turno con ${pro} es mañana`,
-        lead: `Te recordamos que tenés turno con ${pro} ${when}.`,
-      },
-      RECORDATORIO_1H: {
-        subject: `Tu turno con ${pro} empieza en una hora`,
-        lead: `Tu turno con ${pro} empieza en una hora, a las ${startTime} (hora de Argentina).`,
-      },
-      RESENA_PEDIDA: {
-        subject: `¿Cómo fue tu consulta con ${pro}?`,
-        lead: `Contanos cómo te fue en tu consulta con ${pro} del ${date}.`,
-      },
-    };
-  const { subject, lead } = copy[kind];
+  const copy: Record<
+    AppointmentEmailKind,
+    { subject: string; eyebrow: string; title: string; lead: string }
+  > = {
+    TURNO_RESERVADO: {
+      subject: `Tu turno con ${pro} está confirmado`,
+      eyebrow: 'Turno confirmado',
+      title: 'Tu turno está confirmado',
+      lead: `Recibimos el pago y tu turno con ${pro} quedó confirmado para ${when}.`,
+    },
+    RECORDATORIO_24H: {
+      subject: `Recordatorio: tu turno con ${pro} es mañana`,
+      eyebrow: 'Recordatorio',
+      title: 'Tu turno es mañana',
+      lead: `Te recordamos que tenés turno con ${pro} ${when}.`,
+    },
+    RECORDATORIO_1H: {
+      subject: `Tu turno con ${pro} empieza en una hora`,
+      eyebrow: 'Recordatorio',
+      title: 'Tu turno empieza en una hora',
+      lead: `Tu turno con ${pro} empieza en una hora, a las ${startTime} (hora de Argentina).`,
+    },
+    RESENA_PEDIDA: {
+      subject: `¿Cómo fue tu consulta con ${pro}?`,
+      eyebrow: 'Tu opinión',
+      title: '¿Cómo fue tu consulta?',
+      lead: `Contanos cómo te fue en tu consulta con ${pro} del ${date}.`,
+    },
+  };
+  const { subject, eyebrow, title, lead } = copy[kind];
   const pideResena = kind === 'RESENA_PEDIDA';
 
   const details = pideResena
@@ -97,7 +108,7 @@ export function renderAppointmentEmail(
     kind === 'TURNO_RESERVADO' ? data.googleCalendarUrl : undefined;
 
   const text = [
-    `Hola ${data.patientFirstName}:`,
+    `Hola, ${data.patientFirstName}:`,
     '',
     lead,
     details,
@@ -108,26 +119,25 @@ export function renderAppointmentEmail(
     'MediConnect',
   ].join('\n');
 
-  const html = `<!doctype html>
-<html lang="es">
-  <body style="font-family: Arial, sans-serif; color: #1f2937; line-height: 1.5;">
-    <p>Hola ${escapeHtml(data.patientFirstName)}:</p>
-    <p>${escapeHtml(lead)}</p>
-    <p>${escapeHtml(details)}</p>
-    ${
-      calendar
-        ? `<p><a href="${escapeHtml(calendar)}" style="display: inline-block; padding: 8px 16px; border: 1px solid #1f2937; border-radius: 6px; color: #1f2937; text-decoration: none;">Agregar a Google Calendar</a></p>`
-        : ''
-    }
-    ${cancel ? `<p>${escapeHtml(cancel)}</p>` : ''}
-    ${
-      link.url
-        ? `<p><a href="${escapeHtml(link.url)}">${escapeHtml(link.label)}</a></p>`
-        : ''
-    }
-    <p style="color: #6b7280;">MediConnect</p>
-  </body>
-</html>`;
+  const html = renderEmailLayout({
+    eyebrow,
+    title,
+    greeting: `Hola, ${data.patientFirstName}:`,
+    paragraphs: [lead, details],
+    details: pideResena
+      ? undefined
+      : [
+          { label: 'Profesional', value: pro },
+          { label: 'Día', value: capitalize(date) },
+          { label: 'Hora', value: `${startTime} (hora de Argentina)` },
+          { label: 'Duración', value: `${data.durationMinutes} minutos` },
+        ],
+    action: link.url ? { label: link.label, url: link.url } : null,
+    secondaryAction: calendar
+      ? { label: 'Agregar a Google Calendar', url: calendar }
+      : null,
+    note: cancel,
+  });
 
   return { subject, html, text };
 }
@@ -140,41 +150,49 @@ export interface NoticeEmailData {
   /** Link a la pantalla donde se actúa, o `null` si no hay `WEB_ORIGIN` válido. */
   url: string | null;
   label: string;
+  /** Si no viene, el asunto es el título. */
+  subject?: string;
+  eyebrow?: string;
+  details?: { label: string; value: string }[];
+  /** Párrafos después del recuadro de datos. */
+  closing?: string[];
+  note?: string;
 }
 
 /**
  * El mail de un aviso: el mismo título y texto que la campanita, con un botón a
- * la pantalla del turno. Escapa todo lo que va al HTML.
+ * la pantalla del turno. Los que necesitan explicar más suman datos y párrafos. `renderEmailLayout` escapa todo lo que va al HTML.
  */
 export function renderNoticeEmail(data: NoticeEmailData): RenderedEmail {
-  const { greeting, title, body, url, label } = data;
+  const { greeting, title, body, url, label, details, closing, note } = data;
   return {
-    subject: title,
+    subject: data.subject ?? title,
     text: [
       greeting,
       '',
       body,
+      ...(details?.length
+        ? ['', ...details.map((d) => `${d.label}: ${d.value}`)]
+        : []),
+      ...(closing?.length ? ['', ...closing] : []),
       ...(url ? ['', `${label}: ${url}`] : []),
+      ...(note ? ['', note] : []),
       '',
       'MediConnect',
     ].join('\n'),
-    html: `<!doctype html>
-<html lang="es">
-  <body style="font-family: Arial, sans-serif; color: #1f2937; line-height: 1.5;">
-    <p>${escapeHtml(greeting)}</p>
-    <p>${escapeHtml(body)}</p>
-    ${url ? `<p><a href="${escapeHtml(url)}">${escapeHtml(label)}</a></p>` : ''}
-    <p style="color: #6b7280;">MediConnect</p>
-  </body>
-</html>`,
+    html: renderEmailLayout({
+      eyebrow: data.eyebrow ?? 'Aviso de MediConnect',
+      title,
+      greeting,
+      paragraphs: [body],
+      details,
+      closing,
+      note,
+      action: url ? { label, url } : null,
+    }),
   };
 }
 
-export function escapeHtml(value: string): string {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
+function capitalize(value: string): string {
+  return value.charAt(0).toUpperCase() + value.slice(1);
 }
