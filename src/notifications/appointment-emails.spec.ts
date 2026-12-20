@@ -1,4 +1,7 @@
-import { renderAppointmentEmail } from './appointment-emails';
+import {
+  renderAppointmentEmail,
+  renderNoticeEmail,
+} from './appointment-emails';
 
 /** ENG-68 — contenido de los emails de turno. */
 
@@ -54,6 +57,18 @@ describe('renderAppointmentEmail', () => {
     expect(email.text).not.toContain('Mis turnos:');
   });
 
+  it('usa la plantilla de la marca y muestra los datos del turno', () => {
+    const { html } = renderAppointmentEmail('RECORDATORIO_24H', DATA);
+
+    expect(html).toContain(
+      'https://www.mediconnect.com.ar/logo-horizontal-light.png',
+    );
+    expect(html).toContain('Tu turno es mañana');
+    expect(html).toContain('>Martes, 20 de octubre<');
+    expect(html).toContain('>10:00 (hora de Argentina)<');
+    expect(html).toContain('>30 minutos<');
+  });
+
   describe('RESENA_PEDIDA (ENG-190)', () => {
     const conTurno = {
       ...DATA,
@@ -77,5 +92,30 @@ describe('renderAppointmentEmail', () => {
       expect(email.text).not.toMatch(/cancel/i);
       expect(email.text).not.toMatch(/unos minutos antes/i);
     });
+  });
+});
+
+describe('renderNoticeEmail', () => {
+  const NOTICE = {
+    greeting: 'Hola, Juan:',
+    title: 'Ana Gómez no va a poder atenderte',
+    body: 'Motivo: <b>urgencia</b>.',
+    url: 'https://app.test/turnos/1',
+    label: 'Ver el turno',
+  };
+
+  it('usa la misma plantilla, con el botón, y escapa el texto', () => {
+    const { html } = renderNoticeEmail(NOTICE);
+
+    expect(html).toContain('logo-horizontal-light.png');
+    expect(html).toContain('href="https://app.test/turnos/1"');
+    expect(html).toContain('&lt;b&gt;urgencia&lt;/b&gt;');
+    expect(html).not.toContain('<b>urgencia</b>');
+  });
+
+  it('sin URL sale sin botón', () => {
+    expect(renderNoticeEmail({ ...NOTICE, url: null }).html).not.toContain(
+      '<a ',
+    );
   });
 });

@@ -109,7 +109,9 @@ describe('PatientNoticesService (ENG-204)', () => {
 
       const mail = email.send.mock.calls[0][0];
       expect(mail.to).toBe('julian@test.local');
-      expect(mail.subject).toBe('Ana Pérez no va a poder atenderte');
+      expect(mail.subject).toBe(
+        'Ana Pérez canceló tu turno del lunes, 23 de noviembre a las 15:00',
+      );
       expect(mail.html).toContain(
         'https://mediconnect.test/turnos/' + APPOINTMENT,
       );
@@ -127,6 +129,43 @@ describe('PatientNoticesService (ENG-204)', () => {
           },
         }),
       );
+    });
+
+    it('el mail explica el motivo, las opciones y qué pasa si no elige', async () => {
+      await service.professionalCancelled(APPOINTMENT, 'A_REPROGRAMAR', NOW);
+
+      const { html, text } = email.send.mock.calls[0][0];
+      for (const version of [html, text]) {
+        expect(version).toContain('tuvo que cancelar el turno');
+        expect(version).toContain('Tengo un congreso ese día.');
+        expect(version).toContain('sin volver a pagar');
+        expect(version).toContain(
+          'hasta el lunes, 23 de noviembre a las 09:00',
+        );
+        expect(version).toContain('te devolvemos el 100 % automáticamente');
+      }
+    });
+
+    it('el mail de una reserva sin pagar no habla de reembolso', async () => {
+      await service.professionalCancelled(APPOINTMENT, 'CANCELADO', NOW);
+
+      const { subject, text } = email.send.mock.calls[0][0];
+      expect(subject).toBe('Se canceló tu reserva con Ana Pérez');
+      expect(text).toContain('no se te cobró nada');
+      expect(text).not.toContain('reembolso');
+    });
+
+    it('si el profesional no se conectó, el mail no dice que canceló', async () => {
+      prisma.appointment.findUnique.mockResolvedValue(
+        appointment({ reprogram_cause: 'AUSENCIA_PROFESIONAL' }),
+      );
+
+      await service.professionalCancelled(APPOINTMENT, 'A_REPROGRAMAR', NOW);
+
+      const { subject, text } = email.send.mock.calls[0][0];
+      expect(subject).toBe('Tu consulta con Ana Pérez no se realizó');
+      expect(text).toContain('no se conectó a la videollamada');
+      expect(text).not.toContain('Motivo');
     });
 
     it('sin mail configurado no manda mail, pero sí in-app y push', async () => {

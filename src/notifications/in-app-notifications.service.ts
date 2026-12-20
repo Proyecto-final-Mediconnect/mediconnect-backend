@@ -345,7 +345,7 @@ export class InAppNotificationsService {
       await this.email.send({
         to: appointment.patient.profile.email,
         ...renderNoticeEmail({
-          greeting: `Hola ${appointment.patient.first_name}:`,
+          greeting: `Hola, ${appointment.patient.first_name}:`,
           title: 'Reprogramaste tu turno',
           body: `Tu turno quedó para el ${day}/${month}/${year} a las ${startTime} (hora de Argentina). Abrí el adjunto para actualizar tu calendario.`,
           url: this.webUrl(`/turnos/${appointmentId}`),
@@ -441,7 +441,7 @@ export class InAppNotificationsService {
       await this.email.send({
         to: appointment.professional.profile.email,
         ...renderNoticeEmail({
-          greeting: `Hola ${appointment.professional.first_name}:`,
+          greeting: `Hola, ${appointment.professional.first_name}:`,
           title,
           body,
           url: this.webUrl(`/turnos/${appointmentId}`),
