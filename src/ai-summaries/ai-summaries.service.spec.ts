@@ -110,6 +110,25 @@ describe('AiSummariesService (ENG-79, ENG-153)', () => {
       });
     });
 
+    it('test_should_return_patient_id_given_saved_summary', async () => {
+      const t = setup(
+        summaryRow({
+          status: 'VALIDADO',
+          validated_at: new Date('2026-12-11T10:00:00.000Z'),
+          incorporated_entry_id: 'entry-1',
+        }),
+      );
+
+      const view = await t.service.get(PRO, CONSULTATION);
+
+      // ENG-297: con el paciente, la vista lleva a su historia clínica.
+      expect(view).toMatchObject({
+        state: 'VALIDADO',
+        entryId: 'entry-1',
+        patientId: PATIENT,
+      });
+    });
+
     it('test_should_only_look_up_own_consultations_given_professional', async () => {
       const t = setup();
 
@@ -235,7 +254,11 @@ describe('AiSummariesService (ENG-79, ENG-153)', () => {
         NOW,
         { aiAssisted: true },
       );
-      expect(view).toMatchObject({ state: 'VALIDADO', entryId: 'entry-1' });
+      expect(view).toMatchObject({
+        state: 'VALIDADO',
+        entryId: 'entry-1',
+        patientId: PATIENT,
+      });
       expect(t.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           action: 'AI_SUMMARY_VALIDATED',

@@ -53,6 +53,11 @@ export interface AiSummaryView {
   validatedAt: string | null;
   /** La entrada de la HC que se creó al aceptarlo. */
   entryId: string | null;
+  /**
+   * El paciente de la consulta, para que la vista del resumen guardado lleve a
+   * su historia clínica (ENG-297). El profesional ya lo conoce: es su turno.
+   */
+  patientId: string | null;
 }
 
 /**
@@ -133,6 +138,7 @@ export class AiSummariesService {
     }
 
     const view = baseView(consultationId, summary, hasAudio);
+    view.patientId = patientId;
     if (view.state !== 'LISTO') return view;
 
     const openValue = await this.cipher.openerFor(patientId);
@@ -280,6 +286,7 @@ export class AiSummariesService {
       generatedAt: summary.generated_at?.toISOString() ?? null,
       validatedAt: now.toISOString(),
       entryId,
+      patientId,
     };
   }
 
@@ -421,6 +428,7 @@ function emptyView(consultationId: string): AiSummaryView {
     generatedAt: null,
     validatedAt: null,
     entryId: null,
+    patientId: null,
   };
 }
 
