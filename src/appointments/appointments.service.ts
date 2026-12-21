@@ -279,6 +279,11 @@ export interface AppointmentRefundState {
    * paciente por fuera (transferencia). Solo con `status` PROCESADO.
    */
   returnedManually: boolean;
+  /**
+   * ENG-304: cuándo quedó devuelto, para fechar «Te devolvimos» en el detalle.
+   * El último de los devueltos; `null` si todavía no está PROCESADO o falta el dato.
+   */
+  processedAt: string | null;
 }
 
 /** Turno recién cancelado, con lo que se devolvió (ENG-65). */
@@ -1388,6 +1393,7 @@ export class AppointmentsService {
               select: {
                 amount: true,
                 status: true,
+                processed_at: true,
                 manual_returned_at: true,
                 payment: { select: { appointment_id: true } },
               },
@@ -1464,6 +1470,8 @@ export class AppointmentsService {
         ),
         status,
         returnedManually: status === 'PROCESADO' && list.some((r) => r.manual),
+        processedAt:
+          status === 'PROCESADO' ? ultimaDevolucion(devueltos) : null,
       });
     }
 
@@ -1615,4 +1623,22 @@ function assertWithinHorizon(date: string, now: Date): void {
       `Solo se pueden reservar turnos dentro de los próximos ${BOOKING_HORIZON_DAYS} días.`,
     );
   }
+}
+
+/**
+ * Cuándo se devolvió lo último (ENG-304). Un rechazado devuelto a mano se fecha
+ * con la devolución manual; uno de MercadoPago, con `processed_at`.
+ */
+function ultimaDevolucion(
+  refunds: {
+    manual: boolean;
+    processed_at?: Date | null;
+    manual_returned_at?: Date | null;
+  }[],
+): string | null {
+  const fechas = refunds
+    .map((r) => (r.manual ? r.manual_returned_at : r.processed_at))
+    .filter((d): d is Date => d instanceof Date);
+  if (fechas.length === 0) return null;
+  return new Date(Math.max(...fechas.map((d) => d.getTime()))).toISOString();
 }
