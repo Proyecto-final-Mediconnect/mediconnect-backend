@@ -2,7 +2,11 @@ import { Test, type TestingModule } from '@nestjs/testing';
 import { Prisma } from '../../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReviewsService } from '../reviews/reviews.service';
-import { CatalogService, normalizeSearch } from './catalog.service';
+import {
+  CatalogService,
+  normalizeSearch,
+  sortByRating,
+} from './catalog.service';
 import { ListProfessionalsQueryDto } from './dto/list-professionals-query.dto';
 
 type FindManyArgs = Prisma.ProfessionalFindManyArgs;
@@ -181,6 +185,47 @@ describe('CatalogService', () => {
           ],
         }),
       );
+    });
+
+    it('test_should_sort_by_price_given_orden_precio (ENG-294)', async () => {
+      await service.listProfessionals(query({ orden: 'precio-desc' }));
+
+      expect((findMany.mock.calls[0][0] as FindManyArgs).orderBy).toEqual([
+        { consultation_price: { sort: 'desc', nulls: 'last' } },
+        { last_name: 'asc' },
+        { first_name: 'asc' },
+        { profile_id: 'asc' },
+      ]);
+    });
+
+    it('test_should_sort_by_rating_given_orden_calificacion (ENG-294)', async () => {
+      const a = '11111111-1111-4111-8111-111111111111';
+      const b = '22222222-2222-4222-8222-222222222222';
+      const c = '33333333-3333-4333-8333-333333333333';
+      findMany
+        .mockResolvedValueOnce([
+          { profile_id: a },
+          { profile_id: b },
+          { profile_id: c },
+        ])
+        .mockResolvedValueOnce([
+          row({ profile_id: a, first_name: 'A' }),
+          row({ profile_id: b, first_name: 'B' }),
+          row({ profile_id: c, first_name: 'C' }),
+        ]);
+      ratingSummaries.mockResolvedValue(
+        new Map([
+          [a, { average: 4.2, count: 3 }],
+          [c, { average: 4.8, count: 7 }],
+        ]),
+      );
+
+      const res = await service.listProfessionals(
+        query({ orden: 'calificacion' }),
+      );
+
+      expect(res.data.map((p) => p.firstName)).toEqual(['C', 'A', 'B']);
+      expect(res.meta.total).toBe(3);
     });
 
     it('marca hasNextPage mientras queden páginas', async () => {
@@ -435,5 +480,22 @@ describe('CatalogService', () => {
       const args = findMany.mock.calls[0][0] as FindManyArgs;
       expect(args.where).toMatchObject({ profile_id: { in: [] } });
     });
+  });
+});
+
+describe('sortByRating (ENG-294)', () => {
+  it('mejor promedio, después más reseñas, sin reseñas al final y el nombre desempata', () => {
+    const ratings = new Map([
+      ['x', { average: 4.5, count: 2 }],
+      ['y', { average: 4.5, count: 9 }],
+      ['z', { average: 5, count: 1 }],
+    ]);
+    expect(sortByRating(['sin1', 'x', 'sin2', 'y', 'z'], ratings)).toEqual([
+      'z',
+      'y',
+      'x',
+      'sin1',
+      'sin2',
+    ]);
   });
 });
