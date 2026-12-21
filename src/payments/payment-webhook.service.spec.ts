@@ -57,6 +57,7 @@ function mpPayment(
     moneyReleaseDate: null,
     collectorId: null,
     marketplaceFee: null,
+    transactionAmountRefunded: 0,
     ...overrides,
   };
 }

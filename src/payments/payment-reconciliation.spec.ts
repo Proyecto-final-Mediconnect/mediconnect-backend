@@ -34,6 +34,7 @@ function reported(overrides: Partial<ReportedPayment> = {}): ReportedPayment {
     moneyReleaseDate: '2026-12-22T12:00:00.000-03:00',
     collectorId: '555',
     marketplaceFee: null,
+    transactionAmountRefunded: 0,
     ...overrides,
   };
 }
@@ -152,6 +153,91 @@ describe('comparePayment (ENG-254)', () => {
         actual: '2026-12-29T15:00:00.000Z',
       },
     ]);
+  });
+
+  describe('pagos reembolsados (ENG-290)', () => {
+    // Al reembolsar, MercadoPago adelanta la liberación al día del reembolso.
+    const otraFecha = { moneyReleaseDate: '2026-12-14T19:15:02.000-03:00' };
+
+    it('test_should_ignore_release_date_given_refunded_payment', () => {
+      const { discrepancies } = comparePayment(
+        recorded({ status: 'REEMBOLSADO' }),
+        reported({
+          status: 'refunded',
+          transactionAmountRefunded: 15000,
+          ...otraFecha,
+        }),
+      );
+      expect(discrepancies).toEqual([]);
+    });
+
+    it('test_should_ignore_release_date_given_partial_refund', () => {
+      // Un reembolso parcial deja el pago aprobado en los dos lados.
+      const { discrepancies } = comparePayment(
+        recorded(),
+        reported({ transactionAmountRefunded: 5000, ...otraFecha }),
+      );
+      expect(discrepancies).toEqual([]);
+    });
+
+    it('test_should_ignore_missing_release_date_given_refunded_payment', () => {
+      const { discrepancies } = comparePayment(
+        recorded({ status: 'REEMBOLSADO' }),
+        reported({ status: 'refunded', moneyReleaseDate: null }),
+      );
+      expect(discrepancies).toEqual([]);
+    });
+
+    it('test_should_flag_release_date_given_approved_payment', () => {
+      const { discrepancies } = comparePayment(recorded(), reported(otraFecha));
+      expect(discrepancies.map((d) => d.field)).toEqual(['money_release_date']);
+    });
+
+    it('test_should_flag_amount_mismatch_given_refunded_payment', () => {
+      const { discrepancies } = comparePayment(
+        recorded({ status: 'REEMBOLSADO' }),
+        reported({
+          status: 'refunded',
+          transactionAmount: 14000,
+          transactionAmountRefunded: 14000,
+          ...otraFecha,
+        }),
+      );
+      expect(discrepancies).toEqual([
+        { field: 'amount', expected: '15000.00', actual: '14000.00' },
+      ]);
+    });
+
+    it('test_should_flag_status_given_refund_not_recorded', () => {
+      // MercadoPago devolvió y nosotros no lo registramos: eso sí es alarma.
+      const { discrepancies } = comparePayment(
+        recorded(),
+        reported({
+          status: 'refunded',
+          transactionAmountRefunded: 15000,
+          ...otraFecha,
+        }),
+      );
+      expect(discrepancies.map((d) => d.field)).toEqual(['status']);
+    });
+
+    it('test_should_close_open_release_date_issue_given_refunded_payment', () => {
+      // Las dos alarmas falsas que hoy están abiertas se cierran solas en la
+      // próxima corrida: el pago se vuelve a mirar por tener una abierta.
+      const { discrepancies } = comparePayment(
+        recorded({ status: 'REEMBOLSADO' }),
+        reported({
+          status: 'refunded',
+          transactionAmountRefunded: 15000,
+          ...otraFecha,
+        }),
+      );
+      const changes = planIssueChanges(
+        [{ id: 'i1', field: 'money_release_date', expected: 'a', actual: 'b' }],
+        discrepancies,
+      );
+      expect(changes).toEqual({ create: [], update: [], resolve: ['i1'] });
+    });
   });
 
   it('test_should_not_record_release_date_given_same_day_other_time', () => {

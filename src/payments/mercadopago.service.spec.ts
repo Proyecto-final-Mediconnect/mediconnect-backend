@@ -398,6 +398,7 @@ describe('MercadoPagoService', () => {
         status: 'approved',
         statusDetail: 'accredited',
         transactionAmount: 15000,
+        transactionAmountRefunded: 0,
         currencyId: 'ARS',
         externalReference: APPOINTMENT_ID,
         paymentMethodId: 'visa',
