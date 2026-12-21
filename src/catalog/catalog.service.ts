@@ -2,7 +2,10 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
 import { ReviewsService, type RatingSummary } from '../reviews/reviews.service';
-import type { ListProfessionalsQueryDto } from './dto/list-professionals-query.dto';
+import type {
+  CatalogOrder,
+  ListProfessionalsQueryDto,
+} from './dto/list-professionals-query.dto';
 import { withoutOverdueDebt } from '../professional-debts/debt-rules';
 import { withPaymentAccount } from '../payments/split-rules';
 
@@ -123,46 +126,132 @@ export class CatalogService {
       where.profile_id = { in: ids };
     }
 
-    // Una sola transacción para que `total` y la página correspondan al mismo
-    // snapshot: con scroll infinito, un alta entre ambas queries desplazaría
-    // los resultados y el usuario vería un profesional repetido o salteado.
-    const [rows, total] = await this.prisma.$transaction([
+    if (query.orden === 'calificacion') {
+      return this.listByRating(where, page, limit);
+    }
+
+    // Página, total y calificaciones en paralelo y no en una transacción: desde
+    // Render cada ida y vuelta a la base cuesta ~180 ms, y la transacción las
+    // encadenaba (BEGIN, página, total, COMMIT y después las reseñas: ~1,5 s).
+    // Que `total` y la página salgan de snapshots distintos solo importa si
+    // alguien se da de alta justo entre las dos consultas; en un catálogo
+    // curado y chico, el costo de eso es mucho menor que la espera.
+    const [rows, total, ratings] = await Promise.all([
       this.prisma.professional.findMany({
         where,
         select: CARD_SELECT,
         // El tercer criterio desempata homónimos: sin un orden total, el
         // OFFSET de la página siguiente puede repetir u omitir filas.
-        orderBy: [
-          { last_name: 'asc' },
-          { first_name: 'asc' },
-          { profile_id: 'asc' },
-        ],
+        orderBy: orderByFor(query.orden),
         skip: (page - 1) * limit,
         take: limit,
       }),
       this.prisma.professional.count({ where }),
+      // Una sola consulta agrupada, no una por tarjeta.
+      this.reviews.ratingSummariesWhere(where),
     ]);
-
-    const totalPages = Math.ceil(total / limit);
-    // Una sola consulta agrupada para la página entera, no una por tarjeta.
-    const ratings = await this.reviews.ratingSummaries(
-      rows.map((r) => r.profile_id),
-    );
-
-    return {
-      data: rows.map((row) => ({
-        ...toCardView(row),
-        rating: ratings.get(row.profile_id) ?? null,
-      })),
-      meta: {
-        page,
-        limit,
-        total,
-        totalPages,
-        hasNextPage: page < totalPages,
-      },
-    };
+    return toPage(rows, ratings, total, page, limit);
   }
+
+  /**
+   * Orden por calificación (ENG-294). El promedio no es una columna: sale de
+   * agrupar las reseñas aprobadas, y Prisma no ordena por el promedio de una
+   * relación. El catálogo es curado y chico (decenas de profesionales), así que
+   * se ordenan en memoria los ids que pasan los filtros y se trae solo la
+   * página pedida. Sin reseñas va al final; el nombre desempata.
+   */
+  private async listByRating(
+    where: Prisma.ProfessionalWhereInput,
+    page: number,
+    limit: number,
+  ): Promise<ProfessionalListView> {
+    const [todos, ratings] = await Promise.all([
+      this.prisma.professional.findMany({
+        where,
+        select: { profile_id: true },
+        orderBy: orderByFor('nombre'),
+      }),
+      this.reviews.ratingSummariesWhere(where),
+    ]);
+    const ordenados = sortByRating(
+      todos.map((t) => t.profile_id),
+      ratings,
+    );
+    const pagina = ordenados.slice((page - 1) * limit, page * limit);
+    const filas = await this.prisma.professional.findMany({
+      where: { profile_id: { in: pagina } },
+      select: CARD_SELECT,
+    });
+    const porId = new Map(filas.map((f) => [f.profile_id, f]));
+    const rows = pagina
+      .map((id) => porId.get(id))
+      .filter((f): f is ProfessionalRow => f !== undefined);
+    return toPage(rows, ratings, ordenados.length, page, limit);
+  }
+}
+
+function toPage(
+  rows: ProfessionalRow[],
+  ratings: Map<string, RatingSummary>,
+  total: number,
+  page: number,
+  limit: number,
+): ProfessionalListView {
+  const totalPages = Math.ceil(total / limit);
+  return {
+    data: rows.map((row) => ({
+      ...toCardView(row),
+      rating: ratings.get(row.profile_id) ?? null,
+    })),
+    meta: {
+      page,
+      limit,
+      total,
+      totalPages,
+      hasNextPage: page < totalPages,
+    },
+  };
+}
+
+/** El `orderBy` de cada orden, siempre con un criterio total al final: sin
+ *  él, el OFFSET de la página siguiente puede repetir u omitir filas. */
+function orderByFor(
+  orden: CatalogOrder,
+): Prisma.ProfessionalOrderByWithRelationInput[] {
+  const porNombre: Prisma.ProfessionalOrderByWithRelationInput[] = [
+    { last_name: 'asc' },
+    { first_name: 'asc' },
+    { profile_id: 'asc' },
+  ];
+  if (orden === 'precio-asc' || orden === 'precio-desc') {
+    return [
+      {
+        consultation_price: {
+          sort: orden === 'precio-asc' ? 'asc' : 'desc',
+          nulls: 'last',
+        },
+      },
+      ...porNombre,
+    ];
+  }
+  return porNombre;
+}
+
+/**
+ * Mejor promedio primero; a igual promedio, más reseñas; sin reseñas al
+ * final. `ids` llega ordenado por nombre, y `sort` es estable: el nombre
+ * desempata.
+ */
+export function sortByRating(
+  ids: string[],
+  ratings: Map<string, RatingSummary>,
+): string[] {
+  return [...ids].sort((a, b) => {
+    const ra = ratings.get(a);
+    const rb = ratings.get(b);
+    if (!ra || !rb) return ra ? -1 : rb ? 1 : 0;
+    return rb.average - ra.average || rb.count - ra.count;
+  });
 }
 
 /**

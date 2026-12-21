@@ -5,6 +5,7 @@ import {
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
 import type { CreateReviewDto } from './dto/create-review.dto';
 import { containsContactInfo, isInappropriate } from './language-filter';
@@ -177,6 +178,31 @@ export class ReviewsService {
     const grupos = await this.prisma.review.groupBy({
       by: ['professional_id'],
       where: { professional_id: { in: professionalIds }, status: 'APROBADA' },
+      _avg: { rating: true },
+      _count: { _all: true },
+    });
+    return new Map(
+      grupos.map((g) => [
+        g.professional_id,
+        {
+          average: Math.round((g._avg.rating ?? 0) * 10) / 10,
+          count: g._count._all,
+        },
+      ]),
+    );
+  }
+
+  /**
+   * Lo mismo que `ratingSummaries`, pero para los profesionales que cumplen un
+   * filtro. El catálogo la pide en paralelo con la página, sin esperar a tener
+   * los ids: cada ida y vuelta a la base cuesta ~180 ms desde Render.
+   */
+  async ratingSummariesWhere(
+    professionals: Prisma.ProfessionalWhereInput,
+  ): Promise<Map<string, RatingSummary>> {
+    const grupos = await this.prisma.review.groupBy({
+      by: ['professional_id'],
+      where: { status: 'APROBADA', professional: professionals },
       _avg: { rating: true },
       _count: { _all: true },
     });
