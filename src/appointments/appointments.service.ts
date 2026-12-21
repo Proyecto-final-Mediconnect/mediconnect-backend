@@ -267,6 +267,11 @@ export interface AppointmentEarnings {
   /** Lo que recibe: precio − comisión − costo de MercadoPago − deuda. `null`
    *  hasta que MercadoPago informa el costo. */
   net: number | null;
+  /**
+   * Cuándo se acreditó el pago (ENG-301), para fechar «Pago acreditado» y
+   * «Quedó confirmado» en el detalle del turno. `null` si todavía no se acreditó.
+   */
+  paidAt: string | null;
 }
 
 /** El reembolso de un turno, tal como quedó registrado. */
@@ -1416,6 +1421,7 @@ export class AppointmentsService {
                 commission_percent: true,
                 mercadopago_fee: true,
                 debt_recovered_amount: true,
+                confirmed_at: true,
               },
             }),
       ]);
@@ -1560,6 +1566,7 @@ function earningsOf(
         commission_percent: Prisma.Decimal | null;
         mercadopago_fee: Prisma.Decimal | null;
         debt_recovered_amount: Prisma.Decimal | null;
+        confirmed_at?: Date | null;
       }
     | undefined,
 ): AppointmentEarnings {
@@ -1587,6 +1594,7 @@ function earningsOf(
     mercadopagoFee: breakdown.mercadopagoFee?.toNumber() ?? null,
     debtRecovered: debtRecovered.toNumber(),
     net: breakdown.net ? breakdown.net.minus(debtRecovered).toNumber() : null,
+    paidAt: payment?.confirmed_at?.toISOString() ?? null,
   };
 }
 
