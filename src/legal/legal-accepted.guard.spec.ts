@@ -4,6 +4,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { clearAccessCache } from '../auth/guards/access-cache';
 import { PrismaService } from '../prisma/prisma.service';
 import { LEGAL_NOT_ACCEPTED_MESSAGE, LEGAL_VERSION } from './legal';
 import {
@@ -55,6 +56,7 @@ describe('LegalAcceptedGuard', () => {
   beforeEach(() => {
     enabled = true;
     findUnique.mockReset();
+    clearAccessCache();
   });
 
   it('con la aplicación apagada deja pasar sin consultar la base', async () => {
@@ -125,5 +127,31 @@ describe('LegalAcceptedGuard', () => {
       UnauthorizedException,
     );
     expect(findUnique).not.toHaveBeenCalled();
+  });
+
+  describe('caché de la aceptación (ENG-298)', () => {
+    it('test_should_not_query_again_given_acceptance_already_seen', async () => {
+      findUnique.mockResolvedValue({ id: 'acc-1' });
+
+      await guard.canActivate(makeContext(Guarded, request));
+      await guard.canActivate(makeContext(Guarded, request));
+
+      expect(findUnique).toHaveBeenCalledTimes(1);
+    });
+
+    it('test_should_ask_every_time_given_not_accepted_yet', async () => {
+      // Sin aceptar no se cachea: en cuanto acepta, el próximo request pasa.
+      findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ id: 'acc-1' });
+
+      await expect(
+        guard.canActivate(makeContext(Guarded, request)),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        guard.canActivate(makeContext(Guarded, request)),
+      ).resolves.toBe(true);
+      expect(findUnique).toHaveBeenCalledTimes(2);
+    });
   });
 });

@@ -7,6 +7,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import type { PrismaService } from '../../prisma/prisma.service';
 import { ROLES_KEY } from '../decorators/roles.decorator';
+import { clearAccessCache, invalidateAccessCache } from './access-cache';
 import { RolesGuard } from './roles.guard';
 
 /** ENG-240 — el rol se lee de `profiles` y el guard falla cerrado. */
@@ -31,6 +32,7 @@ describe('RolesGuard', () => {
 
   beforeEach(() => {
     findUnique.mockReset();
+    clearAccessCache();
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
   });
 
@@ -82,5 +84,56 @@ describe('RolesGuard', () => {
     await expect(
       guard.canActivate(contextWith(['ADMINISTRADOR'])),
     ).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+
+  describe('caché del rol (ENG-298)', () => {
+    it('test_should_not_query_again_given_role_read_recently', async () => {
+      findUnique.mockResolvedValue({ role: 'ADMINISTRADOR', deleted_at: null });
+
+      await guard.canActivate(contextWith(['ADMINISTRADOR'], 'u1'));
+      await guard.canActivate(contextWith(['ADMINISTRADOR'], 'u1'));
+
+      expect(findUnique).toHaveBeenCalledTimes(1);
+    });
+
+    it('test_should_read_again_given_cache_expired', async () => {
+      findUnique.mockResolvedValue({ role: 'ADMINISTRADOR', deleted_at: null });
+      const now = Date.now();
+      const spy = jest.spyOn(Date, 'now').mockReturnValue(now);
+      await guard.canActivate(contextWith(['ADMINISTRADOR'], 'u1'));
+      spy.mockReturnValue(now + 31_000);
+      await guard.canActivate(contextWith(['ADMINISTRADOR'], 'u1'));
+
+      expect(findUnique).toHaveBeenCalledTimes(2);
+    });
+
+    it('test_should_deny_at_once_given_account_deleted', async () => {
+      findUnique.mockResolvedValueOnce({ role: 'PACIENTE', deleted_at: null });
+      await guard.canActivate(contextWith(['PACIENTE'], 'u1'));
+
+      // La baja invalida el caché: el siguiente request ve la cuenta borrada.
+      invalidateAccessCache('u1');
+      findUnique.mockResolvedValueOnce({
+        role: 'PACIENTE',
+        deleted_at: new Date(),
+      });
+
+      await expect(
+        guard.canActivate(contextWith(['PACIENTE'], 'u1')),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+    });
+
+    it('test_should_not_cache_given_missing_profile', async () => {
+      findUnique.mockResolvedValue(null);
+
+      await expect(
+        guard.canActivate(contextWith(['PACIENTE'], 'u2')),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+      await expect(
+        guard.canActivate(contextWith(['PACIENTE'], 'u2')),
+      ).rejects.toBeInstanceOf(ForbiddenException);
+
+      expect(findUnique).toHaveBeenCalledTimes(2);
+    });
   });
 });

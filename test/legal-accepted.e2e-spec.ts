@@ -16,6 +16,7 @@ import { LegalEnforcement } from './../src/legal/legal-enforcement';
 import { SkipLegal } from './../src/legal/skip-legal.decorator';
 import { PrismaService } from './../src/prisma/prisma.service';
 import { SupabaseService } from './../src/supabase/supabase.service';
+import { clearAccessCache } from '../src/auth/guards/access-cache';
 
 const ISSUER = 'https://project-ref.supabase.co/auth/v1';
 const SUB = 'user-id-123';
@@ -51,6 +52,8 @@ describe('Aceptación legal exigida en el backend (e2e, ENG-140)', () => {
   });
 
   beforeEach(async () => {
+    // ENG-298: cada caso arma su usuario; que no herede el rol ni la aceptación.
+    clearAccessCache();
     acceptanceFindUnique.mockReset();
     profileFindUnique.mockReset();
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -207,6 +210,8 @@ describe('Aceptación legal registrada pero NO exigida (e2e, ENG-140)', () => {
   });
 
   beforeEach(async () => {
+    // ENG-298: cada caso arma su usuario; que no herede el rol ni la aceptación.
+    clearAccessCache();
     acceptanceFindUnique.mockReset();
     profileFindUnique.mockReset();
     const moduleFixture: TestingModule = await Test.createTestingModule({
