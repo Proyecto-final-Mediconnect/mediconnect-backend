@@ -86,7 +86,10 @@ export class MediPassController {
   @Get('me/historial')
   getMyHistory(@Req() req: Request, @Query() query: MediPassHistoryQueryDto) {
     const { userId } = requireAuth(req);
-    return this.medipass.getMyHistory(userId, query.pagina);
+    return this.medipass.getMyHistory(userId, query.pagina, undefined, {
+      from: query.from,
+      to: query.to,
+    });
   }
 
   /**

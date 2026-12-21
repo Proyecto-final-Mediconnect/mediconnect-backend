@@ -688,6 +688,26 @@ describe('MediPassService', () => {
       );
     });
 
+    it('test_should_filter_sessions_by_date_given_from_and_to', async () => {
+      // ENG-294: filtra por el inicio de cada acceso, en días de Argentina.
+      await service.getMyHistory(PATIENT, 1, NOW, {
+        from: '2026-10-01',
+        to: '2026-10-20',
+      });
+
+      expect(prisma.mediPassSession.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            patient_id: PATIENT,
+            started_at: {
+              gte: new Date('2026-10-01T03:00:00.000Z'),
+              lt: new Date('2026-10-21T03:00:00.000Z'),
+            },
+          },
+        }),
+      );
+    });
+
     it('pagina de a 10, de la más reciente a la más vieja, sin repetir ni saltear', async () => {
       await service.getMyHistory(PATIENT, 3, NOW);
 

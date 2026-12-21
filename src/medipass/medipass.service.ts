@@ -1,3 +1,4 @@
+import { optionalRange } from '../common/time/period';
 import { createHash, randomBytes, randomInt, randomUUID } from 'node:crypto';
 import {
   BadRequestException,
@@ -785,12 +786,18 @@ export class MediPassService {
     patientId: string,
     pagina = 1,
     now: Date = new Date(),
+    rango: { from?: string; to?: string } = {},
   ): Promise<MediPassHistoryResponse> {
     await this.assertPatientExists(patientId);
+    // ENG-294: desde/hasta opcionales, por el inicio de cada acceso.
+    const enRango = optionalRange(rango.from, rango.to);
 
     // Uno de más para saber si hay otra página sin un COUNT aparte.
     const rows = await this.prisma.mediPassSession.findMany({
-      where: { patient_id: patientId },
+      where: {
+        patient_id: patientId,
+        ...(enRango ? { started_at: enRango } : {}),
+      },
       orderBy: [{ started_at: 'desc' }, { id: 'desc' }],
       skip: (pagina - 1) * HISTORY_PAGE_SIZE,
       take: HISTORY_PAGE_SIZE + 1,

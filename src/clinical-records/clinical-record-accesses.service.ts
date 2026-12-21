@@ -1,3 +1,4 @@
+import { optionalRange } from '../common/time/period';
 import { Injectable } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
@@ -75,9 +76,15 @@ export class ClinicalRecordAccessesService {
   async listMyAccesses(
     patientId: string,
     pagina: number,
+    rango: { from?: string; to?: string } = {},
   ): Promise<ClinicalRecordAccessPage> {
+    // ENG-294: desde/hasta opcionales, en días de Argentina.
+    const enRango = optionalRange(rango.from, rango.to);
     const rows = await this.prisma.auditLog.findMany({
-      where: professionalReadsOf(patientId),
+      where: {
+        ...professionalReadsOf(patientId),
+        ...(enRango ? { created_at: enRango } : {}),
+      },
       // `id` desempata filas con el mismo `created_at`: sin él, la paginación
       // por offset puede repetir u omitir accesos entre páginas.
       orderBy: [{ created_at: 'desc' }, { id: 'desc' }],

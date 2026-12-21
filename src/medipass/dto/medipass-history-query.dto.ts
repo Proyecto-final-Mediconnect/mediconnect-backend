@@ -1,11 +1,12 @@
 import { Type } from 'class-transformer';
 import { IsInt, IsOptional, Max, Min } from 'class-validator';
+import { PeriodQueryDto } from '../../common/time/period.dto';
 
 /**
- * `GET /medipass/me/historial?pagina=N` (ENG-76). Llega como string en la query,
+ * `GET /medipass/me/historial?pagina=N&from&to` (ENG-76, ENG-294). Llega como string en la query,
  * de ahí el `@Type`: sin él `@IsInt` rechazaría `"2"`.
  */
-export class MediPassHistoryQueryDto {
+export class MediPassHistoryQueryDto extends PeriodQueryDto {
   @IsOptional()
   @Type(() => Number)
   @IsInt({ message: 'pagina debe ser un entero' })
