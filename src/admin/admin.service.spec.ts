@@ -365,6 +365,63 @@ describe('AdminService · matrículas', () => {
       );
     });
 
+    it('test_should_filter_registrations_given_inclusive_argentine_days (ENG-271)', async () => {
+      await service.listProfessionals(
+        { desde: '2026-12-01', hasta: '2026-12-15' },
+        NOW2,
+      );
+
+      // 00:00 de Argentina es 03:00 UTC; `hasta` incluye todo el 15.
+      expect(prisma.professional.count).toHaveBeenCalledWith({
+        where: {
+          profile: { deleted_at: null },
+          created_at: {
+            gte: new Date('2026-12-01T03:00:00.000Z'),
+            lt: new Date('2026-12-16T03:00:00.000Z'),
+          },
+        },
+      });
+    });
+
+    it('test_should_accept_open_range_given_only_one_bound (ENG-271)', async () => {
+      await service.listProfessionals({ desde: '2026-12-01' }, NOW2);
+
+      expect(prisma.professional.count).toHaveBeenCalledWith({
+        where: {
+          profile: { deleted_at: null },
+          created_at: { gte: new Date('2026-12-01T03:00:00.000Z') },
+        },
+      });
+    });
+
+    it('test_should_reject_given_inverted_range (ENG-271)', async () => {
+      await expect(
+        service.listProfessionals(
+          { desde: '2026-12-15', hasta: '2026-12-01' },
+          NOW2,
+        ),
+      ).rejects.toThrow(
+        'La fecha desde no puede ser posterior a la fecha hasta.',
+      );
+      expect(prisma.professional.findMany).not.toHaveBeenCalled();
+    });
+
+    it('test_should_sort_by_registration_given_order (ENG-271)', async () => {
+      await service.listProfessionals({ orden: 'alta-reciente' }, NOW2);
+      expect(prisma.professional.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          orderBy: [{ created_at: 'desc' }, { profile_id: 'asc' }],
+        }),
+      );
+
+      await service.listProfessionals({ orden: 'alta-antigua' }, NOW2);
+      expect(prisma.professional.findMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          orderBy: [{ created_at: 'asc' }, { profile_id: 'asc' }],
+        }),
+      );
+    });
+
     it('sin resultados no consulta la actividad', async () => {
       const page = await service.listProfessionals({ q: 'nadie' }, NOW2);
 
