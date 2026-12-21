@@ -6,13 +6,13 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Post,
   Put,
   Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -38,7 +38,7 @@ export class ReviewsController {
   @HttpCode(HttpStatus.CREATED)
   create(
     @Req() req: Request,
-    @Param('appointmentId', new ParseUUIDPipe({ version: '4' }))
+    @Param('appointmentId', new ParseUuidPipe({ version: '4' }))
     appointmentId: string,
     @Body() dto: CreateReviewDto,
   ) {
@@ -69,7 +69,7 @@ export class ReviewsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async dismiss(
     @Req() req: Request,
-    @Param('appointmentId', new ParseUUIDPipe({ version: '4' }))
+    @Param('appointmentId', new ParseUuidPipe({ version: '4' }))
     appointmentId: string,
   ): Promise<void> {
     const { userId } = requireAuth(req);
@@ -91,7 +91,7 @@ export class ReviewsController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   respond(
     @Req() req: Request,
-    @Param('reviewId', new ParseUUIDPipe({ version: '4' })) reviewId: string,
+    @Param('reviewId', new ParseUuidPipe({ version: '4' })) reviewId: string,
     @Body() dto: ReviewResponseDto,
   ) {
     const { userId } = requireAuth(req);
@@ -104,7 +104,7 @@ export class ReviewsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async deleteResponse(
     @Req() req: Request,
-    @Param('reviewId', new ParseUUIDPipe({ version: '4' })) reviewId: string,
+    @Param('reviewId', new ParseUuidPipe({ version: '4' })) reviewId: string,
   ): Promise<void> {
     const { userId } = requireAuth(req);
     await this.reviews.deleteResponse(userId, reviewId);
@@ -118,7 +118,7 @@ export class PublicReviewsController {
 
   @Get(':id/reviews')
   list(
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUuidPipe({ version: '4' })) id: string,
     @Query() query: ReviewPageQueryDto,
   ) {
     return this.reviews.listApproved(id, query.page);

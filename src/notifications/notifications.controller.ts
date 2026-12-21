@@ -4,12 +4,12 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { requireAuth } from '../common/http/require-auth';
@@ -44,7 +44,7 @@ export class NotificationsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async markRead(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('id', new ParseUuidPipe()) id: string,
   ): Promise<void> {
     const { userId } = requireAuth(req);
     await this.notifications.markRead(userId, id);

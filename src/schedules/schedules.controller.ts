@@ -6,12 +6,12 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Post,
   Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { requireAuth } from '../common/http/require-auth';
@@ -69,7 +69,7 @@ export class SchedulesController {
   @HttpCode(HttpStatus.NO_CONTENT)
   deleteBlock(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) blockId: string,
+    @Param('id', new ParseUuidPipe({ version: '4' })) blockId: string,
   ) {
     const { userId, accessToken } = requireAuth(req);
     return this.schedules.deleteBlock(accessToken, userId, blockId);

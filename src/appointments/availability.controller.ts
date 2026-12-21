@@ -1,11 +1,5 @@
-import {
-  Controller,
-  Get,
-  Param,
-  ParseUUIDPipe,
-  Query,
-  UseGuards,
-} from '@nestjs/common';
+import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { AppointmentsService } from './appointments.service';
 import { AvailabilityQueryDto } from './dto/availability-query.dto';
@@ -30,7 +24,7 @@ export class AvailabilityController {
 
   @Get()
   getAvailability(
-    @Param('professionalId', new ParseUUIDPipe({ version: '4' }))
+    @Param('professionalId', new ParseUuidPipe({ version: '4' }))
     professionalId: string,
     @Query() query: AvailabilityQueryDto,
   ) {

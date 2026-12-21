@@ -5,11 +5,11 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Post,
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -63,7 +63,7 @@ export class ClinicalRecordsController {
   @Get()
   list(
     @Req() req: Request,
-    @Param('patientId', new ParseUUIDPipe({ version: '4' }))
+    @Param('patientId', new ParseUuidPipe({ version: '4' }))
     patientId: string,
   ) {
     const { userId, accessToken } = requireAuth(req);
@@ -81,7 +81,7 @@ export class ClinicalRecordsController {
   @Throttle({ default: { limit: 30, ttl: 60_000 } })
   vital(
     @Req() req: Request,
-    @Param('patientId', new ParseUUIDPipe({ version: '4' }))
+    @Param('patientId', new ParseUuidPipe({ version: '4' }))
     patientId: string,
   ) {
     const { userId } = requireAuth(req);
@@ -102,7 +102,7 @@ export class ClinicalRecordsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async recordExport(
     @Req() req: Request,
-    @Param('patientId', new ParseUUIDPipe({ version: '4' }))
+    @Param('patientId', new ParseUuidPipe({ version: '4' }))
     patientId: string,
     @Body() dto: ExportClinicalRecordDto,
   ): Promise<void> {
@@ -125,7 +125,7 @@ export class ClinicalRecordsController {
   @HttpCode(HttpStatus.CREATED)
   add(
     @Req() req: Request,
-    @Param('patientId', new ParseUUIDPipe({ version: '4' }))
+    @Param('patientId', new ParseUuidPipe({ version: '4' }))
     patientId: string,
     @Body() dto: CreateClinicalEntryDto,
   ) {
@@ -153,9 +153,9 @@ export class ClinicalRecordsController {
   @HttpCode(HttpStatus.CREATED)
   correct(
     @Req() req: Request,
-    @Param('patientId', new ParseUUIDPipe({ version: '4' }))
+    @Param('patientId', new ParseUuidPipe({ version: '4' }))
     patientId: string,
-    @Param('entryId', new ParseUUIDPipe({ version: '4' }))
+    @Param('entryId', new ParseUuidPipe({ version: '4' }))
     entryId: string,
     @Body() dto: CorrectClinicalEntryDto,
   ) {

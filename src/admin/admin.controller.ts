@@ -6,7 +6,6 @@ import {
   HttpStatus,
   Post,
   Param,
-  ParseUUIDPipe,
   Patch,
   Query,
   Req,
@@ -14,6 +13,7 @@ import {
   StreamableFile,
   UseGuards,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -166,7 +166,7 @@ export class AdminController {
   @HttpCode(HttpStatus.NO_CONTENT)
   dismissLicenseReview(
     @Req() req: Request,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseUuidPipe) id: string,
   ): Promise<void> {
     return this.licenseReviews.dismiss(id, requireAuth(req).userId);
   }
@@ -186,7 +186,7 @@ export class AdminController {
   /** `GET /admin/professionals/:id` (ENG-241): el detalle con su actividad. */
   @Get('professionals/:id')
   professional(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseUuidPipe) id: string,
   ): Promise<AdminProfessionalDetail> {
     return this.admin.professionalDetail(id);
   }
@@ -197,7 +197,7 @@ export class AdminController {
    */
   @Get('professionals/:id/suspension-preview')
   suspensionPreview(
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseUuidPipe) id: string,
   ): Promise<SuspensionImpact> {
     return this.suspension.preview(id);
   }
@@ -210,7 +210,7 @@ export class AdminController {
   @Patch('professionals/:id/suspension')
   suspend(
     @Req() req: Request,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseUuidPipe) id: string,
     @Body() dto: AccountReasonDto,
   ) {
     return this.suspension.suspend(requireAuth(req).userId, id, dto.reason);
@@ -220,7 +220,7 @@ export class AdminController {
   @Patch('professionals/:id/reactivation')
   reactivate(
     @Req() req: Request,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseUuidPipe) id: string,
     @Body() dto: AccountReasonDto,
   ) {
     return this.suspension.reactivate(requireAuth(req).userId, id, dto.reason);
@@ -233,7 +233,7 @@ export class AdminController {
   @Patch('professionals/:id/license')
   decideLicense(
     @Req() req: Request,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseUuidPipe) id: string,
     @Body() dto: DecideLicenseDto,
   ) {
     return this.admin.decideLicense(requireAuth(req).userId, id, dto);
@@ -248,7 +248,7 @@ export class AdminController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   checkLicenseRegistry(
     @Req() req: Request,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseUuidPipe) id: string,
   ) {
     return this.licenseChecks.check(id, requireAuth(req).userId);
   }
@@ -269,7 +269,7 @@ export class AdminController {
   @Post('debts/:id/settlement')
   settleDebt(
     @Req() req: Request,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseUuidPipe) id: string,
     @Body() dto: SettleDebtDto,
   ) {
     return this.debts.settleManually(requireAuth(req).userId, id, dto.note);
@@ -288,7 +288,7 @@ export class AdminController {
   @Post('manual-refunds/:id/returned')
   markRefundReturned(
     @Req() req: Request,
-    @Param('id', ParseUUIDPipe) id: string,
+    @Param('id', ParseUuidPipe) id: string,
     @Body() dto: ReturnRefundDto,
   ) {
     return this.manualRefunds.markReturned(

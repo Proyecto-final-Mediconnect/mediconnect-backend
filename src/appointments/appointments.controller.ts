@@ -5,12 +5,12 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -64,7 +64,7 @@ export class AppointmentsController {
   @Get(':id/cancellation-quote')
   cancellationQuote(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUuidPipe({ version: '4' })) id: string,
   ) {
     const { userId, accessToken } = requireAuth(req);
     return this.appointments.cancellationQuote(accessToken, userId, id);
@@ -84,7 +84,7 @@ export class AppointmentsController {
   @Patch(':id/cancel')
   cancel(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUuidPipe({ version: '4' })) id: string,
   ) {
     const { userId, accessToken } = requireAuth(req);
     return this.appointments.cancel(accessToken, userId, id);
@@ -100,7 +100,7 @@ export class AppointmentsController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   cancelByProfessional(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUuidPipe({ version: '4' })) id: string,
     @Body() dto: CancelByProfessionalDto,
   ) {
     const { userId, accessToken } = requireAuth(req);
@@ -119,7 +119,7 @@ export class AppointmentsController {
   @Patch(':id/full-refund')
   requestFullRefund(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUuidPipe({ version: '4' })) id: string,
   ) {
     const { userId, accessToken } = requireAuth(req);
     return this.professionalCancellation.requestFullRefund(
@@ -138,7 +138,7 @@ export class AppointmentsController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   reschedule(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUuidPipe({ version: '4' })) id: string,
     @Body() dto: RescheduleAppointmentDto,
   ) {
     const { userId, accessToken } = requireAuth(req);
@@ -153,7 +153,7 @@ export class AppointmentsController {
   @Patch(':id/complete')
   complete(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUuidPipe({ version: '4' })) id: string,
   ) {
     const { userId, accessToken } = requireAuth(req);
     return this.closing.complete(accessToken, userId, id);
@@ -166,7 +166,7 @@ export class AppointmentsController {
   @Patch(':id/no-show')
   markNoShow(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUuidPipe({ version: '4' })) id: string,
   ) {
     const { userId, accessToken } = requireAuth(req);
     return this.closing.markNoShow(accessToken, userId, id);
@@ -182,7 +182,7 @@ export class AppointmentsController {
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   reportTechnicalFailure(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUuidPipe({ version: '4' })) id: string,
     @Body() dto: CancelByProfessionalDto,
   ) {
     const { userId, accessToken } = requireAuth(req);
