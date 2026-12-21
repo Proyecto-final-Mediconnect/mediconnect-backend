@@ -3,7 +3,7 @@ import type { ClinicalRecordsService } from '../clinical-records/clinical-record
 import { ClinicalDataCipher } from '../common/crypto/clinical-data-cipher';
 import type { PrismaService } from '../prisma/prisma.service';
 import type { AiPipelineDispatcher } from './ai-pipeline.dispatcher';
-import { AiSummariesService } from './ai-summaries.service';
+import { AiSummariesService, fullName } from './ai-summaries.service';
 import type { AcceptSummaryDto } from './dto/accept-summary.dto';
 
 const PRO = '22222222-2222-4222-8222-222222222222';
@@ -43,7 +43,10 @@ function setup(
 ) {
   const consultation = {
     findFirst: jest.fn().mockResolvedValue({
-      appointment: { patient_id: PATIENT },
+      appointment: {
+        patient_id: PATIENT,
+        patient: { first_name: 'Julián', last_name: 'Sosa' },
+      },
       summary,
       _count: { audio_chunks: audioChunks },
     }),
@@ -102,6 +105,7 @@ describe('AiSummariesService (ENG-79, ENG-153)', () => {
       // Guardado antes de las correcciones: la lista queda vacía.
       expect(view.draft).toEqual({ ...DRAFT, corrections: [] });
       expect(view.transcript).toHaveLength(1);
+      expect(view.patientName).toBe('Julián Sosa');
       expect(t.auditLog.create).toHaveBeenCalledWith({
         data: expect.objectContaining({
           actor_id: PRO,
@@ -140,13 +144,17 @@ describe('AiSummariesService (ENG-79, ENG-153)', () => {
       const view = await t.service.get(PRO, CONSULTATION);
 
       expect(view.state).toBe('SIN_GRABACION');
+      expect(view.patientName).toBeNull();
       expect(t.auditLog.create).not.toHaveBeenCalled();
     });
 
     it('test_should_report_in_progress_given_recorded_consultation_not_queued_yet', async () => {
       const t = setup(null);
       t.consultation.findFirst.mockResolvedValue({
-        appointment: { patient_id: PATIENT },
+        appointment: {
+          patient_id: PATIENT,
+          patient: { first_name: 'Julián', last_name: 'Sosa' },
+        },
         summary: null,
         _count: { audio_chunks: 3 },
       });
@@ -418,5 +426,19 @@ describe('AiSummariesService (ENG-79, ENG-153)', () => {
         t.service.retry(PRO, CONSULTATION, NOW),
       ).rejects.toBeInstanceOf(ConflictException);
     });
+  });
+});
+
+describe('fullName (ENG-270)', () => {
+  it('test_should_join_first_and_last_name', () => {
+    expect(fullName({ first_name: 'Julián', last_name: 'Sosa' })).toBe(
+      'Julián Sosa',
+    );
+  });
+
+  it('test_should_trim_extra_spaces_given_padded_parts', () => {
+    expect(fullName({ first_name: ' Ana  María ', last_name: '' })).toBe(
+      'Ana María',
+    );
   });
 });

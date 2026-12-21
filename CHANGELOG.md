@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- AI summary review: `GET /consultations/:id/ai-summary` returns `patientName` when the
+  draft is ready, so the web can show the transcript as a conversation (ENG-270). The
+  name is added by the app only; the AI still gets the pseudonymized transcript.
 - Linked MercadoPago account: on linking and on every token refresh the backend reads
   the account holder (`GET /users/me`) and stores their name and a masked email
   (`ju***@gmail.com`), returned as `holderName` and `holderEmail` so the professional
