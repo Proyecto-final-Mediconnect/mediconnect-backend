@@ -102,7 +102,7 @@ describe('ProfessionalAccountNoticesService · licenseDecided', () => {
       { subject: string; text: string; idempotencyKey: string },
     ];
     expect(mensaje.subject).toBe('Tenés un saldo pendiente con MediConnect');
-    expect(mensaje.text).toContain('$ 16.200');
+    expect(mensaje.text).toContain('$16.200');
     expect(mensaje.text).toContain('hasta el 50 % de cada uno');
     expect(mensaje.text).toContain('6 de enero de 2027');
     expect(mensaje.text).toContain('https://web.test/profesional/cobros');

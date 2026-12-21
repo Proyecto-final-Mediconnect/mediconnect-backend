@@ -101,7 +101,10 @@ export function patientNoticeText(
   const del = when ? ` del ${when}` : '';
 
   if (type === 'TURNO_CANCELADO_PROFESIONAL') {
-    const motivo = data.reason ? ` Motivo: "${data.reason}".` : '';
+    // ENG-276: si el profesional cerró el motivo con punto, no se repite afuera.
+    const motivo = data.reason
+      ? ` Motivo: "${sinPuntoFinal(data.reason)}".`
+      : '';
     if (data.outcome === 'CANCELADO') {
       return {
         title: 'Se canceló tu reserva',
@@ -150,7 +153,7 @@ export function patientNoticeText(
       typeof data.percent === 'number' ? ` (el ${data.percent} %)` : '';
     return {
       title: 'Cancelaste tu turno',
-      body: `${lead} Te devolvemos ${amount ?? 'lo que corresponde según la política'}${pct}.${refundSuffix(data.refundStatus)}`,
+      body: `${lead} ${devolvio(data.refundStatus) ? 'Te devolvimos' : 'Te devolvemos'} ${amount ?? 'lo que corresponde según la política'}${pct}.${refundSuffix(data.refundStatus)}`,
     };
   }
 
@@ -175,7 +178,10 @@ export function patientNoticeText(
     };
   }
 
-  const devolvemos = `te devolvemos ${amount ?? 'lo que pagaste'} (el 100 %)`;
+  // ENG-276: hecho o en curso, según el reembolso. Con la plata ya devuelta,
+  // "te devolvemos" se leía como algo pendiente.
+  const hecho = devolvio(data.refundStatus);
+  const devolvemos = `${hecho ? 'te devolvimos' : 'te devolvemos'} ${amount ?? 'lo que pagaste'} (el 100 %)`;
   const lead =
     data.cause === 'VENCIDO'
       ? `Venció el plazo para elegir un horario nuevo para tu turno${conPro}${del}, así que ${devolvemos}.`
@@ -183,7 +189,7 @@ export function patientNoticeText(
         ? `${data.professional ?? 'El profesional'} dejó de atender por MediConnect, así que cancelamos tu turno${del} y ${devolvemos}.`
         : `Pediste el reembolso de tu turno${conPro}${del}: ${devolvemos}.`;
   return {
-    title: 'Te devolvemos el 100 %',
+    title: hecho ? 'Te devolvimos el 100 %' : 'Te devolvemos el 100 %',
     body: `${lead}${refundSuffix(data.refundStatus)}`,
   };
 }
@@ -207,7 +213,10 @@ export function formatWhen(iso?: string): string | undefined {
   return `${SHORT_DATE.format(instant)} a las ${toLocalDateTime(instant).startTime}`;
 }
 
-/** `$ 9.500` en pesos; otra moneda va con su código. Nada si no es un número. */
+/**
+ * `$9.500` en pesos, sin espacio, como lo muestran la web y la app (ENG-276);
+ * otra moneda va con su código. Nada si no es un número.
+ */
 export function formatAmount(
   value: unknown,
   currency = 'ARS',
@@ -216,7 +225,7 @@ export function formatAmount(
   const number = new Intl.NumberFormat('es-AR', {
     maximumFractionDigits: 2,
   }).format(value);
-  return currency === 'ARS' ? `$ ${number}` : `${currency} ${number}`;
+  return currency === 'ARS' ? `$${number}` : `${currency} ${number}`;
 }
 
 /** Lee un `payload` de `notifications` como datos del aviso, sin confiar en su forma. */
@@ -253,4 +262,19 @@ export function noticeDataFromPayload(payload: unknown): PatientNoticeData {
         ? p.reprogramCause
         : undefined,
   };
+}
+
+/** La devolución ya se hizo: MercadoPago la procesó. */
+function devolvio(status?: string): boolean {
+  return status === 'PROCESADO';
+}
+
+/**
+ * Un texto que se cita sin su punto final: el aviso pone el suyo afuera de las
+ * comillas (ENG-276). Los signos de pregunta o exclamación quedan.
+ */
+export function sinPuntoFinal(text: string): string {
+  let t = text.trim();
+  while (t.endsWith('.')) t = t.slice(0, -1).trimEnd();
+  return t;
 }

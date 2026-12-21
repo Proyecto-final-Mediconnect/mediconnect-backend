@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+- Patient notices (ENG-276): a refund MercadoPago already processed reads in the past
+  ("Te devolvimos") in the bell, email and push; pending ones keep "Te devolvemos". Amounts
+  read "$9.500" with no space, like web and mobile. A reason that ends with a period is no
+  longer quoted as `"…."`.
+
 ### Added
 - Linked MercadoPago account: on linking and on every token refresh the backend reads
   the account holder (`GET /users/me`) and stores their name and a masked email

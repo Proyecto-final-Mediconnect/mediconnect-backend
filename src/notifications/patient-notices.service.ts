@@ -375,10 +375,16 @@ function pushText(
         body: 'Abrí la app para ver el detalle del reembolso.',
       };
     default:
-      return {
-        title: 'Reembolso en camino',
-        body: 'Te devolvemos el 100 % de un turno. Abrí la app para ver el detalle.',
-      };
+      // ENG-276: en pasado si MercadoPago ya lo procesó, como la campanita.
+      return data.refundStatus === 'PROCESADO'
+        ? {
+            title: 'Te devolvimos el 100 %',
+            body: 'MercadoPago procesó el reembolso de un turno. Abrí la app para ver el detalle.',
+          }
+        : {
+            title: 'Reembolso en camino',
+            body: 'Te devolvemos el 100 % de un turno. Abrí la app para ver el detalle.',
+          };
   }
 }
 

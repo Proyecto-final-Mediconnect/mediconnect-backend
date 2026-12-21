@@ -1,6 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { formatAmount } from './patient-notices';
+import { formatAmount, sinPuntoFinal } from './patient-notices';
 import { PrismaService } from '../prisma/prisma.service';
 import { renderNoticeEmail } from './appointment-emails';
 import { EmailService } from './email.service';
@@ -210,7 +210,7 @@ export class ProfessionalAccountNoticesService {
           : renderNoticeEmail({
               greeting,
               title: 'No pudimos validar tu matrícula',
-              body: `Revisamos tu matrícula y no la pudimos validar. Motivo: ${reason ?? 'sin detalle'}. Mientras tanto tu perfil no aparece en el catálogo. Si creés que hay un error, comunicate con el equipo de MediConnect.`,
+              body: `Revisamos tu matrícula y no la pudimos validar. Motivo: ${reason ? sinPuntoFinal(reason) : 'sin detalle'}. Mientras tanto tu perfil no aparece en el catálogo. Si creés que hay un error, comunicate con el equipo de MediConnect.`,
               url: null,
               label: '',
             });
@@ -248,7 +248,7 @@ export class ProfessionalAccountNoticesService {
         renderNoticeEmail({
           greeting,
           title: 'Suspendimos tu cuenta de MediConnect',
-          body: `Suspendimos tu cuenta. Motivo: ${reason}. Mientras esté suspendida no aparecés en el catálogo y no podés recibir turnos.${
+          body: `Suspendimos tu cuenta. Motivo: ${sinPuntoFinal(reason)}. Mientras esté suspendida no aparecés en el catálogo y no podés recibir turnos.${
             total > 0
               ? ` Cancelamos tus ${total === 1 ? 'turno pendiente' : `${total} turnos pendientes`} y les avisamos a los pacientes; a los que ya habían pagado les devolvemos el 100 %.`
               : ''
