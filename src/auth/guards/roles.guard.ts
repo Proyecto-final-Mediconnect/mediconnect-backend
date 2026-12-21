@@ -10,6 +10,7 @@ import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import type { user_role } from '../../../generated/prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { getCachedProfileRole, setCachedProfileRole } from './access-cache';
 import { ROLES_KEY } from '../decorators/roles.decorator';
 
 /** El mismo mensaje para cualquier rol que no corresponda: no dice cuál hace falta. */
@@ -53,10 +54,15 @@ export class RolesGuard implements CanActivate {
       throw new UnauthorizedException('No se encontró un token de sesión.');
     }
 
-    const profile = await this.prisma.profile.findUnique({
-      where: { id: userId },
-      select: { role: true, deleted_at: true },
-    });
+    // ENG-298: el rol se cachea 30 s; ver `access-cache`.
+    let profile = getCachedProfileRole(userId) ?? null;
+    if (!profile) {
+      profile = await this.prisma.profile.findUnique({
+        where: { id: userId },
+        select: { role: true, deleted_at: true },
+      });
+      if (profile) setCachedProfileRole(userId, profile);
+    }
     if (!profile || profile.deleted_at || !allowed.includes(profile.role)) {
       throw new ForbiddenException(ROLE_FORBIDDEN_MESSAGE);
     }

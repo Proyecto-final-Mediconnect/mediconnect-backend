@@ -7,6 +7,10 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
+import {
+  hasCachedLegalAcceptance,
+  setCachedLegalAcceptance,
+} from '../auth/guards/access-cache';
 import { PrismaService } from '../prisma/prisma.service';
 import { LEGAL_NOT_ACCEPTED_MESSAGE, LEGAL_VERSION } from './legal';
 import { LegalEnforcement } from './legal-enforcement';
@@ -61,6 +65,9 @@ export class LegalAcceptedGuard implements CanActivate {
       throw new UnauthorizedException('No se encontró un token de sesión.');
     }
 
+    // ENG-298: una aceptación ya registrada no vuelve atrás; se cachea.
+    if (hasCachedLegalAcceptance(user.id, LEGAL_VERSION)) return true;
+
     const accepted = await this.prisma.legalAcceptance.findUnique({
       where: {
         profile_id_version: { profile_id: user.id, version: LEGAL_VERSION },
@@ -75,6 +82,7 @@ export class LegalAcceptedGuard implements CanActivate {
         legalVersion: LEGAL_VERSION,
       });
     }
+    setCachedLegalAcceptance(user.id, LEGAL_VERSION);
     return true;
   }
 }

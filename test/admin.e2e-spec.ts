@@ -9,6 +9,7 @@ import { AppModule } from './../src/app.module';
 import { legalAcceptedPrismaMock } from './legal-accepted.mock';
 import { PrismaService } from './../src/prisma/prisma.service';
 import { SupabaseService } from './../src/supabase/supabase.service';
+import { clearAccessCache } from '../src/auth/guards/access-cache';
 
 const ISSUER = 'https://project-ref.supabase.co/auth/v1';
 const SUB = '11111111-1111-4111-8111-111111111111';
@@ -39,6 +40,8 @@ describe('Administración (e2e)', () => {
   });
 
   beforeEach(async () => {
+    // ENG-298: cada caso arma su usuario; que no herede el rol ni la aceptación.
+    clearAccessCache();
     findUnique.mockReset();
     professionalFindMany.mockReset().mockResolvedValue([]);
     professionalUpdateMany.mockReset().mockResolvedValue({ count: 1 });

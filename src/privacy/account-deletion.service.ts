@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
 import { PATIENT_DOCUMENTS_BUCKET } from '../clinical-records/patient-documents.service';
+import { invalidateAccessCache } from '../auth/guards/access-cache';
+import { invalidateMfaCache } from '../auth/guards/mfa-status-cache';
 import { PrismaService } from '../prisma/prisma.service';
 import { SupabaseService } from '../supabase/supabase.service';
 
@@ -114,6 +116,9 @@ export class AccountDeletionService {
         );
       }
       paths = await this.suprimirDatos(userId, profile.role, now);
+      // ENG-298: los guards no tienen que seguir viendo la cuenta como activa.
+      invalidateAccessCache(userId);
+      invalidateMfaCache(userId);
     }
 
     await this.cerrarAcceso(admin, userId, accessToken);
