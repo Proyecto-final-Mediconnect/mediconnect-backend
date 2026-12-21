@@ -2,6 +2,7 @@ import { Transform, Type } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsIn,
   IsInt,
   IsNumber,
   IsOptional,
@@ -30,6 +31,19 @@ export const MAX_PAGE_SIZE = 50;
  * miles de UUIDs en una sola query.
  */
 export const MAX_SPECIALTY_FILTERS = 50;
+
+/**
+ * Orden del catálogo (ENG-294). `nombre` es el de siempre (apellido, nombre);
+ * los de precio dejan al final a quien no publicó precio; `calificacion` pone
+ * primero el mejor promedio y, a igual promedio, el que tiene más reseñas.
+ */
+export const CATALOG_ORDERS = [
+  'nombre',
+  'precio-asc',
+  'precio-desc',
+  'calificacion',
+] as const;
+export type CatalogOrder = (typeof CATALOG_ORDERS)[number];
 
 @ValidatorConstraint({ name: 'maxPriceNotBelowMin' })
 class MaxPriceNotBelowMinConstraint implements ValidatorConstraintInterface {
@@ -124,4 +138,10 @@ export class ListProfessionalsQueryDto {
     message: `search no puede superar los ${String(MAX_SEARCH_LENGTH)} caracteres`,
   })
   search?: string;
+
+  @IsOptional()
+  @IsIn(CATALOG_ORDERS, {
+    message: `orden debe ser uno de: ${CATALOG_ORDERS.join(', ')}`,
+  })
+  orden: CatalogOrder = 'nombre';
 }
