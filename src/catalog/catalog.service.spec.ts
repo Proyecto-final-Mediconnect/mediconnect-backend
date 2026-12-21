@@ -51,16 +51,14 @@ describe('CatalogService', () => {
         // ENG-82: el promedio de reseñas. Sin reseñas, cada tarjeta trae `rating: null`.
         {
           provide: ReviewsService,
-          useValue: { ratingSummaries: ratingSummaries },
+          // El catálogo pide las calificaciones por filtro, en paralelo.
+          useValue: { ratingSummaries, ratingSummariesWhere: ratingSummaries },
         },
         {
           provide: PrismaService,
           useValue: {
             professional: { findMany, count },
             $queryRaw: queryRaw,
-            // El service envuelve findMany + count en $transaction para que
-            // ambos vean el mismo snapshot; el mock resuelve las promesas que
-            // ya se ejecutaron al armarse el array.
             $transaction: (promises: Promise<unknown>[]) =>
               Promise.all(promises),
           },

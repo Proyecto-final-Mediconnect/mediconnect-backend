@@ -130,10 +130,13 @@ export class CatalogService {
       return this.listByRating(where, page, limit);
     }
 
-    // Una sola transacción para que `total` y la página correspondan al mismo
-    // snapshot: con scroll infinito, un alta entre ambas queries desplazaría
-    // los resultados y el usuario vería un profesional repetido o salteado.
-    const [rows, total] = await this.prisma.$transaction([
+    // Página, total y calificaciones en paralelo y no en una transacción: desde
+    // Render cada ida y vuelta a la base cuesta ~180 ms, y la transacción las
+    // encadenaba (BEGIN, página, total, COMMIT y después las reseñas: ~1,5 s).
+    // Que `total` y la página salgan de snapshots distintos solo importa si
+    // alguien se da de alta justo entre las dos consultas; en un catálogo
+    // curado y chico, el costo de eso es mucho menor que la espera.
+    const [rows, total, ratings] = await Promise.all([
       this.prisma.professional.findMany({
         where,
         select: CARD_SELECT,
@@ -144,12 +147,9 @@ export class CatalogService {
         take: limit,
       }),
       this.prisma.professional.count({ where }),
+      // Una sola consulta agrupada, no una por tarjeta.
+      this.reviews.ratingSummariesWhere(where),
     ]);
-
-    // Una sola consulta agrupada para la página entera, no una por tarjeta.
-    const ratings = await this.reviews.ratingSummaries(
-      rows.map((r) => r.profile_id),
-    );
     return toPage(rows, ratings, total, page, limit);
   }
 
@@ -165,14 +165,14 @@ export class CatalogService {
     page: number,
     limit: number,
   ): Promise<ProfessionalListView> {
-    const todos = await this.prisma.professional.findMany({
-      where,
-      select: { profile_id: true },
-      orderBy: orderByFor('nombre'),
-    });
-    const ratings = await this.reviews.ratingSummaries(
-      todos.map((t) => t.profile_id),
-    );
+    const [todos, ratings] = await Promise.all([
+      this.prisma.professional.findMany({
+        where,
+        select: { profile_id: true },
+        orderBy: orderByFor('nombre'),
+      }),
+      this.reviews.ratingSummariesWhere(where),
+    ]);
     const ordenados = sortByRating(
       todos.map((t) => t.profile_id),
       ratings,

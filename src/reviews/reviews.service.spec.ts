@@ -242,6 +242,24 @@ describe('ReviewsService', () => {
       );
     });
 
+    it('test_should_group_approved_reviews_given_a_professional_filter', async () => {
+      prisma.review.groupBy.mockResolvedValue([
+        { professional_id: PRO, _avg: { rating: 4.25 }, _count: { _all: 4 } },
+      ]);
+      const filtro = { status: 'VALIDADO' as const };
+
+      const ratings = await service.ratingSummariesWhere(filtro);
+
+      expect(ratings.get(PRO)).toEqual({ average: 4.3, count: 4 });
+      // Una sola consulta, filtrando por la relación: no hace falta tener los
+      // ids antes (el catálogo la corre en paralelo con la página).
+      expect(prisma.review.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { status: 'APROBADA', professional: filtro },
+        }),
+      );
+    });
+
     it('sin profesionales no consulta', async () => {
       await expect(service.ratingSummaries([])).resolves.toEqual(new Map());
       expect(prisma.review.groupBy).not.toHaveBeenCalled();
