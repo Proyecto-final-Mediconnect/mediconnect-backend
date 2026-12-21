@@ -65,7 +65,7 @@ describe('renderInAppNotification', () => {
       }),
     ).toEqual({
       title: 'Pago acreditado',
-      body: 'Se acreditó tu pago de $ 9.500. Tu turno con Ana García del viernes, 23 de octubre a las 10:30 está confirmado.',
+      body: 'Se acreditó tu pago de $9.500. Tu turno con Ana García del viernes, 23 de octubre a las 10:30 está confirmado.',
     });
     expect(renderInAppNotification('PAGO_ACREDITADO', {}).body).toBe(
       'Se acreditó tu pago. Tu turno está confirmado.',
@@ -208,7 +208,7 @@ describe('avisos al profesional del ciclo del turno (ENG-208)', () => {
     });
     expect(title).toBe('Reembolso para devolver a mano');
     expect(body).toMatch(
-      /devolverle \$ 30.* a Julián Sosa \(turno con Ana García del /,
+      /devolverle \$30.* a Julián Sosa \(turno con Ana García del /,
     );
     expect(body).toContain('no tiene la cuenta');
   });
@@ -362,7 +362,7 @@ describe('avisos de contracargo (ENG-260)', () => {
       openRefundsAmount: 9000,
       refundInMercadoPago: true,
     });
-    expect(body).toContain('Tenía un reembolso abierto ($ 9.000): se cerró');
+    expect(body).toContain('Tenía un reembolso abierto ($9.000): se cerró');
     expect(body).toContain('no hay que devolverlo a mano');
     expect(body).toContain('revisá que no se acredite');
   });
@@ -377,7 +377,7 @@ describe('avisos de contracargo (ENG-260)', () => {
       returnedManually: 1,
       returnedManuallyAmount: 9000,
     });
-    expect(body).toContain('ya le habíamos devuelto $ 9.000 a mano');
+    expect(body).toContain('ya le habíamos devuelto $9.000 a mano');
     expect(body).toContain('Reclamale esa devolución al paciente');
     expect(body).not.toContain('reembolso abierto');
   });

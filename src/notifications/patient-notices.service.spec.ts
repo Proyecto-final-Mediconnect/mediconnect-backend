@@ -184,8 +184,12 @@ describe('PatientNoticesService (ENG-204)', () => {
           refundStatus: 'PROCESADO',
         },
       });
+      // ENG-276: ya procesado, así que en pasado en el mail y en el push.
       expect(email.send.mock.calls[0][0].subject).toBe(
-        'Te devolvemos el 100 %',
+        'Te devolvimos el 100 %',
+      );
+      expect(push.sendToUser.mock.calls[0][1].title).toBe(
+        'Te devolvimos el 100 %',
       );
       expect(push.sendToUser.mock.calls[0][1].data.tipo).toBe(
         'REEMBOLSO_TOTAL',

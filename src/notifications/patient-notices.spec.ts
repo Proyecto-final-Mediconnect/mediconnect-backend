@@ -1,5 +1,10 @@
 import { renderInAppNotification } from './in-app-notification-text';
-import { noticeDataFromPayload, patientNoticeText } from './patient-notices';
+import {
+  formatAmount,
+  noticeDataFromPayload,
+  patientNoticeText,
+  sinPuntoFinal,
+} from './patient-notices';
 
 /** 21/11/2026 15:00 en Argentina (18:00 UTC). */
 const TURNO = '2026-11-21T18:00:00.000Z';
@@ -44,9 +49,10 @@ describe('patientNoticeText (ENG-204)', () => {
       refundStatus: 'PROCESADO',
     });
 
-    expect(title).toBe('Te devolvemos el 100 %');
+    // ENG-276: MercadoPago ya lo procesó, así que se dice en pasado.
+    expect(title).toBe('Te devolvimos el 100 %');
     expect(body).toContain('Pediste el reembolso de tu turno con Ana Pérez');
-    expect(body).toContain('te devolvemos $ 18.000 (el 100 %)');
+    expect(body).toContain('te devolvimos $18.000 (el 100 %)');
     expect(body).toContain('Puede tardar unos días');
   });
 
@@ -58,7 +64,11 @@ describe('patientNoticeText (ENG-204)', () => {
     });
 
     expect(body).toContain('Venció el plazo para elegir un horario nuevo');
+    expect(body).toContain('te devolvemos $18.000 (el 100 %)');
     expect(body).toContain('Lo estamos procesando');
+    expect(
+      patientNoticeText('REEMBOLSO_TOTAL', { refundStatus: 'PENDIENTE' }).title,
+    ).toBe('Te devolvemos el 100 %');
   });
 
   it('reembolso porque el profesional fue suspendido (ENG-241)', () => {
@@ -69,9 +79,9 @@ describe('patientNoticeText (ENG-204)', () => {
       refundStatus: 'PROCESADO',
     });
 
-    expect(title).toBe('Te devolvemos el 100 %');
+    expect(title).toBe('Te devolvimos el 100 %');
     expect(body).toContain('Ana Pérez dejó de atender por MediConnect');
-    expect(body).toContain('te devolvemos $ 15.000 (el 100 %)');
+    expect(body).toContain('te devolvimos $15.000 (el 100 %)');
     // La causa sobrevive al guardarse en el payload del aviso.
     expect(noticeDataFromPayload({ cause: 'SUSPENDIDO' }).cause).toBe(
       'SUSPENDIDO',
@@ -167,8 +177,19 @@ describe('avisos del ciclo del turno (ENG-208)', () => {
       refundStatus: 'PROCESADO',
     });
     expect(title).toBe('Cancelaste tu turno');
-    expect(body).toContain('Te devolvemos $ 7.500 (el 50 %)');
+    expect(body).toContain('Te devolvimos $7.500 (el 50 %)');
     expect(body).toContain('Puede tardar unos días');
+  });
+
+  it('el comprobante dice "te devolvemos" mientras MercadoPago lo procesa (ENG-276)', () => {
+    const { body } = patientNoticeText('CANCELACION_CONFIRMADA', {
+      ...base,
+      percent: 50,
+      amount: 7500,
+      refundStatus: 'PENDIENTE',
+    });
+    expect(body).toContain('Te devolvemos $7.500 (el 50 %)');
+    expect(body).toContain('Lo estamos procesando');
   });
 
   it('sin reembolso, el comprobante lo explica por la política', () => {
@@ -271,7 +292,9 @@ describe('turnos que no se realizaron (ENG-237)', () => {
     });
     expect(title).toBe('Tu consulta no se pudo completar');
     expect(body).toContain('falla técnica');
-    expect(body).toContain('Motivo: "Se cortó la videollamada."');
+    // ENG-276: el punto del profesional no se duplica con el del aviso.
+    expect(body).toContain('Motivo: "Se cortó la videollamada".');
+    expect(body).not.toContain('..');
   });
 
   it('la causa se lee del payload guardado, y una desconocida se ignora', () => {
@@ -281,5 +304,22 @@ describe('turnos que no se realizaron (ENG-237)', () => {
     expect(
       noticeDataFromPayload({ reprogramCause: 'OTRA' }).reprogramCause,
     ).toBeUndefined();
+  });
+});
+
+describe('sinPuntoFinal (ENG-276)', () => {
+  it('saca el punto final y los espacios, y deja los otros signos', () => {
+    expect(sinPuntoFinal('Tengo un congreso.')).toBe('Tengo un congreso');
+    expect(sinPuntoFinal('  Viaje...  ')).toBe('Viaje');
+    expect(sinPuntoFinal('¿Se puede?')).toBe('¿Se puede?');
+    expect(sinPuntoFinal('Sin punto')).toBe('Sin punto');
+  });
+});
+
+describe('formatAmount (ENG-276)', () => {
+  it('pesos sin espacio, como en la web y la app; otra moneda con su código', () => {
+    expect(formatAmount(18000)).toBe('$18.000');
+    expect(formatAmount(15, 'USD')).toBe('USD 15');
+    expect(formatAmount('18000')).toBeUndefined();
   });
 });

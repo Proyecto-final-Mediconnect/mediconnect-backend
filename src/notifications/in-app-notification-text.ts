@@ -1,5 +1,6 @@
 import { AR_TIMEZONE, toLocalDateTime } from '../common/time/argentina-time';
 import {
+  formatAmount,
   noticeDataFromPayload,
   patientNoticeText,
   PATIENT_NOTICE_TYPES,
@@ -386,15 +387,6 @@ function formatDayMonth(iso?: string): string | undefined {
   const instant = new Date(iso);
   if (Number.isNaN(instant.getTime())) return undefined;
   return DAY_MONTH.format(instant);
-}
-
-/** `$ 9.500` en pesos; otra moneda va con su código. Nada si no es un número. */
-function formatAmount(value: unknown, currency = 'ARS'): string | undefined {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  const number = new Intl.NumberFormat('es-AR', {
-    maximumFractionDigits: 2,
-  }).format(value);
-  return currency === 'ARS' ? `$ ${number}` : `${currency} ${number}`;
 }
 
 /** `10:30` en hora de Argentina, o nada. */
