@@ -18,7 +18,9 @@ export type PatientNoticeType =
   /** Comprobante de la cancelación que hizo el paciente (ENG-208). */
   | 'CANCELACION_CONFIRMADA'
   /** Un reembolso pendiente se acreditó o falló (ENG-208, caso 16). */
-  | 'REEMBOLSO_ACTUALIZADO';
+  | 'REEMBOLSO_ACTUALIZADO'
+  /** La reserva se liberó porque no se pagó a tiempo (ENG-295). */
+  | 'RESERVA_VENCIDA';
 
 /** Los tipos de este módulo, para reconocerlos en la campanita. */
 export const PATIENT_NOTICE_TYPES: readonly PatientNoticeType[] = [
@@ -27,6 +29,7 @@ export const PATIENT_NOTICE_TYPES: readonly PatientNoticeType[] = [
   'PLAZO_REPROGRAMACION_POR_VENCER',
   'CANCELACION_CONFIRMADA',
   'REEMBOLSO_ACTUALIZADO',
+  'RESERVA_VENCIDA',
 ];
 
 /** Canal de Android de los avisos de turnos. Lo crea la app mobile. */
@@ -125,6 +128,13 @@ export function patientNoticeText(
     return {
       title: `${data.professional ?? 'Tu profesional'} no va a poder atenderte`,
       body: `${pro} canceló tu turno${del}.${motivo} ${opciones}`,
+    };
+  }
+
+  if (type === 'RESERVA_VENCIDA') {
+    return {
+      title: 'Se venció tu reserva',
+      body: `Tu reserva${conPro}${del} se liberó porque no se pagó a tiempo, y no se te cobró nada. Si todavía querés la consulta, podés reservar de nuevo.`,
     };
   }
 

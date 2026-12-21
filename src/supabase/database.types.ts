@@ -2205,7 +2205,8 @@ export type Database = {
         | 'CUENTA_MERCADOPAGO_ADMIN'
         | 'RESUMEN_IA_LISTO'
         | 'CONTRACARGO'
-        | 'CONTRACARGO_ADMIN';
+        | 'CONTRACARGO_ADMIN'
+        | 'RESERVA_VENCIDA';
       patient_document_type:
         | 'ESTUDIO'
         | 'EPICRISIS'
@@ -2423,6 +2424,7 @@ export const Constants = {
         'RESUMEN_IA_LISTO',
         'CONTRACARGO',
         'CONTRACARGO_ADMIN',
+        'RESERVA_VENCIDA',
       ],
       patient_document_type: [
         'ESTUDIO',

@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { Prisma } from '../../generated/prisma/client';
+import { PatientNoticesService } from '../notifications/patient-notices.service';
 import { AppointmentPaymentService } from '../payments/appointment-payment.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UNPAID_HOLD_MS } from './unpaid-hold';
@@ -54,6 +55,7 @@ export class UnpaidReleaseService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly payments: AppointmentPaymentService,
+    private readonly notices: PatientNoticesService,
   ) {}
 
   /** Libera las retenciones vencidas y devuelve los ids de los turnos liberados. */
@@ -87,6 +89,19 @@ export class UnpaidReleaseService {
     // a medias el resto de la tanda.
     for (const id of ids) {
       await this.payments.expireCheckout(id, now);
+    }
+
+    // ENG-295: el paciente se entera por la campanita, el push y el mail, con
+    // el link para reservar de nuevo. Va después de liberar: un aviso que
+    // falla no deja el turno retenido ni frena al resto de la tanda.
+    for (const id of ids) {
+      try {
+        await this.notices.reservationExpired(id, now);
+      } catch (err) {
+        this.logger.error(
+          `No se pudo avisar la reserva vencida del turno ${id}: ${String(err)}`,
+        );
+      }
     }
 
     if (ids.length > 0) {

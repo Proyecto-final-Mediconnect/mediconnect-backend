@@ -158,6 +158,8 @@ enum notification_type {
   CONTRACARGO
   /// ENG-260: al administrador, un contracargo sobre un pago.
   CONTRACARGO_ADMIN
+  /// ENG-295: al paciente, su reserva se liberó porque no la pagó a tiempo.
+  RESERVA_VENCIDA
 }
 
 /// Estado del pipeline de IA de una consulta (ENG-214, ADR-020 punto 10). La

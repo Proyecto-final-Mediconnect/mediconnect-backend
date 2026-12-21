@@ -174,6 +174,20 @@ export class PatientNoticesService {
     );
   }
 
+  /**
+   * La reserva se liberó porque no se pagó a tiempo (ENG-295). Lo manda
+   * `UnpaidReleaseService`, una vez por turno liberado: el UPDATE que libera
+   * devuelve cada turno una sola vez.
+   */
+  async reservationExpired(
+    appointmentId: string,
+    now: Date = new Date(),
+  ): Promise<void> {
+    await this.send(appointmentId, 'RESERVA_VENCIDA', now, () => ({}), {
+      mailKey: 'LIBERADO',
+    });
+  }
+
   private async send(
     appointmentId: string,
     type: PatientNoticeType,
@@ -273,6 +287,7 @@ export class PatientNoticesService {
     if (!this.email.isConfigured()) return;
     try {
       const { title, body } = patientNoticeText(type, data);
+      const reservar = type === 'RESERVA_VENCIDA';
       const eligir =
         (type === 'TURNO_CANCELADO_PROFESIONAL' &&
           data.outcome === 'A_REPROGRAMAR') ||
@@ -284,8 +299,16 @@ export class PatientNoticesService {
           greeting: `Hola ${a.patient.first_name}:`,
           title,
           body,
-          url: this.webUrl(`/turnos/${a.id}`),
-          label: eligir ? 'Elegir qué hacer con mi turno' : 'Ver el turno',
+          url: this.webUrl(
+            reservar
+              ? `/profesionales/${a.professional_id}/turnos`
+              : `/turnos/${a.id}`,
+          ),
+          label: reservar
+            ? 'Reservar de nuevo'
+            : eligir
+              ? 'Elegir qué hacer con mi turno'
+              : 'Ver el turno',
         }),
         // Por instante: un turno que el profesional cancela dos veces (caso 12)
         // manda dos mails, pero un reintento del mismo aviso no.
@@ -369,6 +392,11 @@ function pushText(
             title: 'Se acreditó tu reembolso',
             body: 'MercadoPago procesó un reembolso. Abrí la app para ver el detalle.',
           };
+    case 'RESERVA_VENCIDA':
+      return {
+        title: 'Se venció tu reserva',
+        body: 'No se pagó a tiempo y el horario se liberó. Abrí la app para reservar de nuevo.',
+      };
     case 'CANCELACION_CONFIRMADA':
       return {
         title: 'Cancelaste tu turno',
@@ -385,6 +413,7 @@ function pushText(
 const NOTICE_SELECT = {
   id: true,
   patient_id: true,
+  professional_id: true,
   scheduled_at: true,
   cancellation_reason: true,
   cancelled_at: true,

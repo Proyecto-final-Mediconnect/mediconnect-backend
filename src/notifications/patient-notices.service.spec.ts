@@ -17,6 +17,7 @@ function appointment(overrides: Record<string, unknown> = {}) {
   return {
     id: APPOINTMENT,
     patient_id: PATIENT,
+    professional_id: '22222222-2222-4222-8222-222222222222',
     scheduled_at: new Date('2026-11-23T18:00:00.000Z'),
     cancellation_reason: 'Tengo un congreso ese día.',
     cancelled_at: CANCELLED_AT,
@@ -247,6 +248,27 @@ describe('PatientNoticesService (ENG-208)', () => {
     expect(mail.idempotencyKey).toBe(
       `${APPOINTMENT}:PLAZO_REPROGRAMACION_POR_VENCER:${CANCELLED_AT.getTime()}`,
     );
+  });
+
+  it('test_should_notify_patient_given_released_appointment (ENG-295)', async () => {
+    await service.reservationExpired(APPOINTMENT, NOW);
+
+    expect(prisma.notification.upsert.mock.calls[0][0].create).toMatchObject({
+      user_id: PATIENT,
+      type: 'RESERVA_VENCIDA',
+      channel: 'IN_APP',
+      payload: { appointmentId: APPOINTMENT, professional: 'Ana Pérez' },
+    });
+    expect(push.sendToUser.mock.calls[0][1]).toMatchObject({
+      title: 'Se venció tu reserva',
+      data: { tipo: 'RESERVA_VENCIDA', appointmentId: APPOINTMENT },
+    });
+    const mail = email.send.mock.calls[0][0];
+    expect(mail.text).toContain('Reservar de nuevo');
+    expect(mail.text).toContain(
+      'https://mediconnect.test/profesionales/22222222-2222-4222-8222-222222222222/turnos',
+    );
+    expect(mail.idempotencyKey).toBe(`${APPOINTMENT}:RESERVA_VENCIDA:LIBERADO`);
   });
 
   it('el comprobante de la cancelación del paciente no suena en el celular', async () => {
