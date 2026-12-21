@@ -765,6 +765,7 @@ describe('AppointmentsService', () => {
         amount: 15000,
         status: 'PENDIENTE',
         returnedManually: false,
+        processedAt: null,
       });
       expect(prisma.refund.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -793,6 +794,8 @@ describe('AppointmentsService', () => {
         amount: 15000,
         status: 'PROCESADO',
         returnedManually: true,
+        // ENG-304: la fecha de la devolución manual.
+        processedAt: '2026-12-13T15:00:00.000Z',
       });
     });
 
@@ -833,6 +836,37 @@ describe('AppointmentsService', () => {
         amount: 7500,
         status: 'RECHAZADO',
         returnedManually: false,
+        processedAt: null,
+      });
+    });
+
+    it('test_should_date_refund_given_processed_refunds', async () => {
+      // ENG-304: la app fecha «Te devolvimos» con el último reembolso devuelto.
+      results = [
+        { data: [{ ...INSERTED_ROW, status: 'CANCELADO' }], error: null },
+      ];
+      prisma.refund.findMany.mockResolvedValue([
+        {
+          amount: { toString: () => '5000.00' },
+          status: 'PROCESADO',
+          processed_at: new Date('2026-12-14T10:00:00Z'),
+          payment: { appointment_id: INSERTED_ROW.id },
+        },
+        {
+          amount: { toString: () => '5000.00' },
+          status: 'PROCESADO',
+          processed_at: new Date('2026-12-12T10:00:00Z'),
+          payment: { appointment_id: INSERTED_ROW.id },
+        },
+      ]);
+
+      const [view] = await service.listMine(TOKEN, PATIENT_ID);
+
+      expect(view.refundState).toEqual({
+        amount: 10000,
+        status: 'PROCESADO',
+        returnedManually: false,
+        processedAt: '2026-12-14T10:00:00.000Z',
       });
     });
 
