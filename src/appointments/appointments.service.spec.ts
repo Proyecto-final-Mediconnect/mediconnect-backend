@@ -583,6 +583,7 @@ describe('AppointmentsService', () => {
             commission_percent: new Prisma.Decimal(10),
             mercadopago_fee: new Prisma.Decimal('980.55'),
             debt_recovered_amount: new Prisma.Decimal(500),
+            confirmed_at: new Date('2026-11-20T13:05:00.000Z'),
           },
         ]);
 
@@ -597,6 +598,8 @@ describe('AppointmentsService', () => {
           debtRecovered: 500,
           // 15000 − 1500 − 980,55 − 500
           net: 12019.45,
+          // ENG-301: para fechar «Pago acreditado» en el detalle del turno.
+          paidAt: '2026-11-20T13:05:00.000Z',
         });
       });
 
@@ -623,6 +626,7 @@ describe('AppointmentsService', () => {
           mercadopagoFee: null,
           debtRecovered: 0,
           net: null,
+          paidAt: null,
         });
       });
 
