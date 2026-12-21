@@ -376,23 +376,28 @@ export class AdminService {
     professionalId: string,
     now: Date = new Date(),
   ): Promise<AdminProfessionalDetail> {
-    const row = await this.prisma.professional.findUnique({
-      where: { profile_id: professionalId },
-      select: {
-        profile_id: true,
-        first_name: true,
-        last_name: true,
-        license_number: true,
-        dni: true,
-        license_jurisdiction: true,
-        status: true,
-        created_at: true,
-        consultation_price: true,
-        currency: true,
-        profile: { select: { email: true, deleted_at: true } },
-        specialties: { select: { specialty: { select: { name: true } } } },
-      },
-    });
+    // ENG-298: el profesional y sus estadísticas en paralelo, no uno detrás
+    // del otro. Si no existe, las estadísticas salen en cero y se descartan.
+    const [row, stats] = await Promise.all([
+      this.prisma.professional.findUnique({
+        where: { profile_id: professionalId },
+        select: {
+          profile_id: true,
+          first_name: true,
+          last_name: true,
+          license_number: true,
+          dni: true,
+          license_jurisdiction: true,
+          status: true,
+          created_at: true,
+          consultation_price: true,
+          currency: true,
+          profile: { select: { email: true, deleted_at: true } },
+          specialties: { select: { specialty: { select: { name: true } } } },
+        },
+      }),
+      this.stats.compute(professionalId, {}, now),
+    ]);
     if (!row || row.profile.deleted_at) {
       throw new NotFoundException('No encontramos ese profesional.');
     }
@@ -410,7 +415,7 @@ export class AdminService {
       consultationPrice:
         row.consultation_price === null ? null : Number(row.consultation_price),
       currency: row.currency,
-      stats: await this.stats.get(professionalId, {}, now),
+      stats,
     };
   }
 
