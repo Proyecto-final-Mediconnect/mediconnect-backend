@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { PrismaClient } from '../generated/prisma';
+import type { PatientNoticesService } from '../src/notifications/patient-notices.service';
 import { UnpaidReleaseService } from '../src/appointments/unpaid-release.service';
 import type { AppointmentPaymentService } from '../src/payments/appointment-payment.service';
 import type { PrismaService } from '../src/prisma/prisma.service';
@@ -16,6 +17,9 @@ describe('Liberación de turnos impagos (integration)', () => {
   const service = new UnpaidReleaseService(
     prisma as unknown as PrismaService,
     { expireCheckout } as unknown as AppointmentPaymentService,
+    {
+      reservationExpired: jest.fn().mockResolvedValue(undefined),
+    } as unknown as PatientNoticesService,
   );
 
   const NOW = new Date('2026-10-14T12:00:00.000Z');

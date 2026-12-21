@@ -1,4 +1,5 @@
 import { Logger } from '@nestjs/common';
+import { PatientNoticesService } from '../notifications/patient-notices.service';
 import { AppointmentPaymentService } from '../payments/appointment-payment.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { UnpaidReleaseService } from './unpaid-release.service';
@@ -39,14 +40,17 @@ function captured(call: unknown[]): { sql: string; values: unknown[] } {
 describe('UnpaidReleaseService', () => {
   let prisma: { $queryRaw: jest.Mock };
   let payments: { expireCheckout: jest.Mock };
+  let notices: { reservationExpired: jest.Mock };
   let service: UnpaidReleaseService;
 
   beforeEach(() => {
     prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
     payments = { expireCheckout: jest.fn().mockResolvedValue(undefined) };
+    notices = { reservationExpired: jest.fn().mockResolvedValue(undefined) };
     service = new UnpaidReleaseService(
       prisma as unknown as PrismaService,
       payments as unknown as AppointmentPaymentService,
+      notices as unknown as PatientNoticesService,
     );
     jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
   });
@@ -74,10 +78,31 @@ describe('UnpaidReleaseService', () => {
     expect(payments.expireCheckout).toHaveBeenCalledWith('a2', NOW);
   });
 
+  it('test_should_notify_patient_given_released_appointment (ENG-295)', async () => {
+    prisma.$queryRaw.mockResolvedValue([{ id: 'a1' }, { id: 'a2' }]);
+
+    await service.releaseExpired(NOW);
+
+    expect(notices.reservationExpired).toHaveBeenCalledWith('a1', NOW);
+    expect(notices.reservationExpired).toHaveBeenCalledWith('a2', NOW);
+  });
+
+  it('test_should_keep_releasing_given_notice_failure (ENG-295)', async () => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    prisma.$queryRaw.mockResolvedValue([{ id: 'a1' }, { id: 'a2' }]);
+    notices.reservationExpired.mockRejectedValueOnce(new Error('caído'));
+
+    const ids = await service.releaseExpired(NOW);
+
+    expect(ids).toEqual(['a1', 'a2']);
+    expect(notices.reservationExpired).toHaveBeenCalledWith('a2', NOW);
+  });
+
   it('sin nada para liberar no toca MercadoPago', async () => {
     await service.releaseExpired(NOW);
 
     expect(payments.expireCheckout).not.toHaveBeenCalled();
+    expect(notices.reservationExpired).not.toHaveBeenCalled();
   });
 
   it('sin scope no filtra por profesional ni paciente', async () => {

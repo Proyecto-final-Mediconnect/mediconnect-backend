@@ -283,3 +283,28 @@ describe('turnos que no se realizaron (ENG-237)', () => {
     ).toBeUndefined();
   });
 });
+
+describe('reserva vencida por falta de pago (ENG-295)', () => {
+  it('test_should_describe_expired_reservation_given_notice_text', () => {
+    const { title, body } = patientNoticeText('RESERVA_VENCIDA', {
+      professional: 'Ana Pérez',
+      scheduledAt: TURNO,
+    });
+
+    expect(title).toBe('Se venció tu reserva');
+    expect(body).toContain('con Ana Pérez');
+    expect(body).toContain('21 de noviembre a las 15:00');
+    expect(body).toContain('no se te cobró nada');
+    expect(body).toContain('reservar de nuevo');
+  });
+
+  it('la campanita usa el mismo texto', () => {
+    const view = renderInAppNotification('RESERVA_VENCIDA', {
+      professional: 'Ana Pérez',
+      scheduledAt: TURNO,
+    });
+
+    expect(view.title).toBe('Se venció tu reserva');
+    expect(view.body).not.toContain('undefined');
+  });
+});
