@@ -18,8 +18,19 @@ describe('patientNoticeText (ENG-204)', () => {
 
     expect(title).toBe('Ana Pérez no va a poder atenderte');
     expect(body).toBe(
-      'Ana Pérez canceló tu turno del sábado, 21 de noviembre a las 15:00. Motivo: "Tengo un congreso". Elegí otro horario sin volver a pagar o pedí el reembolso del 100 % antes del viernes, 20 de noviembre a las 15:00.',
+      'Ana Pérez canceló tu turno del sábado, 21 de noviembre a las 15:00. Motivo: "Tengo un congreso". Tenés hasta el viernes, 20 de noviembre a las 15:00 para elegir otro horario sin volver a pagar o pedir el reembolso del 100 %. Si no elegís, te devolvemos el 100 % automáticamente.',
     );
+  });
+
+  it('test_should_say_choose_and_auto_refund_given_no_deadline (ENG-277)', () => {
+    const { body } = patientNoticeText('TURNO_CANCELADO_PROFESIONAL', {
+      professional: 'Ana Pérez',
+      outcome: 'A_REPROGRAMAR',
+    });
+    expect(body).toContain(
+      'Elegí otro horario sin volver a pagar o pedí el reembolso del 100 %.',
+    );
+    expect(body).toContain('te devolvemos el 100 % automáticamente');
   });
 
   it('reserva sin pagar cancelada: aclara que no se cobró nada', () => {
@@ -259,7 +270,9 @@ describe('turnos que no se realizaron (ENG-237)', () => {
     });
     expect(title).toBe('Tu consulta no se realizó');
     expect(body).toContain('Ana Pérez no se conectó a tu consulta');
-    expect(body).toContain('elegí otro horario sin volver a pagar');
+    expect(body).toContain('tenés hasta el');
+    expect(body).toContain('para elegir otro horario sin volver a pagar');
+    expect(body).toContain('te devolvemos el 100 % automáticamente');
     expect(body).not.toContain('canceló');
   });
 
