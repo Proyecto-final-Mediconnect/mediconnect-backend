@@ -62,3 +62,24 @@ export function resolvePeriod(
   }
   return { from: desde, to: hasta, start, end };
 }
+
+/**
+ * Un rango de fechas opcional para filtrar un historial (ENG-294): sin tope de
+ * días y con cada punta opcional. `from` y `to` son días de Argentina,
+ * inclusivos. `undefined` si no viene ninguna.
+ */
+export function optionalRange(
+  from: string | undefined,
+  to: string | undefined,
+): { gte?: Date; lt?: Date } | undefined {
+  if (!from && !to) return undefined;
+  if (from && to && from > to) {
+    throw new BadRequestException(
+      'La fecha "desde" no puede ser posterior a "hasta".',
+    );
+  }
+  return {
+    ...(from ? { gte: toInstant(from, '00:00') } : {}),
+    ...(to ? { lt: toInstant(addDays(to, 1), '00:00') } : {}),
+  };
+}

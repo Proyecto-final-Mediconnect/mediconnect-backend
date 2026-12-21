@@ -21,6 +21,9 @@ export class ClinicalRecordAccessesController {
     @Query() query: ClinicalRecordAccessesQueryDto,
   ) {
     const { userId } = requireAuth(req);
-    return this.accesses.listMyAccesses(userId, query.pagina);
+    return this.accesses.listMyAccesses(userId, query.pagina, {
+      from: query.from,
+      to: query.to,
+    });
   }
 }

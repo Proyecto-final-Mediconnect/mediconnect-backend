@@ -1,5 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
-import { currentMonth, lastDays, resolvePeriod } from './period';
+import { currentMonth, lastDays, optionalRange, resolvePeriod } from './period';
 
 describe('período de reporte (ENG-194, ENG-198)', () => {
   const NOW = new Date('2026-11-20T15:00:00.000Z');
@@ -30,5 +30,27 @@ describe('período de reporte (ENG-194, ENG-198)', () => {
     expect(() =>
       resolvePeriod('2025-01-01', '2026-11-01', currentMonth(NOW)),
     ).toThrow(BadRequestException);
+  });
+});
+
+describe('optionalRange (ENG-294)', () => {
+  it('test_should_cover_whole_argentine_days_given_from_and_to', () => {
+    expect(optionalRange('2026-12-01', '2026-12-15')).toEqual({
+      gte: new Date('2026-12-01T03:00:00.000Z'),
+      lt: new Date('2026-12-16T03:00:00.000Z'),
+    });
+  });
+
+  it('test_should_leave_end_open_given_only_from', () => {
+    expect(optionalRange('2026-12-01', undefined)).toEqual({
+      gte: new Date('2026-12-01T03:00:00.000Z'),
+    });
+    expect(optionalRange(undefined, undefined)).toBeUndefined();
+  });
+
+  it('test_should_reject_given_from_after_to', () => {
+    expect(() => optionalRange('2026-12-15', '2026-12-01')).toThrow(
+      BadRequestException,
+    );
   });
 });

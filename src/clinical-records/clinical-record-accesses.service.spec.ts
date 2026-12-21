@@ -86,4 +86,21 @@ describe('ClinicalRecordAccessesService (ENG-165)', () => {
 
     expect(accesos[0].profesional).toBeNull();
   });
+
+  it('test_should_filter_by_date_given_from_and_to', async () => {
+    // ENG-294: el historial se filtra por días de Argentina.
+    await service.listMyAccesses(PACIENTE, 1, {
+      from: '2026-12-01',
+      to: '2026-12-15',
+    });
+
+    const { where } = findMany.mock.calls[0][0] as {
+      where: Record<string, unknown>;
+    };
+    expect(where.created_at).toEqual({
+      gte: new Date('2026-12-01T03:00:00.000Z'),
+      lt: new Date('2026-12-16T03:00:00.000Z'),
+    });
+    expect(where.resource_id).toBe(PACIENTE);
+  });
 });
