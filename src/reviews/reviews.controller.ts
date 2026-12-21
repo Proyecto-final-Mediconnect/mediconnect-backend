@@ -19,7 +19,10 @@ import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { requireAuth } from '../common/http/require-auth';
 import { CreateReviewDto } from './dto/create-review.dto';
 import { ReviewResponseDto } from './dto/review-response.dto';
-import { ReviewPageQueryDto } from './dto/review-list-query.dto';
+import {
+  ReviewPageQueryDto,
+  ReceivedReviewsQueryDto,
+} from './dto/review-list-query.dto';
 import { ReviewPromptsService } from './review-prompts.service';
 import { ReviewsService } from './reviews.service';
 
@@ -78,9 +81,9 @@ export class ReviewsController {
 
   /** Las reseñas publicadas que recibió el profesional, con sus respuestas (ENG-106). */
   @Get('reviews/received')
-  listReceived(@Req() req: Request, @Query() query: ReviewPageQueryDto) {
+  listReceived(@Req() req: Request, @Query() query: ReceivedReviewsQueryDto) {
     const { userId } = requireAuth(req);
-    return this.reviews.listReceived(userId, query.page);
+    return this.reviews.listReceived(userId, query.page, query);
   }
 
   /**

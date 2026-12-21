@@ -1,11 +1,17 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { PrismaService } from '../prisma/prisma.service';
-import { ReviewsService, shortName } from './reviews.service';
+import {
+  receivedWhere,
+  reviewOrderBy,
+  ReviewsService,
+  shortName,
+} from './reviews.service';
 
 /** ENG-80 y ENG-82: dejar reseñas, que se publican en el acto, y mostrarlas. */
 
@@ -472,5 +478,50 @@ describe('ReviewsService', () => {
         }),
       );
     });
+
+    it('test_should_filter_reviews_given_from_to (ENG-294)', async () => {
+      await service.listReceived(PRO, 1, {
+        from: '2026-11-01',
+        to: '2026-11-30',
+        rating: 5,
+        sinResponder: true,
+        orden: 'peor',
+      });
+
+      expect(prisma.review.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            professional_id: PRO,
+            status: 'APROBADA',
+            // Días de Argentina: el 30 entero, hasta las 00:00 del 1/12.
+            created_at: {
+              gte: new Date('2026-11-01T03:00:00.000Z'),
+              lt: new Date('2026-12-01T03:00:00.000Z'),
+            },
+            rating: 5,
+            response: { is: null },
+          },
+          orderBy: [{ rating: 'asc' }, { created_at: 'desc' }, { id: 'asc' }],
+        }),
+      );
+    });
+
+    it('rechaza un rango invertido (ENG-294)', async () => {
+      await expect(
+        service.listReceived(PRO, 1, { from: '2026-11-30', to: '2026-11-01' }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    });
+  });
+});
+
+describe('filtros de reseñas recibidas (ENG-294)', () => {
+  it('sin filtros no agrega condiciones', () => {
+    expect(receivedWhere({})).toEqual({});
+  });
+
+  it('cada orden termina en id para que la paginación no repita', () => {
+    for (const orden of ['recientes', 'antiguas', 'mejor', 'peor'] as const) {
+      expect(reviewOrderBy(orden).at(-1)).toEqual({ id: 'asc' });
+    }
   });
 });
