@@ -84,6 +84,7 @@ describe('Conciliación con MercadoPago (integration)', () => {
     moneyReleaseDate: '2031-03-22T15:00:00.000Z',
     collectorId: '555',
     marketplaceFee: null,
+    transactionAmountRefunded: 0,
   });
 
   beforeAll(async () => {

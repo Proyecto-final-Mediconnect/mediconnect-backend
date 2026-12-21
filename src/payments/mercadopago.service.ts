@@ -93,6 +93,12 @@ export interface MercadoPagoPayment {
    * (`fee_details` de tipo `application_fee`). `null` sin split.
    */
   marketplaceFee: number | null;
+  /**
+   * ENG-290: cuánto se devolvió del pago (total o parcial). 0 si nada. Un
+   * reembolso parcial deja el pago `approved`, así que el estado solo no
+   * alcanza para saber si hubo devolución.
+   */
+  transactionAmountRefunded: number;
 }
 
 /** Reembolso tal como lo reporta MercadoPago (ENG-65). */
@@ -194,6 +200,7 @@ interface PaymentResponse {
   fee_details?: { type: string; amount: number }[] | null;
   money_release_date?: string | null;
   collector_id?: number | string | null;
+  transaction_amount_refunded?: number | null;
 }
 
 @Injectable()
@@ -647,6 +654,7 @@ function toPayment(body: PaymentResponse): MercadoPagoPayment {
     moneyReleaseDate: body.money_release_date ?? null,
     collectorId: body.collector_id == null ? null : String(body.collector_id),
     marketplaceFee: feeSumOf(body.fee_details, 'application_fee'),
+    transactionAmountRefunded: body.transaction_amount_refunded ?? 0,
   };
 }
 

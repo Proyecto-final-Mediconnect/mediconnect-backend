@@ -102,6 +102,7 @@ function reported(
     moneyReleaseDate: '2026-12-22T12:00:00.000-03:00',
     collectorId: '555',
     marketplaceFee: null,
+    transactionAmountRefunded: 0,
     ...overrides,
   };
 }

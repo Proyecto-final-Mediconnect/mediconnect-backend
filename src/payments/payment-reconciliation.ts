@@ -51,6 +51,7 @@ export type ReportedPayment = Pick<
   | 'moneyReleaseDate'
   | 'collectorId'
   | 'marketplaceFee'
+  | 'transactionAmountRefunded'
 >;
 
 /** Una diferencia: lo registrado (`expected`) contra lo informado (`actual`). */
@@ -165,7 +166,14 @@ export function comparePayment(
   const reportedRelease = reported.moneyReleaseDate
     ? new Date(reported.moneyReleaseDate)
     : null;
-  if (reportedRelease && !Number.isNaN(reportedRelease.getTime())) {
+  // ENG-290: al reembolsar (total o parcial), MercadoPago mueve la fecha de
+  // liberación. No es una diferencia: el pago ya no va a cambiar y la alarma
+  // quedaría abierta para siempre. El monto y el estado se siguen comparando.
+  if (wasRefunded(recorded, reported)) {
+    if (recorded.money_release_date == null && isValidDate(reportedRelease)) {
+      fill.money_release_date = reportedRelease;
+    }
+  } else if (isValidDate(reportedRelease)) {
     if (recorded.money_release_date == null) {
       fill.money_release_date = reportedRelease;
     } else if (
@@ -233,6 +241,22 @@ export function comparePayment(
   }
 
   return { discrepancies, fill };
+}
+
+/** Hubo devolución, total o parcial, según nosotros o según MercadoPago. */
+function wasRefunded(
+  recorded: RecordedPayment,
+  reported: ReportedPayment,
+): boolean {
+  return (
+    recorded.status === 'REEMBOLSADO' ||
+    reported.status === 'refunded' ||
+    (reported.transactionAmountRefunded ?? 0) > 0
+  );
+}
+
+function isValidDate(date: Date | null): date is Date {
+  return date != null && !Number.isNaN(date.getTime());
 }
 
 /** Una diferencia que ya estaba registrada y sigue abierta. */
