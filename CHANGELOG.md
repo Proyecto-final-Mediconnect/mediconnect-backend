@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- `pnpm db:seed:presentacion` (ENG-283): synthetic data for the technical
+  presentation. A new demo patient (alias of the team mailbox, so emails
+  arrive), more than five upcoming appointments for Ana, three months of
+  payments with commission and MercadoPago fee, a full and a partial refund,
+  reviews, and an encrypted, sealed clinical record. Dry run by default; it only
+  writes with `--apply` and `DEMO_SEED_HOST` matching the target database. It
+  only replaces its own rows (deterministic ids), never changes prices, and its
+  payments have no MercadoPago id so reconciliation ignores them.
 - Linked MercadoPago account: on linking and on every token refresh the backend reads
   the account holder (`GET /users/me`) and stores their name and a masked email
   (`ju***@gmail.com`), returned as `holderName` and `holderEmail` so the professional
@@ -28,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   from the fictitious test PDFs leaks.
 
 ### Fixed
+- `seed-demo`: the cleanup no longer deletes appointments whose payment has a
+  real MercadoPago id.
 - Auth: `POST /auth/password/forgot` now takes at least 3 s to respond whether
   or not the account exists (including the 503 when Supabase is down), so
   response time no longer reveals which emails are registered (ENG-146).

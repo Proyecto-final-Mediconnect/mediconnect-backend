@@ -566,6 +566,7 @@ async function limpiar(
       id: true,
       patient_id: true,
       professional_id: true,
+      payment: { select: { mercadopago_payment_id: true } },
       consultation: {
         select: {
           id: true,
@@ -580,6 +581,11 @@ async function limpiar(
   const consultasBorrables: string[] = [];
 
   for (const t of viejos) {
+    // ENG-283: un turno con un pago real de MercadoPago no se borra nunca. En
+    // producción las cuentas de demo tienen cobros de verdad (Ana) y borrarlos
+    // dejaría la contabilidad sin respaldo.
+    const mpId = t.payment?.mercadopago_payment_id;
+    if (mpId && !mpId.startsWith('demo-')) continue;
     if ((t.consultation?.clinical_record_entries.length ?? 0) > 0) {
       adoptados.set(`${t.patient_id}|${t.professional_id}`, t.id);
       continue;
