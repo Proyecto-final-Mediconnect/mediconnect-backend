@@ -49,6 +49,11 @@ export interface AiSummaryView {
   draft: SummaryDraft | null;
   /** En `LISTO`, mientras no se purgue. */
   transcript: TranscriptSegment[] | null;
+  /**
+   * En `LISTO`: el nombre del paciente, para mostrar la transcripción como
+   * conversación (ENG-270). Lo pone la app: a la IA le llega seudonimizada.
+   */
+  patientName: string | null;
   generatedAt: string | null;
   validatedAt: string | null;
   /** La entrada de la HC que se creó al aceptarlo. */
@@ -120,7 +125,7 @@ export class AiSummariesService {
     professionalId: string,
     consultationId: string,
   ): Promise<AiSummaryView> {
-    const { patientId, summary, hasAudio } = await this.read(
+    const { patientId, patientName, summary, hasAudio } = await this.read(
       professionalId,
       consultationId,
     );
@@ -145,6 +150,7 @@ export class AiSummariesService {
         : (parseTranscript(
             openValue(transcriptAt(summary.id), summary.transcript),
           )?.segments ?? null);
+    view.patientName = patientName;
 
     // Como la lectura de la HC: si no queda registrado, no se devuelve.
     await this.prisma.auditLog.create({
@@ -387,6 +393,7 @@ export class AiSummariesService {
     consultationId: string,
   ): Promise<{
     patientId: string;
+    patientName: string;
     summary: SummaryRow | null;
     hasAudio: boolean;
   }> {
@@ -396,7 +403,12 @@ export class AiSummariesService {
         appointment: { professional_id: professionalId },
       },
       select: {
-        appointment: { select: { patient_id: true } },
+        appointment: {
+          select: {
+            patient_id: true,
+            patient: { select: { first_name: true, last_name: true } },
+          },
+        },
         summary: { select: SUMMARY_SELECT },
         _count: { select: { audio_chunks: true } },
       },
@@ -404,10 +416,19 @@ export class AiSummariesService {
     if (!consultation) throw new NotFoundException(NOT_FOUND);
     return {
       patientId: consultation.appointment.patient_id,
+      patientName: fullName(consultation.appointment.patient),
       summary: consultation.summary,
       hasAudio: consultation._count.audio_chunks > 0,
     };
   }
+}
+
+/** "Julián Sosa". Sin espacios de más si falta una parte. */
+export function fullName(person: {
+  first_name: string;
+  last_name: string;
+}): string {
+  return `${person.first_name} ${person.last_name}`.trim().replace(/\s+/g, ' ');
 }
 
 function emptyView(consultationId: string): AiSummaryView {
@@ -418,6 +439,7 @@ function emptyView(consultationId: string): AiSummaryView {
     canRetry: false,
     draft: null,
     transcript: null,
+    patientName: null,
     generatedAt: null,
     validatedAt: null,
     entryId: null,
