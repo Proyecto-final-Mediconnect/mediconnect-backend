@@ -217,6 +217,23 @@ describe('AppointmentPaymentService', () => {
       expect(create.commission_amount.toString()).toBe('1500');
     });
 
+    it('test_should_look_up_payment_while_commission_resolves_given_checkout', async () => {
+      // ENG-298: la comisión y el pago anterior no dependen entre sí: se
+      // piden juntos en vez de uno detrás del otro.
+      build(appointmentRow({ price: '15000.00' }));
+      let resolve!: (v: Prisma.Decimal) => void;
+      commission.resolveForCheckout.mockReturnValue(
+        new Promise<Prisma.Decimal>((r) => (resolve = r)),
+      );
+
+      const pending = service.createCheckout('jwt', PATIENT, APPOINTMENT, NOW);
+      await new Promise((r) => setImmediate(r));
+
+      expect(prisma.payment.findUnique).toHaveBeenCalled();
+      resolve(new Prisma.Decimal(10));
+      await pending;
+    });
+
     it('test_should_plan_debt_recovery_given_professional_with_open_debt', async () => {
       // ADR-019 §5: lo que se descuenta de este cobro, con tope; se aplica al
       // acreditar.

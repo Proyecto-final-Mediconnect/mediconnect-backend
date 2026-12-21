@@ -116,12 +116,6 @@ export class ProfessionalStatsService {
     query: { from?: string; to?: string },
     now: Date = new Date(),
   ): Promise<ProfessionalStats> {
-    const period = resolvePeriod(
-      query.from,
-      query.to,
-      lastMonths(DEFAULT_STATS_MONTHS, now),
-    );
-
     const professional = await this.prisma.professional.findUnique({
       where: { profile_id: professionalId },
       select: { profile_id: true },
@@ -131,6 +125,24 @@ export class ProfessionalStatsService {
         'Solo los profesionales tienen resumen de actividad.',
       );
     }
+    return this.compute(professionalId, query, now);
+  }
+
+  /**
+   * Las estadísticas de alguien que ya se sabe que es profesional, sin volver a
+   * consultarlo. El detalle del administrador lo busca él mismo, en paralelo
+   * con esto: una ida y vuelta menos a la base (ENG-298).
+   */
+  async compute(
+    professionalId: string,
+    query: { from?: string; to?: string },
+    now: Date = new Date(),
+  ): Promise<ProfessionalStats> {
+    const period = resolvePeriod(
+      query.from,
+      query.to,
+      lastMonths(DEFAULT_STATS_MONTHS, now),
+    );
 
     const turnosDelPeriodo = {
       professional_id: professionalId,

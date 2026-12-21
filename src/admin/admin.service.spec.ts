@@ -24,7 +24,7 @@ describe('AdminService · matrículas', () => {
     $queryRaw: jest.Mock;
     $transaction: jest.Mock;
   };
-  let stats: { get: jest.Mock };
+  let stats: { compute: jest.Mock };
   let notices: { licenseDecided: jest.Mock };
   let service: AdminService;
   let licenseChecks: { latest: jest.Mock };
@@ -71,7 +71,7 @@ describe('AdminService · matrículas', () => {
     );
     notices = { licenseDecided: jest.fn().mockResolvedValue(undefined) };
     stats = {
-      get: jest.fn().mockResolvedValue({ turnos: { completados: 3 } }),
+      compute: jest.fn().mockResolvedValue({ turnos: { completados: 3 } }),
     };
     licenseChecks = { latest: jest.fn().mockResolvedValue(new Map()) };
     service = new AdminService(
@@ -394,7 +394,8 @@ describe('AdminService · matrículas', () => {
         consultationPrice: 15000,
         stats: { turnos: { completados: 3 } },
       });
-      expect(stats.get).toHaveBeenCalledWith(PRO, {}, NOW);
+      // ENG-298: en paralelo con el perfil, sin volver a chequear que es profesional.
+      expect(stats.compute).toHaveBeenCalledWith(PRO, {}, NOW);
     });
 
     it('uno que no existe o se dio de baja da 404', async () => {

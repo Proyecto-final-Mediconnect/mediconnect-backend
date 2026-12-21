@@ -217,52 +217,56 @@ export class AppointmentPaymentService {
     const notificationUrl = this.notificationUrl();
     const backUrls = this.backUrls(appointment.id, origen);
 
-    const { amount, currency, professionalName } =
-      await this.readChargeDetails(appointment);
-
-    // ENG-210: la comisión que se cobra en este pago (ADR-019 §2). Se revisa
-    // antes de crear la preferencia, que con el split la lleva como
-    // `marketplace_fee`, por si el paciente ya pagó otro turno con el mismo
-    // profesional desde que reservó.
-    const commissionPercent =
-      await this.commission.resolveForCheckout(appointment);
+    // ENG-298: lo que no depende entre sí se pide en paralelo. Antes eran
+    // cinco consultas en fila (precio, comisión, cuenta del profesional, pago
+    // anterior, deuda) antes de llegar a MercadoPago, y el QR tardaba ~5 s.
+    const splitRequired = this.accounts.isSplitEnabled();
+    const [
+      { amount, currency, professionalName },
+      commissionPercent,
+      split,
+      existing,
+    ] = await Promise.all([
+      this.readChargeDetails(appointment),
+      // ENG-210: la comisión que se cobra en este pago (ADR-019 §2). Se revisa
+      // antes de crear la preferencia, que con el split la lleva como
+      // `marketplace_fee`, por si el paciente ya pagó otro turno con el mismo
+      // profesional desde que reservó.
+      this.commission.resolveForCheckout(appointment),
+      // ENG-210 (ADR-019 §1): con el split, la preferencia se crea con el token
+      // del profesional y `marketplace_fee` = comisión + deuda que se recupera.
+      // En la prueba piloto (flag apagado), sin cuenta se cobra centralizado.
+      splitRequired || this.accounts.isSplitPilot(appointment.professional_id)
+        ? this.accounts.getCharger(appointment.professional_id, now)
+        : Promise.resolve(null),
+      this.prisma.payment.findUnique({
+        where: { appointment_id: appointment.id },
+        select: {
+          id: true,
+          status: true,
+          model: true,
+          mercadopago_preference_id: true,
+        },
+      }),
+    ]);
+    // Sin una cuenta vinculada que sirva, no se cobra: el pago no tendría adónde ir.
+    if (splitRequired && !split) {
+      throw new ConflictException(
+        'Este profesional todavía no puede recibir pagos. Probá más tarde.',
+      );
+    }
     // ADR-019 §5: lo que se le descuenta de este cobro por deudas abiertas, con
     // tope. Con el split se suma al `marketplace_fee`; se aplica al acreditar.
     const debtRecovery = await this.debts.planRecovery(
       appointment.professional_id,
       amount,
     );
-
-    // ENG-210 (ADR-019 §1): con el split, la preferencia se crea con el token
-    // del profesional y `marketplace_fee` = comisión + deuda que se recupera.
-    // Sin una cuenta vinculada que sirva, no se cobra: el pago no tendría adónde ir.
-    // En la prueba piloto (flag apagado), sin cuenta se cobra centralizado.
-    const splitRequired = this.accounts.isSplitEnabled();
-    const split =
-      splitRequired || this.accounts.isSplitPilot(appointment.professional_id)
-        ? await this.accounts.getCharger(appointment.professional_id, now)
-        : null;
-    if (splitRequired && !split) {
-      throw new ConflictException(
-        'Este profesional todavía no puede recibir pagos. Probá más tarde.',
-      );
-    }
     const marketplaceFee = split
       ? paymentBreakdown({ gross: amount, commissionPercent })
           .commission.plus(debtRecovery)
           .toDecimalPlaces(2)
           .toNumber()
       : undefined;
-
-    const existing = await this.prisma.payment.findUnique({
-      where: { appointment_id: appointment.id },
-      select: {
-        id: true,
-        status: true,
-        model: true,
-        mercadopago_preference_id: true,
-      },
-    });
 
     if (
       existing &&
