@@ -108,8 +108,14 @@ export function patientNoticeText(
         body: `${pro} canceló la reserva${del}.${motivo} Como no estaba paga, no se te cobró nada.`,
       };
     }
+    // ENG-277: el plazo y qué pasa si vence van en el primer aviso, no solo en
+    // el recordatorio. El job `resolve-reprogram-deadlines` devuelve el 100 %
+    // al vencer (caso 2 de ADR-018), así que "automáticamente" es lo que pasa.
     const deadline = formatWhen(data.deadline);
-    const opciones = `Elegí otro horario sin volver a pagar o pedí el reembolso del 100 %${deadline ? ` antes del ${deadline}` : ''}.`;
+    const elegir = deadline
+      ? `Tenés hasta el ${deadline} para elegir otro horario sin volver a pagar o pedir el reembolso del 100 %.`
+      : 'Elegí otro horario sin volver a pagar o pedí el reembolso del 100 %.';
+    const opciones = `${elegir} Si no elegís, te devolvemos el 100 % automáticamente.`;
     if (data.reprogramCause === 'AUSENCIA_PROFESIONAL') {
       return {
         title: 'Tu consulta no se realizó',
