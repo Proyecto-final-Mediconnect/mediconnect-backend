@@ -1,11 +1,15 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
   UnprocessableEntityException,
 } from '@nestjs/common';
+import { Prisma } from '../../generated/prisma';
 import { PrismaService } from '../prisma/prisma.service';
+import { toInstant } from '../common/time/argentina-time';
+import type { ReceivedReviewOrder } from './dto/review-list-query.dto';
 import type { CreateReviewDto } from './dto/create-review.dto';
 import { containsContactInfo, isInappropriate } from './language-filter';
 import { isReviewable } from './reviewable';
@@ -195,15 +199,17 @@ export class ReviewsService {
   async listApproved(
     professionalId: string,
     page: number,
+    filtros: ReceivedReviewFilters = {},
   ): Promise<PublicReviewPage> {
     const where = {
       professional_id: professionalId,
       status: 'APROBADA' as const,
+      ...receivedWhere(filtros),
     };
     const [rows, resumen] = await Promise.all([
       this.prisma.review.findMany({
         where,
-        orderBy: [{ created_at: 'desc' }, { id: 'asc' }],
+        orderBy: reviewOrderBy(filtros.orden ?? 'recientes'),
         skip: (page - 1) * REVIEWS_PAGE_SIZE,
         // Uno de más para saber si hay otra página sin contar todo.
         take: REVIEWS_PAGE_SIZE + 1,
@@ -247,9 +253,15 @@ export class ReviewsService {
   async listReceived(
     professionalId: string,
     page: number,
+    filtros: ReceivedReviewFilters = {},
   ): Promise<PublicReviewPage> {
     await this.assertProfessional(professionalId);
-    return this.listApproved(professionalId, page);
+    if (filtros.from && filtros.to && filtros.to < filtros.from) {
+      throw new BadRequestException(
+        'La fecha "desde" no puede ser posterior a "hasta".',
+      );
+    }
+    return this.listApproved(professionalId, page, filtros);
   }
 
   /**
@@ -424,4 +436,58 @@ function toMyView(row: {
 export function shortName(first: string, last: string): string {
   const inicial = last.trim().charAt(0);
   return inicial ? `${first.trim()} ${inicial.toUpperCase()}.` : first.trim();
+}
+
+/** Filtros de las reseñas recibidas (ENG-294). Vacío = todas, recientes primero. */
+export type ReceivedReviewFilters = {
+  from?: string;
+  to?: string;
+  rating?: number;
+  sinResponder?: boolean;
+  orden?: ReceivedReviewOrder;
+};
+
+/**
+ * El `where` extra de los filtros. Las fechas son días de Argentina: `to`
+ * incluye el día entero (hasta las 00:00 del siguiente). El promedio del
+ * encabezado no cambia con los filtros: es el del perfil.
+ */
+export function receivedWhere(
+  filtros: ReceivedReviewFilters,
+): Prisma.ReviewWhereInput {
+  const where: Prisma.ReviewWhereInput = {};
+  if (filtros.from || filtros.to) {
+    where.created_at = {
+      ...(filtros.from ? { gte: toInstant(filtros.from, '00:00') } : {}),
+      ...(filtros.to
+        ? { lt: toInstant(addDaysISO(filtros.to, 1), '00:00') }
+        : {}),
+    };
+  }
+  if (filtros.rating) where.rating = filtros.rating;
+  if (filtros.sinResponder) where.response = { is: null };
+  return where;
+}
+
+/** Siempre con `id` al final: sin un orden total, el OFFSET repite filas. */
+export function reviewOrderBy(
+  orden: ReceivedReviewOrder,
+): Prisma.ReviewOrderByWithRelationInput[] {
+  switch (orden) {
+    case 'antiguas':
+      return [{ created_at: 'asc' }, { id: 'asc' }];
+    case 'mejor':
+      return [{ rating: 'desc' }, { created_at: 'desc' }, { id: 'asc' }];
+    case 'peor':
+      return [{ rating: 'asc' }, { created_at: 'desc' }, { id: 'asc' }];
+    default:
+      return [{ created_at: 'desc' }, { id: 'asc' }];
+  }
+}
+
+/** `YYYY-MM-DD` más `dias`. */
+function addDaysISO(fecha: string, dias: number): string {
+  const d = new Date(`${fecha}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + dias);
+  return d.toISOString().slice(0, 10);
 }
