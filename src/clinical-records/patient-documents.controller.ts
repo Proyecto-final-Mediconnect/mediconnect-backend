@@ -7,7 +7,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Post,
   Query,
   Req,
@@ -15,6 +14,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
@@ -89,7 +89,7 @@ export class PatientDocumentsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   withdraw(
     @Req() req: Request,
-    @Param('documentId', new ParseUUIDPipe({ version: '4' }))
+    @Param('documentId', new ParseUuidPipe({ version: '4' }))
     documentId: string,
   ) {
     const { userId } = requireAuth(req);
@@ -100,7 +100,7 @@ export class PatientDocumentsController {
   @Get('patients/:patientId/documents')
   listForPatient(
     @Req() req: Request,
-    @Param('patientId', new ParseUUIDPipe({ version: '4' }))
+    @Param('patientId', new ParseUuidPipe({ version: '4' }))
     patientId: string,
     @Query() query: ListPatientDocumentsQueryDto,
   ) {
@@ -115,7 +115,7 @@ export class PatientDocumentsController {
   @Get('patient-documents/:documentId/ips')
   ipsSummary(
     @Req() req: Request,
-    @Param('documentId', new ParseUUIDPipe({ version: '4' }))
+    @Param('documentId', new ParseUuidPipe({ version: '4' }))
     documentId: string,
   ) {
     const { userId } = requireAuth(req);
@@ -126,7 +126,7 @@ export class PatientDocumentsController {
   @Get('patient-documents/:documentId/download')
   download(
     @Req() req: Request,
-    @Param('documentId', new ParseUUIDPipe({ version: '4' }))
+    @Param('documentId', new ParseUuidPipe({ version: '4' }))
     documentId: string,
   ) {
     const { userId, accessToken } = requireAuth(req);

@@ -1,12 +1,5 @@
-import {
-  Controller,
-  Get,
-  Header,
-  Param,
-  ParseUUIDPipe,
-  Req,
-  UseGuards,
-} from '@nestjs/common';
+import { Controller, Get, Header, Param, Req, UseGuards } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { requireAuth } from '../common/http/require-auth';
@@ -28,7 +21,7 @@ export class AppointmentCalendarController {
   @Header('Cache-Control', 'private, no-store')
   ics(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUuidPipe({ version: '4' })) id: string,
   ) {
     return this.calendar.ics(requireAuth(req).userId, id);
   }

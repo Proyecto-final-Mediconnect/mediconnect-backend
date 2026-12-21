@@ -5,11 +5,11 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Post,
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -36,7 +36,7 @@ export class AiSummariesController {
   @Get()
   get(
     @Req() req: Request,
-    @Param('consultationId', new ParseUUIDPipe({ version: '4' }))
+    @Param('consultationId', new ParseUuidPipe({ version: '4' }))
     consultationId: string,
   ) {
     return this.summaries.get(requireAuth(req).userId, consultationId);
@@ -52,7 +52,7 @@ export class AiSummariesController {
   @HttpCode(HttpStatus.CREATED)
   accept(
     @Req() req: Request,
-    @Param('consultationId', new ParseUUIDPipe({ version: '4' }))
+    @Param('consultationId', new ParseUuidPipe({ version: '4' }))
     consultationId: string,
     @Body() dto: AcceptSummaryDto,
   ) {
@@ -64,7 +64,7 @@ export class AiSummariesController {
   @HttpCode(HttpStatus.OK)
   discard(
     @Req() req: Request,
-    @Param('consultationId', new ParseUUIDPipe({ version: '4' }))
+    @Param('consultationId', new ParseUuidPipe({ version: '4' }))
     consultationId: string,
   ) {
     return this.summaries.discard(requireAuth(req).userId, consultationId);
@@ -76,7 +76,7 @@ export class AiSummariesController {
   @HttpCode(HttpStatus.ACCEPTED)
   retry(
     @Req() req: Request,
-    @Param('consultationId', new ParseUUIDPipe({ version: '4' }))
+    @Param('consultationId', new ParseUuidPipe({ version: '4' }))
     consultationId: string,
   ) {
     return this.summaries.retry(requireAuth(req).userId, consultationId);

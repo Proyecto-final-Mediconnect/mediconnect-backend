@@ -5,11 +5,11 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Post,
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -51,7 +51,7 @@ export class AppointmentPaymentController {
   @HttpCode(HttpStatus.OK)
   checkout(
     @Req() req: Request,
-    @Param('appointmentId', new ParseUUIDPipe({ version: '4' }))
+    @Param('appointmentId', new ParseUuidPipe({ version: '4' }))
     appointmentId: string,
     @Body() body: CreateCheckoutDto,
   ) {
@@ -80,7 +80,7 @@ export class AppointmentPaymentController {
   @Get()
   async status(
     @Req() req: Request,
-    @Param('appointmentId', new ParseUUIDPipe({ version: '4' }))
+    @Param('appointmentId', new ParseUuidPipe({ version: '4' }))
     appointmentId: string,
   ) {
     const { userId, accessToken } = requireAuth(req);

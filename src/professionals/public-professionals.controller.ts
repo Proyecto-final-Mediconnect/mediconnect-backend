@@ -1,4 +1,5 @@
-import { Controller, Get, Param, ParseUUIDPipe } from '@nestjs/common';
+import { Controller, Get, Param } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { PublicProfessionalsService } from './public-professionals.service';
 import { SkipLegal } from '../legal/skip-legal.decorator';
 
@@ -10,7 +11,7 @@ import { SkipLegal } from '../legal/skip-legal.decorator';
  * Comparte prefijo `professionals` con `ProfessionalsController` (rutas `/me`,
  * protegidas). Ese controller se registra primero en el módulo, así que
  * `GET /professionals/me` resuelve a la ruta estática antes que a `:id`; además
- * `ParseUUIDPipe` haría 400 si algo no-UUID llegara hasta acá.
+ * `ParseUuidPipe` haría 400 si algo no-UUID llegara hasta acá.
  */
 // Pública: sin usuario no hay consentimiento que exigir (ENG-140).
 @SkipLegal()
@@ -21,7 +22,7 @@ export class PublicProfessionalsController {
   ) {}
 
   @Get(':id')
-  getPublicProfile(@Param('id', ParseUUIDPipe) id: string) {
+  getPublicProfile(@Param('id', ParseUuidPipe) id: string) {
     return this.publicProfessionals.getPublicProfile(id);
   }
 }

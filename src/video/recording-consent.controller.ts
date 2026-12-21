@@ -3,11 +3,11 @@ import {
   Controller,
   Get,
   Param,
-  ParseUUIDPipe,
   Put,
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -24,7 +24,7 @@ export class RecordingConsentController {
   @Get()
   get(
     @Req() req: Request,
-    @Param('appointmentId', new ParseUUIDPipe({ version: '4' }))
+    @Param('appointmentId', new ParseUuidPipe({ version: '4' }))
     appointmentId: string,
   ) {
     return this.consent.get(requireAuth(req).userId, appointmentId);
@@ -35,7 +35,7 @@ export class RecordingConsentController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   decide(
     @Req() req: Request,
-    @Param('appointmentId', new ParseUUIDPipe({ version: '4' }))
+    @Param('appointmentId', new ParseUuidPipe({ version: '4' }))
     appointmentId: string,
     @Body() dto: RecordingConsentDto,
   ) {

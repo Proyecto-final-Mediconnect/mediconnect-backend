@@ -5,11 +5,11 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Post,
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -20,7 +20,7 @@ import { ConfirmStudyDraftDto } from './dto/confirm-study-draft.dto';
 import { SignStudyDraftDto } from './dto/sign-study-draft.dto';
 import { StudyDraftsService } from './study-drafts.service';
 
-const uuid = () => new ParseUUIDPipe({ version: '4' });
+const uuid = () => new ParseUuidPipe({ version: '4' });
 
 /**
  * Borrador de HC a partir de un estudio en PDF del paciente, con IA.

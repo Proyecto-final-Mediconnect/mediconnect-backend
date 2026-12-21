@@ -8,7 +8,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -17,6 +16,7 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
@@ -88,7 +88,7 @@ export class ConversationsController {
   @Get(':id/messages')
   listMessages(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('id', new ParseUuidPipe()) id: string,
     @Query() query: MessagesQueryDto,
   ) {
     const { userId } = requireAuth(req);
@@ -104,7 +104,7 @@ export class ConversationsController {
   @HttpCode(HttpStatus.CREATED)
   send(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('id', new ParseUuidPipe()) id: string,
     @Body() dto: SendMessageDto,
   ) {
     const { userId } = requireAuth(req);
@@ -137,7 +137,7 @@ export class ConversationsController {
   )
   sendAttachment(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('id', new ParseUuidPipe()) id: string,
     @UploadedFile() file: UploadedChatFile | undefined,
     @Body() dto: SendAttachmentDto,
   ) {
@@ -156,8 +156,8 @@ export class ConversationsController {
   @Header('Cache-Control', 'no-store')
   attachmentUrl(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe()) id: string,
-    @Param('messageId', new ParseUUIDPipe()) messageId: string,
+    @Param('id', new ParseUuidPipe()) id: string,
+    @Param('messageId', new ParseUuidPipe()) messageId: string,
   ) {
     const { userId, accessToken } = requireAuth(req);
     return this.attachments.url(
@@ -174,7 +174,7 @@ export class ConversationsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async markRead(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('id', new ParseUuidPipe()) id: string,
   ): Promise<void> {
     const { userId } = requireAuth(req);
     await this.conversations.markRead(userId, id);
@@ -188,7 +188,7 @@ export class ConversationsController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async hide(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe()) id: string,
+    @Param('id', new ParseUuidPipe()) id: string,
   ): Promise<void> {
     const { userId } = requireAuth(req);
     await this.conversations.hide(userId, id);

@@ -3,13 +3,13 @@ import {
   Body,
   Controller,
   Param,
-  ParseUUIDPipe,
   Post,
   Req,
   UploadedFile,
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
@@ -43,7 +43,7 @@ export class ConsultationAudioController {
   )
   upload(
     @Req() req: Request,
-    @Param('consultationId', new ParseUUIDPipe({ version: '4' }))
+    @Param('consultationId', new ParseUuidPipe({ version: '4' }))
     consultationId: string,
     @UploadedFile() file: { buffer: Buffer } | undefined,
     @Body() dto: UploadAudioChunkDto,

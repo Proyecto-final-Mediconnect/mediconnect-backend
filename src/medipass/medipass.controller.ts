@@ -6,13 +6,13 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  ParseUUIDPipe,
   Post,
   Put,
   Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
+import { ParseUuidPipe } from '../common/http/parse-uuid.pipe';
 import { Throttle } from '@nestjs/throttler';
 import type { Request } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -163,7 +163,7 @@ export class MediPassController {
   @HttpCode(HttpStatus.NO_CONTENT)
   async revokeAccess(
     @Req() req: Request,
-    @Param('id', new ParseUUIDPipe({ version: '4' })) id: string,
+    @Param('id', new ParseUuidPipe({ version: '4' })) id: string,
   ): Promise<void> {
     const { userId } = requireAuth(req);
     await this.medipass.revokeAccess(userId, id);
