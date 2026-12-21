@@ -1,9 +1,11 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import type { Prisma } from '../../generated/prisma/client';
+import { addDays, toInstant } from '../common/time/argentina-time';
 import { resolvePeriod } from '../common/time/period';
 import { ProfessionalAccountNoticesService } from '../notifications/professional-account-notices.service';
 import {
@@ -21,6 +23,7 @@ import type { DecideLicenseDto } from './dto/decide-license.dto';
 import type { LicenseQueueStatus } from './dto/license-queue-query.dto';
 import {
   ADMIN_PROFESSIONALS_PAGE_SIZE,
+  type AdminProfessionalsOrder,
   type ListProfessionalsAdminQueryDto,
   type ProfessionalStatus,
 } from './dto/list-professionals-query.dto';
@@ -294,7 +297,8 @@ export class AdminService {
 
   /**
    * El listado de profesionales (ENG-241): por estado, buscando por nombre o
-   * matrícula, de a `ADMIN_PROFESSIONALS_PAGE_SIZE`, ordenado por apellido. La
+   * matrícula, de a `ADMIN_PROFESSIONALS_PAGE_SIZE`, ordenado por apellido o
+   * por fecha de alta, y acotado a un rango de altas (ENG-271). La
    * actividad se calcula para la página entera de una vez, no profesional por
    * profesional. Nunca devuelve datos de pacientes.
    */
@@ -304,9 +308,15 @@ export class AdminService {
   ): Promise<AdminProfessionalPage> {
     const page = query.page ?? 1;
     const q = query.q?.trim();
+    if (query.desde && query.hasta && query.desde > query.hasta) {
+      throw new BadRequestException(
+        'La fecha desde no puede ser posterior a la fecha hasta.',
+      );
+    }
     const where: Prisma.ProfessionalWhereInput = {
       profile: { deleted_at: null },
       ...(query.status ? { status: query.status } : {}),
+      ...registeredBetween(query.desde, query.hasta),
       ...(q
         ? {
             OR: [
@@ -333,11 +343,7 @@ export class AdminService {
           created_at: true,
           specialties: { select: { specialty: { select: { name: true } } } },
         },
-        orderBy: [
-          { last_name: 'asc' },
-          { first_name: 'asc' },
-          { profile_id: 'asc' },
-        ],
+        orderBy: professionalsOrder(query.orden),
         skip: (page - 1) * ADMIN_PROFESSIONALS_PAGE_SIZE,
         take: ADMIN_PROFESSIONALS_PAGE_SIZE,
       }),
@@ -504,4 +510,34 @@ export class AdminService {
     }
     return decisions;
   }
+}
+
+/**
+ * Altas entre dos días de Argentina, los dos incluidos (ENG-271): desde las
+ * 00:00 de `desde` hasta antes de las 00:00 del día siguiente a `hasta`.
+ */
+function registeredBetween(
+  desde?: string,
+  hasta?: string,
+): Prisma.ProfessionalWhereInput {
+  if (!desde && !hasta) return {};
+  return {
+    created_at: {
+      ...(desde ? { gte: toInstant(desde, '00:00') } : {}),
+      ...(hasta ? { lt: toInstant(addDays(hasta, 1), '00:00') } : {}),
+    },
+  };
+}
+
+/** El orden del listado; el id desempata para que las páginas no se pisen. */
+function professionalsOrder(
+  orden: AdminProfessionalsOrder = 'apellido',
+): Prisma.ProfessionalOrderByWithRelationInput[] {
+  if (orden === 'apellido') {
+    return [{ last_name: 'asc' }, { first_name: 'asc' }, { profile_id: 'asc' }];
+  }
+  return [
+    { created_at: orden === 'alta-reciente' ? 'desc' : 'asc' },
+    { profile_id: 'asc' },
+  ];
 }
